@@ -93,7 +93,7 @@ L'ordre ci-dessous est exécutable : chaque tâche ne dépend que de tâches sit
 **Critère d'acceptation** : tests unitaires : `build` sur un assessment complet renseigne les 6 dimensions, la zone de gap correcte aux seuils, le niveau AI-CAM, et `partial = false` ; sur un assessment incomplet `partial = true` et les sections manquantes restent `None` sans panic ; sérialisation JSON réussie.
 **Effort estimé** : ~60 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

@@ -53,4 +53,18 @@ impl MaturityLevel {
             Self::Optimise => "Niveau 4 - Optimisé",
         }
     }
+
+    /// Description FR du niveau de maturité (AI-CAM, Bruton et al. 2023).
+    ///
+    /// Phrases issues de SCORING.md, sans em dash, utilisées dans la section
+    /// score du rapport PDF.
+    pub fn description(&self) -> &'static str {
+        match self {
+            Self::AdHoc => "Aucun projet AI structuré.",
+            Self::Initial => "Quelques expérimentations isolées.",
+            Self::Reproductible => "Premiers projets en production, processus émergents.",
+            Self::Defini => "Gouvernance et roadmap formelles, équipes constituées.",
+            Self::Optimise => "AI au cœur du modèle, mesure continue de la valeur.",
+        }
+    }
 }

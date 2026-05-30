@@ -1,0 +1,1136 @@
+//! Modèle de données du rapport PDF.
+//!
+//! `ReportData` est le point de convergence : il agrège le scoring, le plan
+//! d'action, la médiane sectorielle et les deux graphiques SVG en une seule
+//! struct sérialisable, injectée telle quelle dans le template Typst via
+//! `sys.inputs` (voir specs/01-pdf-report/plan.md). Tout le calcul se fait ici,
+//! cote Rust : le Typst ne fait que de la mise en page.
+
+use serde::Serialize;
+
+use crate::config::AppConfig;
+use crate::error::AppError;
+use crate::models::{Assessment, DimensionScores, Score};
+use crate::report::charts::{comparison_bars_svg, radar_svg, ChartTheme};
+use crate::scoring::Recommendations;
+
+/// Libellés FR des 6 dimensions du Cisco AI Readiness Index, dans l'ordre
+/// canonique (Stratégie, Données, Infrastructure, Talents, Gouvernance,
+/// Culture).
+const DIMENSION_LABELS: [(&str, &str); 6] = [
+    ("strategy", "Stratégie"),
+    ("data", "Données"),
+    ("infrastructure", "Infrastructure"),
+    ("talent", "Talents"),
+    ("governance", "Gouvernance"),
+    ("culture", "Culture"),
+];
+
+/// Clés de réponses attendues pour considérer l'audit complet sur les 6
+/// dimensions (questionnaire, voir QUESTIONNAIRE.md).
+const DIMENSION_ANSWER_KEYS: [&str; 8] = [
+    "q3_stage",
+    "q4_roadmap",
+    "q5_data",
+    "q6_stack",
+    "q7_talents",
+    "q8_governance",
+    "q9_culture",
+    "q10_budget",
+];
+
+/// Clés de réponses du bloc cas d'usage (Q12 a Q15).
+const USE_CASE_ANSWER_KEYS: [&str; 4] = ["q12_usecase", "q13_data", "q14_sponsor", "q15_horizon"];
+
+/// Données complètes injectées dans le template Typst.
+///
+/// Sérialisée en JSON et passée via `sys.inputs`. Construite une fois par
+/// [`ReportData::build`].
+#[derive(Debug, Clone, Serialize)]
+pub struct ReportData {
+    /// Entreprise, SIREN, NAF, effectif, date de l'audit.
+    pub meta: ReportMeta,
+    /// Vrai si l'audit est incomplet (bandeau "Audit partiel").
+    pub partial: bool,
+    /// 3 messages clés du résumé exécutif (force, écart, action).
+    pub summary: ExecutiveSummary,
+    /// Score global, niveau AI-CAM et zone de gap.
+    pub score: ScoreBlock,
+    /// Les 6 dimensions : score, médiane sectorielle, paragraphe.
+    pub dimensions: Vec<DimensionBlock>,
+    /// Radar des 6 dimensions (SVG plotters).
+    pub radar_svg: String,
+    /// Barres comparatives client vs médiane (SVG plotters).
+    pub comparison_svg: String,
+    /// Bloc cas d'usage, `None` si non renseigné par le client.
+    pub use_case: Option<UseCaseBlock>,
+    /// Plan d'action 30-60-90 jours (type partagé avec le scoring).
+    pub action_plan: Recommendations,
+    /// Méthodologie et sources académiques.
+    pub methodology: Vec<SourceRef>,
+    /// Couleurs, nom de société et mention de pied de page.
+    pub branding: Branding,
+}
+
+/// Métadonnées d'en-tête du rapport.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReportMeta {
+    pub company_name: String,
+    pub siren: String,
+    /// Libellé lisible du secteur NAF, `None` si code absent.
+    pub naf_label: Option<String>,
+    /// Libellé lisible de la tranche d'effectif, `None` si absent.
+    pub size_label: Option<String>,
+    /// Date du jour au format FR "JJ mois AAAA" (ex "30 mai 2026").
+    pub audit_date: String,
+}
+
+/// Résumé exécutif : 3 messages clés (AC 4 de la spec).
+#[derive(Debug, Clone, Serialize)]
+pub struct ExecutiveSummary {
+    /// Point fort : meilleure dimension.
+    pub force: String,
+    /// Point faible : dimension la plus en retard (vs médiane si disponible).
+    pub ecart: String,
+    /// Action prioritaire : première reco a 30 jours.
+    pub action: String,
+}
+
+/// Zone de cohérence entre auto-évaluation et signaux objectifs.
+///
+/// Seuils issus de SCORING.md : gap > +15 surévaluation, gap dans [-15, +15]
+/// cohérence, gap < -15 sous-évaluation.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+pub enum GapZone {
+    Surevaluation,
+    Coherent,
+    SousEvaluation,
+}
+
+impl GapZone {
+    /// Détermine la zone a partir du gap de perception (SCORING.md).
+    fn from_gap(gap: f32) -> Self {
+        if gap > 15.0 {
+            Self::Surevaluation
+        } else if gap < -15.0 {
+            Self::SousEvaluation
+        } else {
+            Self::Coherent
+        }
+    }
+
+    /// Libellé FR de la zone, affiché dans la section score.
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Surevaluation => "Surévaluation probable",
+            Self::Coherent => "Cohérence raisonnable",
+            Self::SousEvaluation => "Potentiel sous-exploité",
+        }
+    }
+}
+
+/// Bloc score : global, niveau de maturité et gap de perception.
+#[derive(Debug, Clone, Serialize)]
+pub struct ScoreBlock {
+    pub global: u8,
+    /// Ex "Niveau 2 - Reproductible".
+    pub level_label: String,
+    /// Phrase descriptive du niveau (AI-CAM, Bruton et al. 2023).
+    pub level_description: String,
+    pub gap_perception: i8,
+    pub gap_zone: GapZone,
+    /// Libellé FR de la zone de gap.
+    pub gap_zone_label: String,
+}
+
+/// Bloc d'une dimension : score, médiane et paragraphe explicatif.
+#[derive(Debug, Clone, Serialize)]
+pub struct DimensionBlock {
+    pub key: &'static str,
+    pub label_fr: String,
+    pub score: u8,
+    /// Médiane sectorielle p50, `None` si pas de benchmark.
+    pub median: Option<u8>,
+    pub paragraph: String,
+}
+
+/// Bloc cas d'usage prioritaire (AC 7 de la spec).
+#[derive(Debug, Clone, Serialize)]
+pub struct UseCaseBlock {
+    pub description: String,
+    /// Score de faisabilité sur 100 (arrondi).
+    pub feasibility: u8,
+    /// 3 conditions a lever pour rendre le cas d'usage livrable.
+    pub conditions: Vec<String>,
+}
+
+/// Référence de la section méthodologie (RESEARCH_BASE.md).
+#[derive(Debug, Clone, Serialize)]
+pub struct SourceRef {
+    pub author_year: String,
+    pub title: String,
+    pub url: String,
+}
+
+/// Marque Lunatech : couleurs et mention de pied de page.
+#[derive(Debug, Clone, Serialize)]
+pub struct Branding {
+    pub company_name: String,
+    pub primary_color: String,
+    pub secondary_color: String,
+    pub footer: String,
+}
+
+impl ReportData {
+    /// Construit les données complètes du rapport a partir du scoring, des
+    /// recommandations et de la mediane sectorielle. Genere les deux SVG en
+    /// interne (radar + barres) via charts. Aucun calcul cote Typst.
+    pub fn build(
+        config: &AppConfig,
+        assessment: &Assessment,
+        score: &Score,
+        recs: &Recommendations,
+        medians: Option<&DimensionScores>,
+    ) -> Result<Self, AppError> {
+        // SVG générés en interne : le radar n'utilise que les scores client, les
+        // barres comparent a la médiane (None géré par charts en dégradation).
+        let theme = ChartTheme::from_config(config)?;
+        let radar = radar_svg(&score.by_dimension, &theme)?;
+        let comparison = comparison_bars_svg(&score.by_dimension, medians, &theme)?;
+
+        let dimensions = build_dimensions(&score.by_dimension, medians);
+        let score_block = build_score_block(score);
+        let summary = build_summary(&dimensions, medians, recs);
+        let use_case = build_use_case(assessment, score);
+        let partial = is_partial(assessment);
+
+        let meta = ReportMeta {
+            company_name: assessment.company_name.clone(),
+            siren: assessment.siren.clone(),
+            naf_label: assessment.naf_code.as_deref().map(naf_label),
+            size_label: assessment.size_bucket.as_deref().map(size_label),
+            audit_date: today_fr(),
+        };
+
+        let branding = Branding {
+            company_name: config.company_name.clone(),
+            primary_color: config.company_primary_color.clone(),
+            secondary_color: config.company_secondary_color.clone(),
+            footer: format!(
+                "{} - Audit AI-Readiness. Document confidentiel.",
+                config.company_name
+            ),
+        };
+
+        Ok(ReportData {
+            meta,
+            partial,
+            summary,
+            score: score_block,
+            dimensions,
+            radar_svg: radar,
+            comparison_svg: comparison,
+            use_case,
+            action_plan: recs.clone(),
+            methodology: methodology(),
+            branding,
+        })
+    }
+}
+
+/// Arrondit et borne un score flottant en u8 [0, 100].
+fn to_u8(value: f32) -> u8 {
+    value.round().clamp(0.0, 100.0) as u8
+}
+
+/// Construit les 6 blocs de dimension dans l'ordre canonique.
+fn build_dimensions(
+    scores: &DimensionScores,
+    medians: Option<&DimensionScores>,
+) -> Vec<DimensionBlock> {
+    let client = ordered(scores);
+    let median = medians.map(ordered);
+
+    DIMENSION_LABELS
+        .iter()
+        .enumerate()
+        .map(|(i, (key, label))| {
+            let value = to_u8(client[i]);
+            let median_value = median.map(|m| to_u8(m[i]));
+            DimensionBlock {
+                key,
+                label_fr: (*label).to_string(),
+                score: value,
+                median: median_value,
+                paragraph: dimension_paragraph(label, value, median_value),
+            }
+        })
+        .collect()
+}
+
+/// Retourne les 6 scores dans l'ordre canonique des dimensions.
+fn ordered(scores: &DimensionScores) -> [f32; 6] {
+    [
+        scores.strategy,
+        scores.data,
+        scores.infrastructure,
+        scores.talent,
+        scores.governance,
+        scores.culture,
+    ]
+}
+
+/// Paragraphe FR expliquant le score d'une dimension, par paliers (faible < 40,
+/// moyen 40-69, fort >= 70). Sans em dash.
+fn dimension_paragraph(label: &str, score: u8, median: Option<u8>) -> String {
+    let base = if score < 40 {
+        format!(
+            "La dimension {label} est en retrait. Elle constitue un point d'attention prioritaire pour progresser sur votre maturité AI."
+        )
+    } else if score < 70 {
+        format!(
+            "La dimension {label} est a un niveau intermédiaire. Des marges de progression existent pour la consolider durablement."
+        )
+    } else {
+        format!(
+            "La dimension {label} est un point fort. Elle soutient solidement votre démarche AI et peut servir de levier."
+        )
+    };
+
+    match median {
+        Some(m) if score > m => {
+            format!("{base} Vous vous situez au-dessus de la médiane sectorielle ({m} sur 100).")
+        }
+        Some(m) if score < m => {
+            format!("{base} Vous vous situez en dessous de la médiane sectorielle ({m} sur 100).")
+        }
+        Some(m) => format!("{base} Vous vous situez dans la médiane sectorielle ({m} sur 100)."),
+        None => base,
+    }
+}
+
+/// Construit le bloc score (niveau AI-CAM + zone de gap).
+fn build_score_block(score: &Score) -> ScoreBlock {
+    let gap_zone = GapZone::from_gap(score.gap_perception);
+    ScoreBlock {
+        global: to_u8(score.global),
+        level_label: score.level.label().to_string(),
+        level_description: score.level.description().to_string(),
+        gap_perception: score.gap_perception.round().clamp(-100.0, 100.0) as i8,
+        gap_zone,
+        gap_zone_label: gap_zone.label().to_string(),
+    }
+}
+
+/// Dérive le résumé exécutif : force = meilleure dimension, écart = dimension la
+/// plus en retard (la plus en dessous de la médiane si disponible, sinon la plus
+/// basse), action = première reco a 30 jours.
+fn build_summary(
+    dimensions: &[DimensionBlock],
+    medians: Option<&DimensionScores>,
+    recs: &Recommendations,
+) -> ExecutiveSummary {
+    let force = dimensions
+        .iter()
+        .max_by_key(|d| d.score)
+        .map(|d| {
+            format!(
+                "Votre point fort est la dimension {} (score {} sur 100).",
+                d.label_fr, d.score
+            )
+        })
+        .unwrap_or_else(|| {
+            "Votre point fort sera identifié une fois l'audit complété.".to_string()
+        });
+
+    // Écart : si une médiane est disponible, on prend la dimension dont l'écart a
+    // la médiane est le plus négatif ; sinon la dimension la plus basse.
+    let weakest = if medians.is_some() {
+        dimensions
+            .iter()
+            .filter_map(|d| d.median.map(|m| (d, d.score as i16 - m as i16)))
+            .min_by_key(|(_, delta)| *delta)
+            .map(|(d, _)| d)
+    } else {
+        dimensions.iter().min_by_key(|d| d.score)
+    }
+    .or_else(|| dimensions.iter().min_by_key(|d| d.score));
+
+    let ecart = weakest
+        .map(|d| {
+            format!(
+                "Votre principal écart concerne la dimension {} (score {} sur 100).",
+                d.label_fr, d.score
+            )
+        })
+        .unwrap_or_else(|| {
+            "Votre principal écart sera identifié une fois l'audit complété.".to_string()
+        });
+
+    let action = recs
+        .thirty_days
+        .first()
+        .map(|a| format!("Action prioritaire a 30 jours : {}.", a.title))
+        .unwrap_or_else(|| {
+            "Action prioritaire : complétez votre audit pour débloquer le plan d'action."
+                .to_string()
+        });
+
+    ExecutiveSummary {
+        force,
+        ecart,
+        action,
+    }
+}
+
+/// Construit le bloc cas d'usage, `None` si les réponses Q12 a Q15 sont
+/// absentes. Les 3 conditions sont dérivées du score de faisabilité.
+fn build_use_case(assessment: &Assessment, score: &Score) -> Option<UseCaseBlock> {
+    let answered = USE_CASE_ANSWER_KEYS
+        .iter()
+        .any(|k| has_answer(&assessment.answers, k));
+    if !answered {
+        return None;
+    }
+
+    let description = assessment
+        .answers
+        .get("q12_usecase")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Cas d'usage non précisé.")
+        .to_string();
+
+    Some(UseCaseBlock {
+        description,
+        feasibility: to_u8(score.score_usecase),
+        conditions: use_case_conditions(),
+    })
+}
+
+/// Trois conditions génériques mais pertinentes pour rendre un cas d'usage
+/// livrable. Sans em dash.
+fn use_case_conditions() -> Vec<String> {
+    vec![
+        "Sécuriser un sponsor exécutif et un budget dédié.".to_string(),
+        "Garantir l'accès a des données de qualité suffisante.".to_string(),
+        "Définir une métrique de succès business mesurable.".to_string(),
+    ]
+}
+
+/// Vrai si une clé de réponse est présente et non nulle.
+fn has_answer(answers: &serde_json::Value, key: &str) -> bool {
+    answers.get(key).map(|v| !v.is_null()).unwrap_or(false)
+}
+
+/// Heuristique de complétude : l'audit est partiel si la majorité (plus de la
+/// moitié) des réponses clés des 6 dimensions est absente.
+fn is_partial(assessment: &Assessment) -> bool {
+    let present = DIMENSION_ANSWER_KEYS
+        .iter()
+        .filter(|k| has_answer(&assessment.answers, k))
+        .count();
+    present * 2 < DIMENSION_ANSWER_KEYS.len()
+}
+
+/// Libellé FR lisible d'une tranche d'effectif (codes INSEE simplifiés).
+/// Libellé FR du secteur déduit du code NAF, via sa section (lettre A a U).
+/// Noms des sections selon la nomenclature INSEE NAF rev. 2. Repli sur le code
+/// brut si la section ne peut pas être déterminée (graceful degradation).
+fn naf_label(naf_code: &str) -> String {
+    let section = match crate::scoring::benchmark::naf_section_from_code(naf_code) {
+        Some(s) => s,
+        None => return naf_code.to_string(),
+    };
+    let label = match section {
+        'A' => "Agriculture, sylviculture et pêche",
+        'B' => "Industries extractives",
+        'C' => "Industrie manufacturière",
+        'D' => "Production et distribution d'électricité et de gaz",
+        'E' => "Eau, assainissement et gestion des déchets",
+        'F' => "Construction",
+        'G' => "Commerce et réparation d'automobiles",
+        'H' => "Transports et entreposage",
+        'I' => "Hébergement et restauration",
+        'J' => "Information et communication",
+        'K' => "Activités financières et d'assurance",
+        'L' => "Activités immobilières",
+        'M' => "Activités spécialisées, scientifiques et techniques",
+        'N' => "Activités de services administratifs et de soutien",
+        'O' => "Administration publique",
+        'P' => "Enseignement",
+        'Q' => "Santé humaine et action sociale",
+        'R' => "Arts, spectacles et activités récréatives",
+        'S' => "Autres activités de services",
+        'T' => "Activités des ménages en tant qu'employeurs",
+        'U' => "Activités extra-territoriales",
+        _ => return naf_code.to_string(),
+    };
+    label.to_string()
+}
+
+fn size_label(bucket: &str) -> String {
+    match bucket {
+        "TPE" => "Très petite entreprise".to_string(),
+        "PE" => "Petite entreprise".to_string(),
+        "ME" => "Moyenne entreprise".to_string(),
+        "ETI" => "Entreprise de taille intermédiaire".to_string(),
+        "GE" => "Grande entreprise".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Date du jour au format FR "JJ mois AAAA" (ex "30 mai 2026").
+fn today_fr() -> String {
+    use chrono::Datelike;
+    let now = chrono::Utc::now();
+    let mois = match now.month() {
+        1 => "janvier",
+        2 => "février",
+        3 => "mars",
+        4 => "avril",
+        5 => "mai",
+        6 => "juin",
+        7 => "juillet",
+        8 => "août",
+        9 => "septembre",
+        10 => "octobre",
+        11 => "novembre",
+        _ => "décembre",
+    };
+    format!("{} {} {}", now.day(), mois, now.year())
+}
+
+/// Sources de la section méthodologie, codées depuis RESEARCH_BASE.md.
+fn methodology() -> Vec<SourceRef> {
+    let s = |author_year: &str, title: &str, url: &str| SourceRef {
+        author_year: author_year.to_string(),
+        title: title.to_string(),
+        url: url.to_string(),
+    };
+    vec![
+        s(
+            "Cisco 2025",
+            "AI Readiness Index",
+            "https://www.cisco.com/c/m/en_us/solutions/ai/readiness-index/methodology.html",
+        ),
+        s(
+            "NIST 2023",
+            "AI Risk Management Framework",
+            "https://www.nist.gov/itl/ai-risk-management-framework",
+        ),
+        s(
+            "Sadiq et al. 2021",
+            "An Artificial Intelligence Maturity Model",
+            "https://peerj.com/articles/cs-661/",
+        ),
+        s(
+            "Bruton et al. 2023",
+            "AI Capability Assessment Model (AI-CAM)",
+            "https://arxiv.org/abs/2305.15922",
+        ),
+        s(
+            "Schaefer et al. 2024",
+            "Organizational AI Readiness",
+            "https://link.springer.com/article/10.1007/s10796-024-10528-4",
+        ),
+        s(
+            "Hradecky et al. 2023",
+            "Organizational readiness for AI adoption",
+            "https://www.sciencedirect.com/science/article/pii/S266709682300040X",
+        ),
+        s(
+            "AlSheibani et al. 2024",
+            "AI readiness factors",
+            "https://www.sciencedirect.com/science/article/pii/S2666764924000511",
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::MaturityLevel;
+    use crate::scoring::{ActionItem, Effort};
+
+    fn config() -> AppConfig {
+        AppConfig {
+            host: "0.0.0.0".into(),
+            port: 3000,
+            database_url: "sqlite::memory:".into(),
+            insee_api_base: String::new(),
+            insee_api_key: None,
+            recherche_entreprises_base: String::new(),
+            annuaire_entreprises_base: String::new(),
+            france_travail_base: String::new(),
+            france_travail_client_id: None,
+            france_travail_client_secret: None,
+            bodacc_base: String::new(),
+            github_api_base: String::new(),
+            github_token: None,
+            company_name: "Lunatech".into(),
+            company_primary_color: "#0B5FFF".into(),
+            company_secondary_color: "#FFD43B".into(),
+        }
+    }
+
+    fn dims() -> DimensionScores {
+        DimensionScores {
+            strategy: 40.0,
+            data: 65.0,
+            infrastructure: 30.0,
+            talent: 55.0,
+            governance: 20.0,
+            culture: 70.0,
+        }
+    }
+
+    fn score_with(gap: f32) -> Score {
+        let by_dimension = dims();
+        Score {
+            global: 48.0,
+            level: MaturityLevel::from_score(48.0),
+            by_dimension,
+            gap_perception: gap,
+            score_self: 50.0,
+            score_external: 50.0 - gap,
+            score_usecase: 62.0,
+        }
+    }
+
+    fn recs() -> Recommendations {
+        Recommendations {
+            thirty_days: vec![ActionItem {
+                title: "Cadrer la stratégie AI".into(),
+                description: "Réunissez un comité de pilotage AI.".into(),
+                effort: Effort::Moyen,
+                mapping: "Lunatech AI Strategy Sprint".into(),
+            }],
+            sixty_days: vec![],
+            ninety_days: vec![],
+        }
+    }
+
+    fn complete_assessment() -> Assessment {
+        Assessment {
+            id: "a1".into(),
+            siren: "123456789".into(),
+            company_name: "Acme".into(),
+            naf_code: Some("62.01Z".into()),
+            size_bucket: Some("PE".into()),
+            answers: serde_json::json!({
+                "q3_stage": "pilote",
+                "q4_roadmap": "oui",
+                "q5_data": "partielles",
+                "q6_stack": "cloud",
+                "q7_talents": "interne",
+                "q8_governance": "charte",
+                "q9_culture": "ouverte",
+                "q10_budget": "alloue",
+                "q12_usecase": "Automatiser le support client.",
+                "q13_data": "a_nettoyer",
+                "q14_sponsor": "comex",
+                "q15_horizon": "3_6"
+            }),
+            enrichment: serde_json::json!({}),
+            email: None,
+            consent_recontact: false,
+        }
+    }
+
+    fn empty_assessment() -> Assessment {
+        Assessment {
+            id: "a2".into(),
+            siren: "987654321".into(),
+            company_name: "Vide".into(),
+            naf_code: None,
+            size_bucket: None,
+            answers: serde_json::json!({}),
+            enrichment: serde_json::json!({}),
+            email: None,
+            consent_recontact: false,
+        }
+    }
+
+    #[test]
+    fn build_assessment_complet() {
+        let data = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+        )
+        .expect("build complet");
+
+        assert_eq!(data.dimensions.len(), 6);
+        assert!(!data.partial);
+        assert!(data.use_case.is_some());
+        assert!(!data.radar_svg.is_empty());
+        assert!(!data.comparison_svg.is_empty());
+    }
+
+    #[test]
+    fn gap_zone_aux_seuils() {
+        // gap = +16 -> Surevaluation
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(16.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        assert_eq!(d.score.gap_zone, GapZone::Surevaluation);
+
+        // gap = 0 -> Coherent
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        assert_eq!(d.score.gap_zone, GapZone::Coherent);
+
+        // gap = -16 -> SousEvaluation
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(-16.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        assert_eq!(d.score.gap_zone, GapZone::SousEvaluation);
+    }
+
+    #[test]
+    fn niveau_ai_cam_correct() {
+        // global = 48 -> Reproductible (40-59).
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        assert_eq!(d.score.level_label, "Niveau 2 - Reproductible");
+        assert_eq!(
+            d.score.level_description,
+            "Premiers projets en production, processus émergents."
+        );
+    }
+
+    #[test]
+    fn assessment_incomplet_partial_et_use_case_none() {
+        let d = ReportData::build(
+            &config(),
+            &empty_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+        )
+        .expect("build incomplet");
+        assert!(d.partial);
+        assert!(d.use_case.is_none());
+    }
+
+    #[test]
+    fn serialisation_json_reussit() {
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        let json = serde_json::to_string(&d).expect("sérialisation JSON");
+        assert!(json.contains("\"company_name\""));
+        assert!(json.contains("\"methodology\""));
+    }
+
+    #[test]
+    fn libelles_fr_des_dimensions() {
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        let labels: Vec<&str> = d.dimensions.iter().map(|x| x.label_fr.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Stratégie",
+                "Données",
+                "Infrastructure",
+                "Talents",
+                "Gouvernance",
+                "Culture"
+            ]
+        );
+    }
+
+    #[test]
+    fn methodologie_au_moins_sept_sources() {
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        assert!(d.methodology.len() >= 7);
+        assert!(d
+            .methodology
+            .iter()
+            .any(|s| s.author_year.contains("Cisco")));
+        assert!(d
+            .methodology
+            .iter()
+            .any(|s| s.author_year.contains("Bruton")));
+    }
+
+    #[test]
+    fn mediane_renseignee_quand_disponible() {
+        let medians = DimensionScores {
+            strategy: 50.0,
+            data: 50.0,
+            infrastructure: 45.0,
+            talent: 48.0,
+            governance: 40.0,
+            culture: 52.0,
+        };
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            Some(&medians),
+        )
+        .expect("build");
+        assert!(d.dimensions.iter().all(|x| x.median.is_some()));
+
+        let d_sans = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        assert!(d_sans.dimensions.iter().all(|x| x.median.is_none()));
+    }
+
+    #[test]
+    fn aucun_texte_avec_em_dash() {
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        let json = serde_json::to_string(&d).expect("json");
+        assert!(!json.contains('\u{2014}'), "pas d'em dash dans les textes");
+    }
+
+    /// Parcourt récursivement une valeur JSON et applique `f` a chaque chaine.
+    fn for_each_string(value: &serde_json::Value, f: &mut impl FnMut(&str)) {
+        match value {
+            serde_json::Value::String(s) => f(s),
+            serde_json::Value::Array(arr) => {
+                for v in arr {
+                    for_each_string(v, f);
+                }
+            }
+            serde_json::Value::Object(map) => {
+                for (k, v) in map {
+                    f(k);
+                    for_each_string(v, f);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn gap_zone_aux_bornes_quinze() {
+        // Contrat SCORING.md : -15 <= gap <= +15 reste cohérent. On verrouille
+        // les bornes exactes (les tests existants couvrent +16 / 0 / -16).
+        let plus_quinze = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(15.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        assert_eq!(
+            plus_quinze.score.gap_zone,
+            GapZone::Coherent,
+            "gap = +15 doit rester cohérent (borne inclusive)"
+        );
+
+        let moins_quinze = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(-15.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        assert_eq!(
+            moins_quinze.score.gap_zone,
+            GapZone::Coherent,
+            "gap = -15 doit rester cohérent (borne inclusive)"
+        );
+    }
+
+    #[test]
+    fn serialisation_typst_champs_stables() {
+        // Contrat avec T-01-10 (template Typst lit ces clés via json.decode).
+        // On verrouille les noms de champs racine et le format des SVG injectés.
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        let v = serde_json::to_value(&d).expect("to_value");
+        let obj = v.as_object().expect("racine objet");
+
+        for key in [
+            "meta",
+            "partial",
+            "summary",
+            "score",
+            "dimensions",
+            "radar_svg",
+            "comparison_svg",
+            "use_case",
+            "action_plan",
+            "methodology",
+            "branding",
+        ] {
+            assert!(obj.contains_key(key), "champ racine manquant : {key}");
+        }
+
+        // Les SVG sont réellement injectés (pas des chaines vides ou un placeholder).
+        let radar = v["radar_svg"].as_str().expect("radar_svg chaine");
+        let comparison = v["comparison_svg"].as_str().expect("comparison_svg chaine");
+        assert!(
+            radar.trim_start().starts_with("<svg"),
+            "radar_svg doit etre un vrai SVG, début : {:?}",
+            &radar[..radar.len().min(40)]
+        );
+        assert!(
+            comparison.trim_start().starts_with("<svg"),
+            "comparison_svg doit etre un vrai SVG"
+        );
+
+        // Sous-objets stables consommés par le template.
+        assert!(v["summary"]["force"].is_string());
+        assert!(v["summary"]["ecart"].is_string());
+        assert!(v["summary"]["action"].is_string());
+        assert!(v["score"]["global"].is_u64());
+        assert!(v["score"]["gap_zone"].is_string(), "gap_zone sérialisé en variante");
+        assert!(v["meta"]["company_name"].is_string());
+    }
+
+    #[test]
+    fn serialisation_action_plan_trois_horizons() {
+        // Le template attend les 3 horizons sous leurs noms de champ exacts.
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        let v = serde_json::to_value(&d.action_plan).expect("to_value action_plan");
+
+        for horizon in ["thirty_days", "sixty_days", "ninety_days"] {
+            assert!(
+                v[horizon].is_array(),
+                "horizon {horizon} absent ou non tableau"
+            );
+        }
+        // Le plan injecté est bien celui passé en argument (1 action a 30 jours).
+        assert_eq!(v["thirty_days"].as_array().expect("tableau").len(), 1);
+        assert_eq!(v["thirty_days"][0]["title"], "Cadrer la stratégie AI");
+    }
+
+    #[test]
+    fn serialisation_methodology_objets_complets() {
+        // Chaque source doit exposer author_year, title et url non vides, avec
+        // une URL http(s) (la section méthodologie cite les sources cliquables).
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        let v = serde_json::to_value(&d.methodology).expect("to_value methodology");
+        let arr = v.as_array().expect("methodology tableau");
+        assert!(arr.len() >= 7, "au moins 7 sources attendues");
+
+        for src in arr {
+            let author = src["author_year"].as_str().expect("author_year chaine");
+            let title = src["title"].as_str().expect("title chaine");
+            let url = src["url"].as_str().expect("url chaine");
+            assert!(!author.trim().is_empty(), "author_year vide");
+            assert!(!title.trim().is_empty(), "title vide");
+            assert!(
+                url.starts_with("http://") || url.starts_with("https://"),
+                "url non absolue : {url}"
+            );
+        }
+    }
+
+    #[test]
+    fn summary_force_max_et_ecart_min_sans_mediane() {
+        // Sans médiane : force = dimension au score max (culture 70),
+        // écart = dimension au score min (governance 20). Cf. dims().
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        assert!(
+            d.summary.force.contains("Culture"),
+            "force attendue sur Culture, obtenu : {}",
+            d.summary.force
+        );
+        assert!(
+            d.summary.ecart.contains("Gouvernance"),
+            "écart attendu sur Gouvernance, obtenu : {}",
+            d.summary.ecart
+        );
+        // L'action reprend la première reco a 30 jours.
+        assert!(d.summary.action.contains("Cadrer la stratégie AI"));
+    }
+
+    #[test]
+    fn mediane_change_le_choix_de_l_ecart() {
+        // dims() : strategy 40, governance 20 (min absolu).
+        // Médiane choisie pour que l'écart relatif le plus négatif soit sur
+        // Stratégie (40 - 90 = -50) et non sur Gouvernance (20 - 25 = -5).
+        // Cela prouve que la médiane change réellement le choix de l'écart.
+        let medians = DimensionScores {
+            strategy: 90.0,
+            data: 60.0,
+            infrastructure: 30.0,
+            talent: 55.0,
+            governance: 25.0,
+            culture: 60.0,
+        };
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            Some(&medians),
+        )
+        .expect("build");
+        assert!(
+            d.summary.ecart.contains("Stratégie"),
+            "avec médiane, l'écart doit basculer sur Stratégie, obtenu : {}",
+            d.summary.ecart
+        );
+
+        // Contrôle négatif : sans médiane, le même score donnait Gouvernance.
+        let sans = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+        )
+        .expect("build");
+        assert!(
+            sans.summary.ecart.contains("Gouvernance"),
+            "sans médiane, l'écart reste sur le min absolu (Gouvernance)"
+        );
+    }
+
+    #[test]
+    fn medianes_p50_arrondies_et_coherentes() {
+        // Chaque DimensionBlock.median doit valoir le p50 arrondi en u8, dans
+        // l'ordre canonique. On vérifie l'arrondi (45.6 -> 46) et l'ordre.
+        let medians = DimensionScores {
+            strategy: 50.0,
+            data: 49.4,
+            infrastructure: 45.6,
+            talent: 48.0,
+            governance: 40.0,
+            culture: 52.0,
+        };
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            Some(&medians),
+        )
+        .expect("build");
+        let by_key: std::collections::HashMap<&str, Option<u8>> =
+            d.dimensions.iter().map(|x| (x.key, x.median)).collect();
+        assert_eq!(by_key["strategy"], Some(50));
+        assert_eq!(by_key["data"], Some(49), "49.4 doit s'arrondir a 49");
+        assert_eq!(by_key["infrastructure"], Some(46), "45.6 doit s'arrondir a 46");
+        assert_eq!(by_key["governance"], Some(40));
+    }
+
+    #[test]
+    fn build_robuste_meta_degradee_et_recs_vides() {
+        // meta dégradée (naf/size None) + plan d'action vide : aucun panic,
+        // les libellés tombent en None, summary.action prend son fallback.
+        let recs_vides = Recommendations {
+            thirty_days: vec![],
+            sixty_days: vec![],
+            ninety_days: vec![],
+        };
+        let d = ReportData::build(
+            &config(),
+            &empty_assessment(),
+            &score_with(0.0),
+            &recs_vides,
+            None,
+        )
+        .expect("build ne doit pas paniquer en mode dégradé");
+
+        assert!(d.meta.naf_label.is_none());
+        assert!(d.meta.size_label.is_none());
+        assert!(
+            d.summary.action.contains("complétez votre audit"),
+            "action de fallback attendue, obtenu : {}",
+            d.summary.action
+        );
+        // La sérialisation reste valide et sans em dash en mode dégradé.
+        let v = serde_json::to_value(&d).expect("to_value dégradé");
+        let mut had_em_dash = false;
+        for_each_string(&v, &mut |s| {
+            if s.contains('\u{2014}') {
+                had_em_dash = true;
+            }
+        });
+        assert!(!had_em_dash, "em dash détecté en mode dégradé");
+    }
+}
