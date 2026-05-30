@@ -279,7 +279,10 @@ mod tests {
             !poc.description.contains('\u{2014}'),
             "em dash dans description POC"
         );
-        assert!(!poc.mapping.contains('\u{2014}'), "em dash dans mapping POC");
+        assert!(
+            !poc.mapping.contains('\u{2014}'),
+            "em dash dans mapping POC"
+        );
     }
 
     #[test]

@@ -81,7 +81,7 @@ L'ordre ci-dessous est exécutable : chaque tâche ne dépend que de tâches sit
 **Critère d'acceptation** : un test sur un assessment seedé renvoie une médiane p50 par dimension cohérente avec `BENCHMARK_DATA.md` ; un secteur inconnu renvoie `None` sans panic.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
