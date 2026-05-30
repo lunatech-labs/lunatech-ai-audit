@@ -33,7 +33,7 @@ L'ordre ci-dessous est exécutable : chaque tâche ne dépend que de tâches sit
 **Critère d'acceptation** : un test unitaire charge les polices et vérifie que la liste contient au moins 4 fontes non vides ; `ls -la assets/fonts` montre un total sous 2 Mo ; pas de `unwrap` (erreur de parsing remontée en `AppError`).
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
