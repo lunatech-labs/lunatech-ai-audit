@@ -1,14 +1,695 @@
 //! Génération de graphiques SVG pour le rapport PDF.
-//! V1.1 : implémentation via le crate `plotters`.
+//!
+//! Deux graphiques sont produits, en mémoire (pas de fichier), de façon pure et
+//! déterministe : un radar des 6 dimensions Cisco AI Readiness Index et des
+//! barres horizontales comparant le score client à la médiane sectorielle.
+//!
+//! Les couleurs viennent du thème Lunatech (`ChartTheme`), jamais codées en dur.
+//! La famille de police des SVG est imposée à "Inter" pour rester cohérent avec
+//! le PDF final.
 
+use plotters::backend::SVGBackend;
+use plotters::prelude::*;
+use plotters::style::RGBColor;
+
+use crate::config::AppConfig;
+use crate::error::AppError;
 use crate::models::DimensionScores;
 
-/// Stub V1 : retourne un SVG vide.
-pub fn radar_svg(_scores: &DimensionScores) -> String {
-    r#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"></svg>"#.into()
+/// Famille de police imposée dans les SVG (cohérence avec le PDF Typst).
+const FONT_FAMILY: &str = "Inter";
+
+/// Libellés FR exacts des 6 dimensions du Cisco AI Readiness Index, dans l'ordre
+/// de dessin (Stratégie, Données, Infrastructure, Talents, Gouvernance, Culture).
+const DIMENSION_LABELS: [&str; 6] = [
+    "Stratégie",
+    "Données",
+    "Infrastructure",
+    "Talents",
+    "Gouvernance",
+    "Culture",
+];
+
+/// Couleur de grille et de texte neutre (gris), utilisée pour le fond du radar et
+/// la barre médiane quand aucune couleur secondaire n'est plus pertinente.
+const GRID_COLOR: RGBColor = RGBColor(150, 150, 150);
+
+/// Couleur de texte des libellés (gris foncé lisible).
+const TEXT_COLOR: RGBColor = RGBColor(60, 60, 60);
+
+/// Thème graphique portant les couleurs de marque Lunatech.
+///
+/// Construit depuis `AppConfig` via [`ChartTheme::from_config`]. Les couleurs sont
+/// converties une fois en `RGBColor` pour être réutilisées par les fonctions de
+/// dessin sans reparser le hexadécimal.
+#[derive(Debug, Clone)]
+pub struct ChartTheme {
+    /// Couleur primaire de la marque (barres et polygone client).
+    pub primary: RGBColor,
+    /// Couleur secondaire de la marque (barre de la médiane sectorielle).
+    pub secondary: RGBColor,
+    /// Couleur de grille et de fond neutre.
+    pub grid: RGBColor,
+    /// Couleur de texte des libellés.
+    pub text: RGBColor,
 }
 
-/// Stub V1 : retourne un SVG vide.
-pub fn comparison_bar_svg(_self_score: f32, _benchmark: f32) -> String {
-    r#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"></svg>"#.into()
+impl ChartTheme {
+    /// Construit le thème à partir de la configuration applicative.
+    ///
+    /// Parse `company_primary_color` et `company_secondary_color` (format
+    /// `#RRGGBB`). Un hexadécimal invalide remonte une [`AppError::Chart`] avec un
+    /// message en français, sans panic ni `unwrap`.
+    pub fn from_config(config: &AppConfig) -> Result<ChartTheme, AppError> {
+        Ok(ChartTheme {
+            primary: parse_hex_color(&config.company_primary_color)?,
+            secondary: parse_hex_color(&config.company_secondary_color)?,
+            grid: GRID_COLOR,
+            text: TEXT_COLOR,
+        })
+    }
+}
+
+/// Parse une couleur hexadécimale `#RRGGBB` (le `#` initial est optionnel) en
+/// `RGBColor`. Exactement 6 chiffres hexadécimaux sont attendus.
+fn parse_hex_color(hex: &str) -> Result<RGBColor, AppError> {
+    let cleaned = hex.strip_prefix('#').unwrap_or(hex);
+
+    if cleaned.len() != 6 || !cleaned.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(AppError::Chart(format!(
+            "couleur hexadécimale invalide : {hex}, format attendu #RRGGBB"
+        )));
+    }
+
+    let parse_channel = |start: usize| -> Result<u8, AppError> {
+        u8::from_str_radix(&cleaned[start..start + 2], 16)
+            .map_err(|e| AppError::Chart(format!("couleur hexadécimale invalide : {hex} ({e})")))
+    };
+
+    let r = parse_channel(0)?;
+    let g = parse_channel(2)?;
+    let b = parse_channel(4)?;
+
+    Ok(RGBColor(r, g, b))
+}
+
+/// Retourne les 6 scores dans l'ordre des dimensions Cisco, bornés à [0, 100].
+fn ordered_scores(scores: &DimensionScores) -> [f32; 6] {
+    [
+        scores.strategy,
+        scores.data,
+        scores.infrastructure,
+        scores.talent,
+        scores.governance,
+        scores.culture,
+    ]
+    .map(|v| v.clamp(0.0, 100.0))
+}
+
+/// Dessine le radar des 6 dimensions Cisco AI Readiness Index (scores client).
+///
+/// Le radar n'est pas un type natif de plotters : il est tracé manuellement. Les 6
+/// axes sont répartis tous les 60 degrés, la grille de fond aux niveaux 25, 50, 75
+/// et 100, et le polygone des scores client est rempli en couleur primaire. Les
+/// libellés FR sont placés à l'extérieur de chaque axe.
+///
+/// Le SVG est écrit dans un `String` en mémoire (pas de fichier). La fonction est
+/// pure et déterministe : même entrée, même sortie octet pour octet.
+pub fn radar_svg(scores: &DimensionScores, theme: &ChartTheme) -> Result<String, AppError> {
+    const WIDTH: u32 = 480;
+    const HEIGHT: u32 = 480;
+    let cx = WIDTH as f64 / 2.0;
+    let cy = HEIGHT as f64 / 2.0;
+    let radius = 150.0_f64;
+
+    let values = ordered_scores(scores);
+
+    // Angles des 6 axes : on part du haut (-90 degrés) et on tourne dans le sens
+    // horaire, un axe tous les 60 degrés.
+    let angle_for = |i: usize| -> f64 {
+        let step = std::f64::consts::TAU / 6.0;
+        -std::f64::consts::FRAC_PI_2 + step * i as f64
+    };
+
+    let point_at = |i: usize, ratio: f64| -> (i32, i32) {
+        let a = angle_for(i);
+        let x = cx + radius * ratio * a.cos();
+        let y = cy + radius * ratio * a.sin();
+        (x.round() as i32, y.round() as i32)
+    };
+
+    let mut buffer = String::new();
+    {
+        let backend = SVGBackend::with_string(&mut buffer, (WIDTH, HEIGHT));
+        let area = backend.into_drawing_area();
+        area.fill(&WHITE)
+            .map_err(|e| AppError::Chart(format!("échec du remplissage du fond : {e}")))?;
+
+        // Grille de fond : un hexagone par niveau 25 / 50 / 75 / 100.
+        for level in [25u32, 50, 75, 100] {
+            let ratio = level as f64 / 100.0;
+            let ring: Vec<(i32, i32)> = (0..=6).map(|i| point_at(i % 6, ratio)).collect();
+            area.draw(&PathElement::new(ring, theme.grid.mix(0.5)))
+                .map_err(|e| AppError::Chart(format!("échec du tracé de la grille : {e}")))?;
+        }
+
+        // Axes radiaux du centre vers chaque sommet.
+        for i in 0..6 {
+            let outer = point_at(i, 1.0);
+            area.draw(&PathElement::new(
+                vec![(cx.round() as i32, cy.round() as i32), outer],
+                theme.grid.mix(0.5),
+            ))
+            .map_err(|e| AppError::Chart(format!("échec du tracé d'un axe : {e}")))?;
+        }
+
+        // Polygone des scores client, fermé, en couleur primaire.
+        let mut polygon: Vec<(i32, i32)> = (0..6)
+            .map(|i| point_at(i, values[i] as f64 / 100.0))
+            .collect();
+        if let Some(&first) = polygon.first() {
+            polygon.push(first);
+        }
+        area.draw(&Polygon::new(
+            polygon.clone(),
+            theme.primary.mix(0.25).filled(),
+        ))
+        .map_err(|e| AppError::Chart(format!("échec du remplissage du polygone : {e}")))?;
+        area.draw(&PathElement::new(polygon, theme.primary.stroke_width(2)))
+            .map_err(|e| AppError::Chart(format!("échec du contour du polygone : {e}")))?;
+
+        // Sommets du polygone.
+        for i in 0..6 {
+            let p = point_at(i, values[i] as f64 / 100.0);
+            area.draw(&Circle::new(p, 3, theme.primary.filled()))
+                .map_err(|e| AppError::Chart(format!("échec d'un sommet : {e}")))?;
+        }
+
+        // Libellés FR à l'extérieur de chaque axe.
+        let label_style = (FONT_FAMILY, 14).into_font().color(&theme.text);
+        for i in 0..6 {
+            let (lx, ly) = point_at(i, 1.18);
+            // Ancrage horizontal selon la position de l'axe pour éviter le débord.
+            let a = angle_for(i);
+            let anchor = if a.cos().abs() < 0.2 {
+                plotters::style::text_anchor::HPos::Center
+            } else if a.cos() > 0.0 {
+                plotters::style::text_anchor::HPos::Left
+            } else {
+                plotters::style::text_anchor::HPos::Right
+            };
+            let style = label_style
+                .clone()
+                .pos(plotters::style::text_anchor::Pos::new(
+                    anchor,
+                    plotters::style::text_anchor::VPos::Center,
+                ));
+            area.draw_text(DIMENSION_LABELS[i], &style, (lx, ly))
+                .map_err(|e| AppError::Chart(format!("échec d'un libellé : {e}")))?;
+        }
+
+        area.present()
+            .map_err(|e| AppError::Chart(format!("échec de la finalisation du SVG : {e}")))?;
+    }
+
+    Ok(buffer)
+}
+
+/// Dessine les barres horizontales comparant le score client à la médiane
+/// sectorielle (p50) pour chacune des 6 dimensions.
+///
+/// Chaque dimension a une paire de barres : le client en couleur primaire, la
+/// médiane en couleur secondaire. Quand `medians` est `None` (benchmark absent,
+/// dégradation gracieuse), seules les barres client sont dessinées, sans planter.
+///
+/// Le SVG est écrit dans un `String` en mémoire. La fonction est pure et
+/// déterministe.
+pub fn comparison_bars_svg(
+    scores: &DimensionScores,
+    medians: Option<&DimensionScores>,
+    theme: &ChartTheme,
+) -> Result<String, AppError> {
+    const WIDTH: u32 = 520;
+    const HEIGHT: u32 = 360;
+    const MARGIN_LEFT: i32 = 130;
+    const MARGIN_RIGHT: i32 = 30;
+    const MARGIN_TOP: i32 = 20;
+    const MARGIN_BOTTOM: i32 = 20;
+
+    let client = ordered_scores(scores);
+    let median = medians.map(ordered_scores);
+
+    let plot_width = (WIDTH as i32 - MARGIN_LEFT - MARGIN_RIGHT) as f64;
+    let row_height = (HEIGHT as i32 - MARGIN_TOP - MARGIN_BOTTOM) / 6;
+    // Hauteur d'une barre : si médiane présente, deux barres par ligne.
+    let bar_height = if median.is_some() {
+        (row_height as f64 * 0.32) as i32
+    } else {
+        (row_height as f64 * 0.5) as i32
+    };
+
+    let x_for = |value: f32| -> i32 { MARGIN_LEFT + (plot_width * value as f64 / 100.0) as i32 };
+
+    let mut buffer = String::new();
+    {
+        let backend = SVGBackend::with_string(&mut buffer, (WIDTH, HEIGHT));
+        let area = backend.into_drawing_area();
+        area.fill(&WHITE)
+            .map_err(|e| AppError::Chart(format!("échec du remplissage du fond : {e}")))?;
+
+        let label_style = (FONT_FAMILY, 13).into_font().color(&theme.text);
+        let axis_style = theme.grid.mix(0.5);
+
+        // Ligne de base de l'axe vertical (à 0).
+        area.draw(&PathElement::new(
+            vec![
+                (MARGIN_LEFT, MARGIN_TOP),
+                (MARGIN_LEFT, HEIGHT as i32 - MARGIN_BOTTOM),
+            ],
+            axis_style,
+        ))
+        .map_err(|e| AppError::Chart(format!("échec de l'axe vertical : {e}")))?;
+
+        for i in 0..6 {
+            let row_top = MARGIN_TOP + row_height * i as i32;
+            let row_center = row_top + row_height / 2;
+
+            // Libellé FR de la dimension, à gauche.
+            let style = label_style
+                .clone()
+                .pos(plotters::style::text_anchor::Pos::new(
+                    plotters::style::text_anchor::HPos::Left,
+                    plotters::style::text_anchor::VPos::Center,
+                ));
+            area.draw_text(DIMENSION_LABELS[i], &style, (8, row_center))
+                .map_err(|e| AppError::Chart(format!("échec d'un libellé : {e}")))?;
+
+            match median {
+                Some(med) => {
+                    // Barre client au-dessus, barre médiane en dessous.
+                    let gap = 2;
+                    let client_top = row_center - bar_height - gap / 2;
+                    let median_top = row_center + gap / 2;
+
+                    area.draw(&Rectangle::new(
+                        [
+                            (MARGIN_LEFT, client_top),
+                            (x_for(client[i]), client_top + bar_height),
+                        ],
+                        theme.primary.filled(),
+                    ))
+                    .map_err(|e| AppError::Chart(format!("échec d'une barre client : {e}")))?;
+
+                    area.draw(&Rectangle::new(
+                        [
+                            (MARGIN_LEFT, median_top),
+                            (x_for(med[i]), median_top + bar_height),
+                        ],
+                        theme.secondary.filled(),
+                    ))
+                    .map_err(|e| AppError::Chart(format!("échec d'une barre médiane : {e}")))?;
+                }
+                None => {
+                    let top = row_center - bar_height / 2;
+                    area.draw(&Rectangle::new(
+                        [(MARGIN_LEFT, top), (x_for(client[i]), top + bar_height)],
+                        theme.primary.filled(),
+                    ))
+                    .map_err(|e| AppError::Chart(format!("échec d'une barre client : {e}")))?;
+                }
+            }
+        }
+
+        area.present()
+            .map_err(|e| AppError::Chart(format!("échec de la finalisation du SVG : {e}")))?;
+    }
+
+    Ok(buffer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn theme() -> ChartTheme {
+        ChartTheme {
+            primary: RGBColor(11, 95, 255),
+            secondary: RGBColor(255, 212, 59),
+            grid: GRID_COLOR,
+            text: TEXT_COLOR,
+        }
+    }
+
+    fn sample_scores() -> DimensionScores {
+        DimensionScores {
+            strategy: 40.0,
+            data: 65.0,
+            infrastructure: 30.0,
+            talent: 55.0,
+            governance: 20.0,
+            culture: 70.0,
+        }
+    }
+
+    fn config_with(primary: &str, secondary: &str) -> AppConfig {
+        AppConfig {
+            host: "0.0.0.0".into(),
+            port: 3000,
+            database_url: "sqlite::memory:".into(),
+            insee_api_base: String::new(),
+            insee_api_key: None,
+            recherche_entreprises_base: String::new(),
+            annuaire_entreprises_base: String::new(),
+            france_travail_base: String::new(),
+            france_travail_client_id: None,
+            france_travail_client_secret: None,
+            bodacc_base: String::new(),
+            github_api_base: String::new(),
+            github_token: None,
+            company_name: "Lunatech".into(),
+            company_primary_color: primary.into(),
+            company_secondary_color: secondary.into(),
+        }
+    }
+
+    fn contains_all_labels(svg: &str) -> bool {
+        DIMENSION_LABELS.iter().all(|l| svg.contains(l))
+    }
+
+    /// Vrai si le code couleur hexadécimal apparait dans le SVG, sans tenir
+    /// compte de la casse (plotters écrit les couleurs en majuscules, mais on ne
+    /// veut pas que le test casse si cette convention change).
+    fn contains_color(svg: &str, hex: &str) -> bool {
+        svg.to_ascii_lowercase().contains(&hex.to_ascii_lowercase())
+    }
+
+    #[test]
+    fn radar_svg_non_vide_avec_libelles_fr() {
+        let svg = radar_svg(&sample_scores(), &theme()).expect("radar");
+        assert!(!svg.is_empty());
+        assert!(svg.contains("<svg"));
+        assert!(
+            contains_all_labels(&svg),
+            "les 6 libellés FR doivent être présents"
+        );
+    }
+
+    #[test]
+    fn comparison_bars_svg_non_vide_avec_libelles_fr() {
+        let medians = DimensionScores {
+            strategy: 50.0,
+            data: 50.0,
+            infrastructure: 45.0,
+            talent: 48.0,
+            governance: 40.0,
+            culture: 52.0,
+        };
+        let svg = comparison_bars_svg(&sample_scores(), Some(&medians), &theme()).expect("barres");
+        assert!(!svg.is_empty());
+        assert!(svg.contains("<svg"));
+        assert!(contains_all_labels(&svg));
+    }
+
+    #[test]
+    fn radar_svg_deterministe() {
+        let a = radar_svg(&sample_scores(), &theme()).expect("a");
+        let b = radar_svg(&sample_scores(), &theme()).expect("b");
+        assert_eq!(
+            a, b,
+            "même entrée doit donner la même sortie octet pour octet"
+        );
+    }
+
+    #[test]
+    fn comparison_bars_svg_deterministe() {
+        let medians = sample_scores();
+        let a = comparison_bars_svg(&sample_scores(), Some(&medians), &theme()).expect("a");
+        let b = comparison_bars_svg(&sample_scores(), Some(&medians), &theme()).expect("b");
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn radar_svg_cas_limites_sans_panic() {
+        let zeros = DimensionScores::default();
+        let hundreds = DimensionScores {
+            strategy: 100.0,
+            data: 100.0,
+            infrastructure: 100.0,
+            talent: 100.0,
+            governance: 100.0,
+            culture: 100.0,
+        };
+        assert!(!radar_svg(&zeros, &theme()).expect("zeros").is_empty());
+        assert!(!radar_svg(&hundreds, &theme()).expect("hundreds").is_empty());
+    }
+
+    #[test]
+    fn comparison_bars_svg_mediane_absente_sans_panic() {
+        let svg = comparison_bars_svg(&sample_scores(), None, &theme()).expect("sans médiane");
+        assert!(!svg.is_empty());
+        assert!(contains_all_labels(&svg));
+    }
+
+    #[test]
+    fn comparison_bars_svg_cas_limites_sans_panic() {
+        let zeros = DimensionScores::default();
+        let hundreds = DimensionScores {
+            strategy: 100.0,
+            data: 100.0,
+            infrastructure: 100.0,
+            talent: 100.0,
+            governance: 100.0,
+            culture: 100.0,
+        };
+        assert!(!comparison_bars_svg(&zeros, Some(&hundreds), &theme())
+            .expect("limites")
+            .is_empty());
+    }
+
+    #[test]
+    fn from_config_couleurs_par_defaut_ok() {
+        let config = config_with("#0B5FFF", "#FFD43B");
+        let theme = ChartTheme::from_config(&config).expect("thème par défaut");
+        assert_eq!(theme.primary, RGBColor(11, 95, 255));
+        assert_eq!(theme.secondary, RGBColor(255, 212, 59));
+    }
+
+    #[test]
+    fn from_config_sans_diese_ok() {
+        let config = config_with("0B5FFF", "FFD43B");
+        let theme = ChartTheme::from_config(&config).expect("sans dièse");
+        assert_eq!(theme.primary, RGBColor(11, 95, 255));
+    }
+
+    #[test]
+    fn from_config_hex_invalide_renvoie_erreur() {
+        let config = config_with("#XYZ123", "#FFD43B");
+        let err = ChartTheme::from_config(&config).expect_err("doit échouer");
+        assert!(matches!(err, AppError::Chart(_)));
+    }
+
+    #[test]
+    fn from_config_longueur_invalide_renvoie_erreur() {
+        let config = config_with("#FFF", "#FFD43B");
+        let err = ChartTheme::from_config(&config).expect_err("doit échouer");
+        assert!(matches!(err, AppError::Chart(_)));
+    }
+
+    // --- Validité structurelle du SVG (décodable par Typst en aval, T-01-09) ---
+
+    #[test]
+    fn radar_svg_bien_forme() {
+        let svg = radar_svg(&sample_scores(), &theme()).expect("radar");
+        let trimmed = svg.trim();
+        assert!(
+            trimmed.contains("<svg"),
+            "le SVG radar doit contenir une balise d'ouverture <svg"
+        );
+        assert!(
+            trimmed.ends_with("</svg>"),
+            "le SVG radar doit se terminer par </svg>, fin observée : {}",
+            &trimmed[trimmed.len().saturating_sub(40)..]
+        );
+    }
+
+    #[test]
+    fn comparison_bars_svg_bien_forme() {
+        let medians = sample_scores();
+        let svg = comparison_bars_svg(&sample_scores(), Some(&medians), &theme()).expect("barres");
+        let trimmed = svg.trim();
+        assert!(
+            trimmed.contains("<svg"),
+            "le SVG barres doit contenir une balise d'ouverture <svg"
+        );
+        assert!(
+            trimmed.ends_with("</svg>"),
+            "le SVG barres doit se terminer par </svg>"
+        );
+    }
+
+    #[test]
+    fn comparison_bars_svg_sans_mediane_bien_forme() {
+        let svg = comparison_bars_svg(&sample_scores(), None, &theme()).expect("sans médiane");
+        let trimmed = svg.trim();
+        assert!(trimmed.contains("<svg"));
+        assert!(trimmed.ends_with("</svg>"));
+    }
+
+    // --- Robustesse du parsing hex de from_config ---
+
+    #[test]
+    fn parse_hex_valeurs_rgb_attendues() {
+        // Vérifie le décodage canal par canal sur un hex connu.
+        let theme = ChartTheme::from_config(&config_with("#0B5FFF", "#000000"))
+            .expect("hex connu");
+        assert_eq!(theme.primary, RGBColor(0x0B, 0x5F, 0xFF));
+        assert_eq!(theme.secondary, RGBColor(0, 0, 0));
+    }
+
+    #[test]
+    fn parse_hex_casse_mixte_acceptee() {
+        // La casse mixte doit décoder vers la même valeur que la casse haute.
+        let mixte = ChartTheme::from_config(&config_with("#aAbBcC", "#FfFfFf"))
+            .expect("casse mixte");
+        assert_eq!(mixte.primary, RGBColor(0xAA, 0xBB, 0xCC));
+        assert_eq!(mixte.secondary, RGBColor(255, 255, 255));
+    }
+
+    #[test]
+    fn parse_hex_sept_chiffres_rejete() {
+        let err = ChartTheme::from_config(&config_with("#0B5FFFF", "#FFD43B"))
+            .expect_err("7 chiffres doit échouer");
+        assert!(matches!(err, AppError::Chart(_)));
+    }
+
+    #[test]
+    fn parse_hex_cinq_chiffres_rejete() {
+        let err = ChartTheme::from_config(&config_with("#0B5FF", "#FFD43B"))
+            .expect_err("5 chiffres doit échouer");
+        assert!(matches!(err, AppError::Chart(_)));
+    }
+
+    #[test]
+    fn parse_hex_chaine_vide_rejetee() {
+        let err = ChartTheme::from_config(&config_with("", "#FFD43B"))
+            .expect_err("chaîne vide doit échouer");
+        assert!(matches!(err, AppError::Chart(_)));
+    }
+
+    #[test]
+    fn parse_hex_caracteres_non_hex_rejetes() {
+        // Bonne longueur mais 'G' et 'Z' ne sont pas hexadécimaux.
+        let err = ChartTheme::from_config(&config_with("#0G5FFZ", "#FFD43B"))
+            .expect_err("caractères non hex doivent échouer");
+        assert!(matches!(err, AppError::Chart(_)));
+    }
+
+    // --- Le thème est réellement utilisé dans le rendu ---
+
+    #[test]
+    fn radar_svg_utilise_couleur_primaire() {
+        // Le contour, les sommets et le remplissage du polygone client utilisent la
+        // couleur primaire : son code hex doit apparaître dans la sortie.
+        let svg = radar_svg(&sample_scores(), &theme()).expect("radar");
+        assert!(
+            contains_color(&svg, "#0B5FFF"),
+            "la couleur primaire du thème doit apparaître dans le SVG radar"
+        );
+    }
+
+    #[test]
+    fn comparison_bars_svg_utilise_couleurs_du_theme() {
+        let medians = sample_scores();
+        let svg = comparison_bars_svg(&sample_scores(), Some(&medians), &theme()).expect("barres");
+        assert!(
+            contains_color(&svg, "#0B5FFF"),
+            "la couleur primaire (barre client) doit apparaître"
+        );
+        assert!(
+            contains_color(&svg, "#FFD43B"),
+            "la couleur secondaire (barre médiane) doit apparaître quand la médiane existe"
+        );
+    }
+
+    // --- La barre médiane est réellement dessinée quand le benchmark existe ---
+
+    #[test]
+    fn comparison_bars_svg_avec_mediane_differe_de_sans() {
+        // Prouve que la médiane modifie le rendu (barre supplémentaire dessinée),
+        // pas seulement qu'aucun panic ne survient.
+        let medians = DimensionScores {
+            strategy: 50.0,
+            data: 50.0,
+            infrastructure: 45.0,
+            talent: 48.0,
+            governance: 40.0,
+            culture: 52.0,
+        };
+        let avec = comparison_bars_svg(&sample_scores(), Some(&medians), &theme()).expect("avec");
+        let sans = comparison_bars_svg(&sample_scores(), None, &theme()).expect("sans");
+        assert_ne!(
+            avec, sans,
+            "le SVG avec médiane doit différer du SVG sans médiane"
+        );
+        // La couleur secondaire ne doit apparaître que dans la version avec médiane.
+        assert!(contains_color(&avec, "#FFD43B"));
+        assert!(!contains_color(&sans, "#FFD43B"));
+    }
+
+    // --- Clamp des scores hors bornes (le code fait .clamp(0.0, 100.0)) ---
+
+    #[test]
+    fn radar_svg_clamp_scores_hors_bornes() {
+        // Valeurs négatives et au-delà de 100 : le code clamp à [0, 100], donc le
+        // rendu doit être identique aux bornes correspondantes, sans panic.
+        let hors_bornes = DimensionScores {
+            strategy: -50.0,
+            data: 250.0,
+            infrastructure: -1.0,
+            talent: 100.0,
+            governance: 0.0,
+            culture: 1000.0,
+        };
+        let bornes = DimensionScores {
+            strategy: 0.0,
+            data: 100.0,
+            infrastructure: 0.0,
+            talent: 100.0,
+            governance: 0.0,
+            culture: 100.0,
+        };
+        let svg_hors = radar_svg(&hors_bornes, &theme()).expect("hors bornes");
+        let svg_bornes = radar_svg(&bornes, &theme()).expect("bornes");
+        assert!(!svg_hors.is_empty());
+        assert_eq!(
+            svg_hors, svg_bornes,
+            "les scores hors bornes doivent être clampés et rendre comme les bornes"
+        );
+    }
+
+    #[test]
+    fn comparison_bars_svg_clamp_scores_hors_bornes() {
+        let hors_bornes = DimensionScores {
+            strategy: -10.0,
+            data: 500.0,
+            infrastructure: -100.0,
+            talent: 100.0,
+            governance: 0.0,
+            culture: 120.0,
+        };
+        let bornes = DimensionScores {
+            strategy: 0.0,
+            data: 100.0,
+            infrastructure: 0.0,
+            talent: 100.0,
+            governance: 0.0,
+            culture: 100.0,
+        };
+        let svg_hors =
+            comparison_bars_svg(&hors_bornes, Some(&bornes), &theme()).expect("hors bornes");
+        let svg_bornes =
+            comparison_bars_svg(&bornes, Some(&bornes), &theme()).expect("bornes");
+        assert!(!svg_hors.is_empty());
+        assert_eq!(svg_hors, svg_bornes);
+    }
 }

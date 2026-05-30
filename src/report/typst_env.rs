@@ -263,11 +263,13 @@ mod tests {
     #[test]
     fn fichier_virtuel_sert_les_octets_exacts() {
         let contenu = b"<svg><rect/></svg>".to_vec();
-        let world =
-            LunatechWorld::new("= Titre".to_string()).with_virtual_file("/logo.svg", contenu.clone());
+        let world = LunatechWorld::new("= Titre".to_string())
+            .with_virtual_file("/logo.svg", contenu.clone());
 
         let logo_id = FileId::new(None, VirtualPath::new("/logo.svg"));
-        let bytes = world.file(logo_id).expect("le fichier virtuel doit etre resolu");
+        let bytes = world
+            .file(logo_id)
+            .expect("le fichier virtuel doit etre resolu");
         assert_eq!(
             bytes.as_ref(),
             contenu.as_slice(),
@@ -360,7 +362,9 @@ mod tests {
     #[test]
     fn today_renvoie_une_annee_plausible() {
         let world = LunatechWorld::new("= Titre".to_string());
-        let date = world.today(None).expect("today doit renvoyer une date valide");
+        let date = world
+            .today(None)
+            .expect("today doit renvoyer une date valide");
         let annee = date.year().expect("la date doit porter une annee");
         assert!(
             (2026..=2100).contains(&annee),

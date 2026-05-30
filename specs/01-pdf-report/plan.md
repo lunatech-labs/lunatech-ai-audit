@@ -133,7 +133,9 @@ On n'embarque pas de variantes italiques (non utilisées) ni les jeux de glyphes
 pub fn radar_svg(scores: &DimensionScores, theme: &ChartTheme) -> Result<String, AppError>;
 
 /// Barres horizontales : score client vs médiane sectorielle (p50) par dimension.
-pub fn comparison_bars_svg(scores: &DimensionScores, medians: &DimensionScores, theme: &ChartTheme) -> Result<String, AppError>;
+/// `medians` est optionnel : `None` quand le benchmark sectoriel est absent
+/// (graceful degradation), auquel cas seules les barres client sont tracées.
+pub fn comparison_bars_svg(scores: &DimensionScores, medians: Option<&DimensionScores>, theme: &ChartTheme) -> Result<String, AppError>;
 ```
 
 - Backend : `SVGBackend` de plotters (déja activé via feature `svg_backend` dans `Cargo.toml`). On écrit dans un `String` (buffer mémoire), pas de fichier.
@@ -240,7 +242,7 @@ impl ReportData {
 
 // report/charts.rs
 pub fn radar_svg(scores: &DimensionScores, theme: &ChartTheme) -> Result<String, AppError>;
-pub fn comparison_bars_svg(scores: &DimensionScores, medians: &DimensionScores, theme: &ChartTheme) -> Result<String, AppError>;
+pub fn comparison_bars_svg(scores: &DimensionScores, medians: Option<&DimensionScores>, theme: &ChartTheme) -> Result<String, AppError>;
 
 // report/pdf.rs
 pub fn build(data: &ReportData) -> Result<Vec<u8>, AppError>;

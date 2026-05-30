@@ -57,7 +57,7 @@ L'ordre ci-dessous est exécutable : chaque tâche ne dépend que de tâches sit
 **Critère d'acceptation** : tests unitaires : chaque fonction renvoie un SVG non vide contenant les 6 libellés FR (Stratégie, Données, Infrastructure, Talents, Gouvernance, Culture) ; sortie identique pour une même entrée (déterminisme) ; cas limites scores 0, scores 100 et médiane `None` sans panic.
 **Effort estimé** : ~60 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
