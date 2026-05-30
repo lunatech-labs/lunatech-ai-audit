@@ -39,7 +39,7 @@ Toutes gratuites. Certaines demandent une clé optionnelle pour de meilleurs quo
 - **URL** : `https://api.francetravail.io/partenaire/offresdemploi/v2`
 - **Auth** : OAuth client credentials (gratuit sur https://francetravail.io).
 - **Usage** : offres d'emploi publiées par l'entreprise.
-- **Endpoint** : `GET /offres/search?entreprise=<siret>&motsCles=...`
+- **Endpoint** : `GET /offres/search?motsCles=<nom>&range=0-149`. L'API n'expose aucun filtre par SIRET ou SIREN en requête : on recherche par nom puis on rattache les offres à l'entreprise côté client via `entreprise.siret` dans la réponse, avec repli sur le nom normalisé. Voir `specs/00-foundations/api-research/france-travail.md`.
 - **Signaux dérivés** (cœur de notre triangulation) :
   - Postes "data scientist", "ML engineer", "AI engineer" actifs ou récents → talent réel
   - Postes mentionnant "LLM", "RAG", "MLOps" → maturité tech
