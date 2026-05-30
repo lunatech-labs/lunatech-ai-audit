@@ -165,7 +165,7 @@ L'ordre ci-dessous est exécutable : chaque tâche ne dépend que de tâches sit
 **Critère d'acceptation** : `cargo test --release` passe : route 200 dans les deux cas, PDF entre 8 et 12 pages, sections présentes, génération sous 3 secondes ; checklist manuelle d'ouverture multi-lecteurs cochée.
 **Effort estimé** : ~60 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
