@@ -1,0 +1,89 @@
+//! Lunatech AI Audit - entrypoint.
+//!
+//! Web app Axum qui évalue la maturité AI d'une entreprise via :
+//! 1. Enrichissement automatique depuis APIs publiques (INSEE, France Travail, GitHub, BODACC)
+//! 2. Questionnaire court de 10 à 12 questions
+//! 3. Évaluation de la faisabilité du cas d'usage prioritaire
+//! 4. Génération d'un PDF avec plan d'action 30-60-90 jours
+//!
+//! Méthodologie : Cisco AI Readiness Index + NIST AI RMF + AI-CAM (Bruton 2023).
+//! Voir docs/SCORING.md pour le détail.
+
+use std::net::SocketAddr;
+use anyhow::Result;
+use axum::Router;
+use tower_http::services::ServeDir;
+use tower_http::trace::TraceLayer;
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+
+mod config;
+mod error;
+mod models;
+mod routes;
+mod scoring;
+mod enrichment;
+mod report;
+
+use config::AppConfig;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub config: AppConfig,
+    pub db: sqlx::SqlitePool,
+    pub http: reqwest::Client,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    dotenvy::dotenv().ok();
+    init_tracing();
+
+    let config = AppConfig::from_env()?;
+    let db = init_db(&config.database_url).await?;
+    let http = reqwest::Client::builder()
+        .user_agent("lunatech-ai-audit/0.1")
+        .timeout(std::time::Duration::from_secs(5))
+        .build()?;
+
+    let state = AppState { config: config.clone(), db, http };
+
+    let app = Router::new()
+        .merge(routes::router(state.clone()))
+        .nest_service("/static", ServeDir::new("static"))
+        .layer(TraceLayer::new_for_http());
+
+    let addr: SocketAddr = format!("{}:{}", config.host, config.port).parse()?;
+    tracing::info!("Lunatech AI Audit en écoute sur http://{}", addr);
+
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(listener, app).await?;
+
+    Ok(())
+}
+
+fn init_tracing() {
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| "lunatech_ai_audit=debug,tower_http=info".into()))
+        .with(tracing_subscriber::fmt::layer())
+        .init();
+}
+
+async fn init_db(url: &str) -> Result<sqlx::SqlitePool> {
+    // Crée le fichier s'il n'existe pas (mode SQLite local).
+    if let Some(path) = url.strip_prefix("sqlite://") {
+        if let Some(parent) = std::path::Path::new(path).parent() {
+            std::fs::create_dir_all(parent).ok();
+        }
+        // Touch.
+        std::fs::OpenOptions::new().create(true).write(true).open(path).ok();
+    }
+
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(5)
+        .connect(url)
+        .await?;
+
+    sqlx::migrate!("./migrations").run(&pool).await?;
+    Ok(pool)
+}

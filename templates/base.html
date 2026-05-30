@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{% block title %}Lunatech AI Audit{% endblock %}</title>
+  <link rel="stylesheet" href="/static/css/styles.css">
+  <script src="https://unpkg.com/htmx.org@2.0.0" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/alpinejs@3.13.5/dist/cdn.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1" defer></script>
+</head>
+<body>
+  <header class="topbar" style="--brand: {{ primary_color }}">
+    <a class="brand" href="/">
+      <span class="logo-dot"></span>
+      <span class="brand-name">{{ company_name }}</span>
+      <span class="brand-sub">AI Audit</span>
+    </a>
+    <nav>
+      <a href="/" class="nav-link">Accueil</a>
+    </nav>
+  </header>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="footer">
+    <p>Outil gratuit offert par {{ company_name }}. Méthodologie : Cisco AI Readiness Index, NIST AI RMF, Bruton et al. 2023.</p>
+  </footer>
+</body>
+</html>

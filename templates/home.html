@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+
+{% block title %}AI Audit gratuit - {{ company_name }}{% endblock %}
+
+{% block content %}
+<section class="hero">
+  <div class="hero-content">
+    <span class="badge">Outil gratuit, 5 minutes, sans inscription</span>
+    <h1>Mesurez la maturité AI de votre entreprise.</h1>
+    <p class="lead">
+      Un audit objectif fondé sur le Cisco AI Readiness Index et la recherche académique récente.
+      Nous combinons les données publiques de votre entreprise et 10 questions ciblées
+      pour vous livrer un plan d'action concret sur 30, 60 et 90 jours.
+    </p>
+
+    <form action="/audit" method="post" class="audit-start">
+      <label for="siren_or_name">Votre entreprise</label>
+      <div class="input-row">
+        <input id="siren_or_name" name="siren_or_name" type="text"
+               placeholder="SIREN ou nom (ex : Lunatech)" required autofocus>
+        <button type="submit">Démarrer mon audit</button>
+      </div>
+      <p class="hint">Aucune donnée personnelle requise pour commencer. Le rapport PDF est gratuit.</p>
+    </form>
+  </div>
+</section>
+
+<section class="how">
+  <h2>Comment ça marche</h2>
+  <ol class="steps">
+    <li>
+      <span class="step-num">1</span>
+      <h3>Enrichissement automatique</h3>
+      <p>Nous interrogeons INSEE, France Travail, BODACC, GitHub et votre site web pour pré-remplir un dossier objectif sur votre entreprise.</p>
+    </li>
+    <li>
+      <span class="step-num">2</span>
+      <h3>Questionnaire court</h3>
+      <p>10 à 12 questions sur stratégie, données, infrastructure, talents, gouvernance et culture. 5 minutes.</p>
+    </li>
+    <li>
+      <span class="step-num">3</span>
+      <h3>Votre cas d'usage prioritaire</h3>
+      <p>On évalue la faisabilité réelle de votre premier projet AI, pas juste un score abstrait.</p>
+    </li>
+    <li>
+      <span class="step-num">4</span>
+      <h3>Rapport PDF avec plan 30-60-90</h3>
+      <p>Score sur 100, comparaison sectorielle, top forces et écarts, et actions concrètes priorisées.</p>
+    </li>
+  </ol>
+</section>
+
+<section class="trust">
+  <h2>Méthodologie</h2>
+  <p>
+    Notre outil triangule trois sources de scoring pour éviter le biais d'auto-évaluation
+    documenté par Sopra Steria (gap de 21 points entre dirigeants et managers) et METR
+    (gap de 40 points perception vs réalité) :
+  </p>
+  <div class="cards">
+    <div class="card">
+      <h3>Signaux objectifs</h3>
+      <p>40 % du score. Issus de 8 sources publiques.</p>
+    </div>
+    <div class="card">
+      <h3>Auto-évaluation</h3>
+      <p>40 % du score. 10 questions sur les 6 piliers Cisco.</p>
+    </div>
+    <div class="card">
+      <h3>Faisabilité du cas d'usage</h3>
+      <p>20 % du score. Le différenciateur Lunatech.</p>
+    </div>
+  </div>
+</section>
+{% endblock %}

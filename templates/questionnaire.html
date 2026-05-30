@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+
+{% block title %}Audit AI - étape {{ step }}/{{ total_steps }}{% endblock %}
+
+{% block content %}
+<section class="step-page">
+  <div class="progress-wrap">
+    <div class="progress-bar" style="width: {{ progress_pct }}%; background: {{ primary_color }}"></div>
+  </div>
+  <p class="progress-label">Étape {{ step }} sur {{ total_steps }} - {{ company_name }}</p>
+
+  <form method="post" action="/audit/{{ audit_id }}/step/{{ step }}" class="step-form">
+
+    {% if step == 1 %}
+      <h2>Confirmez les informations sur votre entreprise</h2>
+      <p>Nous avons pré-rempli certains champs depuis les données publiques. Ajustez si besoin.</p>
+
+      <label for="q1_size">Effectif de l'entreprise</label>
+      <select id="q1_size" name="q1_size" required>
+        <option value="">Sélectionner</option>
+        <option value="<10">moins de 10</option>
+        <option value="10-49">10 à 49</option>
+        <option value="50-249">50 à 249</option>
+        <option value="250-999">250 à 999</option>
+        <option value="1000-4999">1000 à 4999</option>
+        <option value="5000+">5000 et plus</option>
+      </select>
+
+      <label for="q2_role">Votre rôle</label>
+      <select id="q2_role" name="q2_role" required>
+        <option value="">Sélectionner</option>
+        <option value="dirigeant">Dirigeant</option>
+        <option value="dsi">DSI ou CTO</option>
+        <option value="metier">Métier (Marketing, Finance, RH...)</option>
+        <option value="data">Data ou AI</option>
+        <option value="autre">Autre</option>
+      </select>
+
+      <label for="q3_stage">Stade actuel d'adoption AI</label>
+      <select id="q3_stage" name="q3_stage" required>
+        <option value="">Sélectionner</option>
+        <option value="1">Aucun projet AI</option>
+        <option value="2">Quelques POCs en cours</option>
+        <option value="3">1 à 2 projets en production</option>
+        <option value="4">AI intégré dans plusieurs processus</option>
+        <option value="5">AI au cœur de notre modèle</option>
+      </select>
+    {% endif %}
+
+    {% if step == 2 %}
+      <h2>Auto-évaluation sur les 6 dimensions</h2>
+      <p>Réponses entre 1 (faible) et 5 (excellent).</p>
+
+      <label>Roadmap AI à 12 mois (Q4)</label>
+      <input type="range" name="q4_roadmap" min="1" max="5" value="3">
+
+      <label>Qualité et accessibilité des données (Q5)</label>
+      <input type="range" name="q5_data" min="1" max="5" value="3">
+
+      <label>Compétences AI dans l'entreprise (Q7)</label>
+      <input type="range" name="q7_talents" min="1" max="5" value="3">
+
+      <label>Adoption au quotidien (Q9)</label>
+      <input type="range" name="q9_culture" min="1" max="5" value="3">
+
+      <label>Budget AI sur 12 mois (Q10)</label>
+      <select name="q10_budget">
+        <option value="1">0 €</option>
+        <option value="2">moins de 50k €</option>
+        <option value="3">50k à 250k €</option>
+        <option value="4">250k à 1M €</option>
+        <option value="5">plus de 1M €</option>
+      </select>
+    {% endif %}
+
+    {% if step == 3 %}
+      <h2>Votre cas d'usage AI prioritaire</h2>
+      <p>C'est le différenciateur de cet audit : on évalue la faisabilité de votre premier projet concret.</p>
+
+      <label for="q12_usecase">Décrivez en 2 phrases votre cas d'usage</label>
+      <textarea id="q12_usecase" name="q12_usecase" rows="3"
+                placeholder="Exemple : automatiser la rédaction de réponses aux emails clients de niveau 1."></textarea>
+
+      <label for="q13_data">Données nécessaires pour ce use case</label>
+      <select id="q13_data" name="q13_data" required>
+        <option value="">Sélectionner</option>
+        <option value="propres">Nous les avons et elles sont propres</option>
+        <option value="a_nettoyer">Nous les avons mais à nettoyer</option>
+        <option value="partielles">Nous les avons partiellement</option>
+        <option value="a_collecter">Nous devons les collecter</option>
+      </select>
+
+      <label for="q14_sponsor">Sponsor business identifié</label>
+      <select id="q14_sponsor" name="q14_sponsor" required>
+        <option value="">Sélectionner</option>
+        <option value="comex">Un membre du COMEX</option>
+        <option value="directeur">Un directeur métier</option>
+        <option value="en_discussion">Pas encore mais en discussion</option>
+        <option value="aucun">Non</option>
+      </select>
+
+      <label for="q15_horizon">Horizon souhaité de mise en production</label>
+      <select id="q15_horizon" name="q15_horizon" required>
+        <option value="">Sélectionner</option>
+        <option value="moins_3">moins de 3 mois</option>
+        <option value="3_6">3 à 6 mois</option>
+        <option value="6_12">6 à 12 mois</option>
+        <option value="plus_12">plus de 12 mois</option>
+        <option value="non_defini">Non défini</option>
+      </select>
+    {% endif %}
+
+    <div class="form-actions">
+      <button type="submit" style="background: {{ primary_color }}">
+        {% if step < total_steps %}Continuer{% else %}Voir mes résultats{% endif %}
+      </button>
+    </div>
+  </form>
+</section>
+{% endblock %}

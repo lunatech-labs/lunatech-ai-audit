@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+
+{% block title %}Résultats - {{ company_name }}{% endblock %}
+
+{% block content %}
+<section class="results">
+  <header class="results-header">
+    <p class="kicker">{{ company_name }}</p>
+    <h1>Votre score AI-Readiness</h1>
+    <div class="score-big" style="color: {{ primary_color }}">{{ score_global }}<span>/100</span></div>
+    <p class="level">{{ level_label }}</p>
+    <p class="gap">
+      Écart perception vs signaux objectifs :
+      <strong>{% if gap_perception > 0 %}+{% endif %}{{ gap_perception }}</strong> points.
+    </p>
+  </header>
+
+  <section class="dimensions">
+    <h2>Détail par dimension</h2>
+    <ul class="dim-list">
+      <li><span>Stratégie</span><span>{{ dim_strategy }}/100</span></li>
+      <li><span>Données</span><span>{{ dim_data }}/100</span></li>
+      <li><span>Infrastructure</span><span>{{ dim_infra }}/100</span></li>
+      <li><span>Talents</span><span>{{ dim_talent }}/100</span></li>
+      <li><span>Gouvernance</span><span>{{ dim_governance }}/100</span></li>
+      <li><span>Culture</span><span>{{ dim_culture }}/100</span></li>
+    </ul>
+    <canvas id="radar" width="400" height="400"
+            data-scores='[{{ dim_strategy }},{{ dim_data }},{{ dim_infra }},{{ dim_talent }},{{ dim_governance }},{{ dim_culture }}]'>
+    </canvas>
+  </section>
+
+  <section class="plan">
+    <h2>Plan d'action 30-60-90 jours</h2>
+
+    <h3>30 jours</h3>
+    <ul>
+      {% for r in recommendations_30 %}<li>{{ r }}</li>{% endfor %}
+    </ul>
+
+    <h3>60 jours</h3>
+    <ul>
+      {% for r in recommendations_60 %}<li>{{ r }}</li>{% endfor %}
+    </ul>
+
+    <h3>90 jours</h3>
+    <ul>
+      {% for r in recommendations_90 %}<li>{{ r }}</li>{% endfor %}
+    </ul>
+  </section>
+
+  <section class="cta">
+    <a class="btn-pdf" href="/audit/{{ audit_id }}/report.pdf" style="background: {{ primary_color }}">
+      Télécharger le rapport PDF
+    </a>
+  </section>
+</section>
+
+<script src="/static/js/radar.js" defer></script>
+{% endblock %}
