@@ -483,7 +483,9 @@ mod integration {
     async fn route_id_inconnu_ne_renvoie_pas_un_pdf() {
         let state = state_de_test().await;
         let res = download_pdf(State(state), Path("id-inexistant".to_string())).await;
-        let err = res.err().expect("un id d'audit inconnu doit produire une erreur, pas un PDF");
+        let err = res
+            .err()
+            .expect("un id d'audit inconnu doit produire une erreur, pas un PDF");
         // Le contrat IntoResponse mappe cette erreur en 500 generique, sans fuite.
         assert_eq!(
             axum::response::IntoResponse::into_response(err).status(),
