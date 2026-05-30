@@ -112,6 +112,10 @@ pub const REPORT_TEMPLATE_SOURCES: &[(&str, &str)] = &[
         include_str!("../../templates/report/sections/action_plan.typ"),
     ),
     (
+        "/sections/data_provenance.typ",
+        include_str!("../../templates/report/sections/data_provenance.typ"),
+    ),
+    (
         "/sections/methodology.typ",
         include_str!("../../templates/report/sections/methodology.typ"),
     ),
@@ -1250,7 +1254,7 @@ mod tests {
     // donc evalue a la compilation des tests).
     #[test]
     fn templates_report_sans_em_dash() {
-        let sources: [(&str, &str); 8] = [
+        let sources: [(&str, &str); 9] = [
             (
                 "report.typ",
                 include_str!("../../templates/report/report.typ"),
@@ -1280,6 +1284,10 @@ mod tests {
                 include_str!("../../templates/report/sections/action_plan.typ"),
             ),
             (
+                "sections/data_provenance.typ",
+                include_str!("../../templates/report/sections/data_provenance.typ"),
+            ),
+            (
                 "sections/methodology.typ",
                 include_str!("../../templates/report/sections/methodology.typ"),
             ),
@@ -1290,5 +1298,501 @@ mod tests {
                 "{nom} ne doit pas contenir d'em dash (regle Lunatech)"
             );
         }
+    }
+
+    // ----- T-10-07 : couverture enrichie (anciennete, adresse) bout en bout -----
+
+    // Assessment a enrichment RICHE : annee de creation et adresse du siege
+    // disponibles dans le blob enrichment (aucune colonne dediee pour ces deux
+    // champs). assessment_complet a un enrichment vide ({}), il ne convient donc
+    // pas pour exercer le rendu de l'anciennete et de l'adresse en couverture.
+    fn assessment_enrichment_riche(address: &str) -> Assessment {
+        Assessment {
+            id: "a3".into(),
+            siren: "111222333".into(),
+            company_name: "Acme".into(),
+            naf_code: Some("62.01Z".into()),
+            size_bucket: Some("PE".into()),
+            answers: serde_json::json!({
+                "q3_stage": "pilote",
+                "q4_roadmap": "oui",
+                "q5_data": "partielles",
+                "q6_stack": "cloud",
+                "q7_talents": "interne",
+                "q8_governance": "charte",
+                "q9_culture": "ouverte",
+                "q10_budget": "alloue",
+                "q12_usecase": "Automatiser le support client.",
+                "q13_data": "a_nettoyer",
+                "q14_sponsor": "comex",
+                "q15_horizon": "3_6"
+            }),
+            enrichment: serde_json::json!({
+                "sirene": { "created_year": 2014 },
+                "company": { "address": address }
+            }),
+            email: None,
+            consent_recontact: false,
+        }
+    }
+
+    // T-10-07 (1) : un rapport dont l'enrichment porte created_year et address
+    // doit afficher l'anciennete ET le siege sur la couverture. On verifie via le
+    // texte rendu, pas via la pagination. Comme la justification fractionne les
+    // longs libelles, on ne cherche que des jetons courts et stables : l'annee de
+    // creation (2014), le nombre d'annees (12 = 2026 - 2014) et un fragment
+    // d'adresse ("Paris", "Paix"). sans_accents neutralise les accents du rendu.
+    #[test]
+    fn couverture_affiche_anciennete_et_adresse_depuis_enrichment() {
+        let assessment = assessment_enrichment_riche("12 rue de la Paix, 75002 Paris");
+        let data = ReportData::build(
+            &config_test(),
+            &assessment,
+            &score_test(),
+            &recs_test(),
+            Some(&dims_test()),
+        )
+        .expect("build ReportData enrichi");
+
+        // Garde-fou : le profil derive expose bien l'anciennete et l'adresse,
+        // sinon le test du rendu ne testerait rien d'utile.
+        assert_eq!(
+            data.company.created_year,
+            Some(2014),
+            "l'annee de creation doit etre derivee de l'enrichment"
+        );
+        assert_eq!(
+            data.company.age_years,
+            Some(12),
+            "l'age doit valoir current_year - created_year"
+        );
+        assert!(
+            data.company.address.is_some(),
+            "l'adresse doit etre derivee de l'enrichment"
+        );
+
+        let texte = sans_accents(&texte_rendu(&compile_document(&data)));
+
+        // Anciennete : l'annee de creation est un jeton stable de la couverture.
+        assert!(
+            texte.contains("2014"),
+            "la couverture doit mentionner l'annee de creation (anciennete)"
+        );
+        // Nombre d'annees affiche dans le libelle "X ans, creee en AAAA".
+        assert!(
+            texte.contains("12"),
+            "la couverture doit mentionner l'age en annees"
+        );
+        // Fragment d'adresse : la ville et un fragment de voie sont des jetons
+        // courts et stables, robustes a la justification.
+        assert!(
+            texte.contains("Paris"),
+            "la couverture doit mentionner la ville du siege"
+        );
+        assert!(
+            texte.contains("Paix"),
+            "la couverture doit mentionner un fragment de l'adresse du siege"
+        );
+    }
+
+    // T-10-07 (2) : cas degrade enrichment vide. assessment_complet a un
+    // enrichment {} : created_year et address sont None, donc l'anciennete et le
+    // siege sont OMIS de la couverture (graceful degradation, AC 4). On verifie
+    // l'ABSENCE des jetons d'anciennete/adresse et que le document reste valide
+    // dans la fourchette 8 a 12 pages, sans ligne vide ni erreur.
+    #[test]
+    fn couverture_omet_anciennete_et_siege_si_enrichment_vide() {
+        let assessment = assessment_complet();
+        let data = ReportData::build(
+            &config_test(),
+            &assessment,
+            &score_test(),
+            &recs_test(),
+            Some(&dims_test()),
+        )
+        .expect("build ReportData enrichment vide");
+
+        // Garde-fou : avec enrichment {}, ces champs sont bien None cote profil.
+        assert_eq!(
+            data.company.created_year, None,
+            "enrichment vide : pas d'annee de creation"
+        );
+        assert_eq!(data.company.age_years, None, "enrichment vide : pas d'age");
+        assert_eq!(
+            data.company.address, None,
+            "enrichment vide : pas d'adresse"
+        );
+
+        let document = compile_document(&data);
+        let pages = document.pages.len();
+        assert!(
+            (8..=12).contains(&pages),
+            "le rapport a enrichment vide doit rester dans 8 a 12 pages, obtenu {pages}"
+        );
+
+        let texte = sans_accents(&texte_rendu(&document));
+        // Le label "Anciennete" ne doit pas apparaitre, faute de donnee.
+        assert!(
+            !texte.contains("Anciennete"),
+            "la couverture ne doit pas afficher l'anciennete sans donnee"
+        );
+        // Le label "Siege" ne doit pas apparaitre non plus.
+        assert!(
+            !texte.contains("Siege"),
+            "la couverture ne doit pas afficher le siege sans donnee"
+        );
+        // Secteur et effectif (colonnes presentes dans assessment_complet) restent
+        // affiches : la degradation est ciblee, pas globale.
+        assert!(
+            texte.contains("Secteur"),
+            "le secteur (colonne presente) doit rester affiche"
+        );
+        assert!(
+            texte.contains("Effectif"),
+            "l'effectif (colonne presente) doit rester affiche"
+        );
+    }
+
+    // T-10-07 (3) : non regression de pagination avec la couverture enrichie. Un
+    // rapport riche AVEC adresse longue et anciennete doit toujours tenir dans 8 a
+    // 12 pages. Les tests rapport_complet_*, rapport_riche_* et rapport_partiel_*
+    // existants couvrent deja les autres profils ; ce cas verrouille l'ajout des
+    // lignes anciennete + siege long sur la couverture.
+    #[test]
+    fn couverture_enrichie_avec_adresse_longue_reste_dans_8_a_12_pages() {
+        // Adresse > 70 caracteres : exerce le chemin de troncature en couverture.
+        let adresse_longue =
+            "120 avenue des Champs Elysees, Batiment C, 3eme etage, Bureau 42, 75008 Paris";
+        let assessment = assessment_enrichment_riche(adresse_longue);
+        let data = ReportData::build(
+            &config_test(),
+            &assessment,
+            &score_test(),
+            &recs_riches(),
+            Some(&dims_moyennes()),
+        )
+        .expect("build ReportData enrichi riche");
+
+        let pages = compile_document(&data).pages.len();
+        assert!(
+            (8..=12).contains(&pages),
+            "le rapport enrichi avec adresse longue doit rester dans 8 a 12 pages, obtenu {pages}"
+        );
+    }
+
+    // T-10-07 (4) : verrouillage du correctif BLOCK-01 au niveau RAPPORT. Une
+    // adresse accentuee de plus de 70 caracteres, tronquee cote Rust (sur les
+    // caracteres), doit etre rendue par la couverture SANS PANIC. C'est le test
+    // d'integration de bout en bout qui manquait : un slice octet cote Typst
+    // aurait paniqué au milieu d'un caractere accentue (frequent en adresse FR).
+    #[test]
+    fn adresse_longue_accentuee_compile_le_rapport_sans_panic() {
+        // > 70 caracteres, accents repartis pour qu'une coupe octet naive tombe
+        // au milieu d'un codepoint multi-octets.
+        let adresse_accentuee =
+            "Residence de l'Hotel de Ville, 12 allee des Cedres a cote du Theatre, 69001 Lyon";
+        assert!(
+            adresse_accentuee.chars().count() > 70,
+            "l'adresse de test doit depasser 70 caracteres pour exercer la troncature"
+        );
+        let assessment = assessment_enrichment_riche(adresse_accentuee);
+        let data = ReportData::build(
+            &config_test(),
+            &assessment,
+            &score_test(),
+            &recs_test(),
+            Some(&dims_test()),
+        )
+        .expect("build ReportData adresse accentuee");
+
+        // L'adresse exposee est tronquee cote Rust, donc bornee et UTF-8 valide.
+        let address = data
+            .company
+            .address
+            .clone()
+            .expect("adresse presente dans le profil");
+        assert!(
+            address.chars().count() <= 74,
+            "l'adresse doit etre bornee a 70 caracteres plus le suffixe"
+        );
+
+        // compile_document panique avec un message FR si la compilation echoue ;
+        // l'assertion porte donc sur l'absence de panic et un rendu valide.
+        let document = compile_document(&data);
+        let pages = document.pages.len();
+        assert!(
+            (8..=12).contains(&pages),
+            "le rapport avec adresse accentuee tronquee doit rester dans 8 a 12 pages, obtenu {pages}"
+        );
+        // Un fragment stable et court de l'adresse doit subsister dans le rendu.
+        let texte = sans_accents(&texte_rendu(&document));
+        assert!(
+            texte.contains("Lyon") || texte.contains("Ville"),
+            "un fragment de l'adresse tronquee doit apparaitre en couverture"
+        );
+    }
+
+    // ----- T-06-07 : section provenance des donnees bout en bout -----
+
+    // Reponses completes au questionnaire, reutilisees par les fabriques de cette
+    // section pour eviter un audit marque partiel qui changerait la mise en page.
+    fn answers_completes() -> serde_json::Value {
+        serde_json::json!({
+            "q3_stage": "pilote",
+            "q4_roadmap": "oui",
+            "q5_data": "partielles",
+            "q6_stack": "cloud",
+            "q7_talents": "interne",
+            "q8_governance": "charte",
+            "q9_culture": "ouverte",
+            "q10_budget": "alloue",
+            "q12_usecase": "Automatiser le support client.",
+            "q13_data": "a_nettoyer",
+            "q14_sponsor": "comex",
+            "q15_horizon": "3_6"
+        })
+    }
+
+    // Assessment dont l'enrichment porte un blob France Travail "matched" et une
+    // autre source contributive (GitHub). Sert a verifier que la section
+    // provenance rend bien les sources contributives.
+    fn assessment_provenance_france_travail_matched() -> Assessment {
+        Assessment {
+            id: "p1".into(),
+            siren: "123456789".into(),
+            company_name: "Acme".into(),
+            naf_code: Some("62.01Z".into()),
+            size_bucket: Some("PE".into()),
+            answers: answers_completes(),
+            enrichment: serde_json::json!({
+                "sirene": { "naf_code": "62.01Z", "size_bucket": "PE", "created_year": 2014 },
+                "france_travail": {
+                    "outcome": "matched",
+                    "matched_offers": 5,
+                    "ai_offers_count": 2,
+                    "data_offers_count": 1
+                },
+                "github": { "org_login": "lunatech", "repos_count": 40, "ai_related_repos": 6 }
+            }),
+            email: None,
+            consent_recontact: false,
+        }
+    }
+
+    // Assessment dont l'enrichment expose les trois etats simultanement :
+    // GitHub porteur (Contributive), bodacc vide (SansResultat), france_travail
+    // not_queried (NonInterrogee). Sirene et website restent absents (NonInterrogee).
+    fn assessment_provenance_trois_etats() -> Assessment {
+        Assessment {
+            id: "p2".into(),
+            siren: "123456789".into(),
+            company_name: "Acme".into(),
+            naf_code: Some("62.01Z".into()),
+            size_bucket: Some("PE".into()),
+            answers: answers_completes(),
+            enrichment: serde_json::json!({
+                "github": { "org_login": "lunatech", "repos_count": 12, "ai_related_repos": 1 },
+                "bodacc": {},
+                "france_travail": { "outcome": "not_queried" }
+            }),
+            email: None,
+            consent_recontact: false,
+        }
+    }
+
+    // T-06-07 (2) : section rendue avec France Travail matched. Le rapport doit
+    // afficher le titre "Provenance des donnees", au moins un libelle de source
+    // et un libelle d'etat FR. On neutralise les accents et on ne cherche que des
+    // jetons courts robustes a la justification et aux ligatures.
+    #[test]
+    fn rapport_affiche_la_section_provenance_avec_france_travail_matched() {
+        let assessment = assessment_provenance_france_travail_matched();
+        let data = ReportData::build(
+            &config_test(),
+            &assessment,
+            &score_test(),
+            &recs_test(),
+            Some(&dims_test()),
+        )
+        .expect("build ReportData provenance matched");
+
+        // Garde-fou : la derivation a bien classe France Travail et GitHub
+        // contributives, sinon le test du rendu ne testerait rien d'utile.
+        let ft = data
+            .data_sources
+            .iter()
+            .find(|s| s.label == "France Travail")
+            .expect("source France Travail presente");
+        assert_eq!(
+            ft.state,
+            crate::report::provenance::SourceState::Contributive,
+            "France Travail matched doit etre contributive"
+        );
+
+        let texte = sans_accents(&texte_rendu(&compile_document(&data)));
+
+        // Titre de la section (AC 1). sans_accents neutralise le e accentue de
+        // "donnees".
+        assert!(
+            texte.contains("Provenance des donnees"),
+            "le titre de la section provenance doit apparaitre"
+        );
+        // Au moins un libelle de source restitue (jeton court et stable).
+        assert!(
+            texte.contains("Sirene") || texte.contains("France Travail"),
+            "au moins un libelle de source doit apparaitre"
+        );
+        // Au moins un libelle d'etat FR. "exploitees" est le fragment stable du
+        // state_label Contributive ("Donnees exploitees"), accents neutralises.
+        assert!(
+            texte.contains("exploitees"),
+            "le libelle d'etat d'une source contributive doit apparaitre"
+        );
+    }
+
+    // T-06-07 (3) : les trois etats visibles dans un meme rapport. On verifie la
+    // presence d'au moins deux libelles d'etat distincts dans le texte rendu, en
+    // se calant sur les state_label FR exacts de provenance.rs (fragments courts).
+    #[test]
+    fn rapport_provenance_affiche_les_trois_etats() {
+        let assessment = assessment_provenance_trois_etats();
+        let data = ReportData::build(
+            &config_test(),
+            &assessment,
+            &score_test(),
+            &recs_test(),
+            Some(&dims_test()),
+        )
+        .expect("build ReportData provenance trois etats");
+
+        // Garde-fou cote derivation : on attend bien les trois etats distincts.
+        use crate::report::provenance::SourceState;
+        let etat = |label: &str| {
+            data.data_sources
+                .iter()
+                .find(|s| s.label == label)
+                .map(|s| s.state)
+                .expect("source attendue presente")
+        };
+        assert_eq!(etat("GitHub"), SourceState::Contributive);
+        assert_eq!(etat("BODACC"), SourceState::SansResultat);
+        assert_eq!(etat("France Travail"), SourceState::NonInterrogee);
+
+        let texte = sans_accents(&texte_rendu(&compile_document(&data)));
+
+        // Fragments stables des state_label FR (accents neutralises) :
+        // Contributive  -> "Donnees exploitees"      -> "exploitees"
+        // SansResultat  -> "Interrogee sans resultat" -> "sans resultat"
+        // NonInterrogee -> "Non interrogee"           -> "Non interrogee"
+        let a_exploitees = texte.contains("exploitees");
+        let a_sans_resultat = texte.contains("sans resultat");
+        let a_non_interrogee = texte.contains("Non interrogee");
+
+        // Les trois etats sont presents dans cet audit ; on exige au minimum deux
+        // libelles d'etat distincts visibles dans le texte rendu (AC 4 et AC 5).
+        let distincts = [a_exploitees, a_sans_resultat, a_non_interrogee]
+            .iter()
+            .filter(|present| **present)
+            .count();
+        assert!(
+            distincts >= 2,
+            "au moins deux libelles d'etat distincts doivent apparaitre, \
+             exploitees={a_exploitees} sans_resultat={a_sans_resultat} \
+             non_interrogee={a_non_interrogee}"
+        );
+    }
+
+    // T-06-07 (4) : cas degrade enrichment vide. assessment_complet a un
+    // enrichment {} : les cinq sources sont restituees en NonInterrogee. La
+    // section compile, ne cree pas de page vide, et le document reste dans 8 a 12
+    // pages. On verifie aussi que le libelle d'etat non interrogee apparait.
+    #[test]
+    fn rapport_provenance_enrichment_vide_cinq_sources_non_interrogees() {
+        let data = ReportData::build(
+            &config_test(),
+            &assessment_complet(),
+            &score_test(),
+            &recs_test(),
+            Some(&dims_test()),
+        )
+        .expect("build ReportData enrichment vide");
+
+        // Garde-fou : les cinq sources sont bien toutes en NonInterrogee.
+        assert_eq!(data.data_sources.len(), 5, "cinq sources attendues");
+        assert!(
+            data.data_sources
+                .iter()
+                .all(|s| s.state == crate::report::provenance::SourceState::NonInterrogee),
+            "enrichment vide : toutes les sources doivent etre non interrogees"
+        );
+
+        let document = compile_document(&data);
+        let pages = document.pages.len();
+        assert!(
+            (8..=12).contains(&pages),
+            "le rapport a enrichment vide doit rester dans 8 a 12 pages, obtenu {pages}"
+        );
+
+        let texte = sans_accents(&texte_rendu(&document));
+        assert!(
+            texte.contains("Provenance des donnees"),
+            "la section provenance doit compiler meme en enrichment vide"
+        );
+        assert!(
+            texte.contains("Non interrogee"),
+            "l'etat non interrogee doit apparaitre pour un enrichment vide"
+        );
+    }
+
+    // T-06-07 (5) : pagination conjointe 06 + 10. Un rapport riche dont
+    // l'enrichment porte a la fois la provenance (France Travail matched, GitHub,
+    // sirene) ET les champs de couverture de la spec 10 (created_year, adresse)
+    // doit rester dans 8 a 12 pages avec la section provenance ajoutee.
+    #[test]
+    fn rapport_riche_avec_provenance_et_couverture_reste_dans_8_a_12_pages() {
+        let mut assessment = assessment_provenance_france_travail_matched();
+        // Ajoute les champs de couverture de la spec 10 sur le meme blob.
+        assessment.enrichment = serde_json::json!({
+            "sirene": { "naf_code": "62.01Z", "size_bucket": "PE", "created_year": 2014 },
+            "company": { "address": "120 avenue des Champs Elysees, 75008 Paris" },
+            "france_travail": {
+                "outcome": "matched",
+                "matched_offers": 8,
+                "ai_offers_count": 3,
+                "data_offers_count": 2
+            },
+            "github": { "org_login": "lunatech", "repos_count": 40, "ai_related_repos": 6 },
+            "bodacc": { "recent_announcements": 3, "has_capital_increase": true },
+            "website": {
+                "mentions_ai": true,
+                "has_tech_blog": true,
+                "has_careers_page": true,
+                "detected_tech": ["rust", "kubernetes"]
+            }
+        });
+        let data = ReportData::build(
+            &config_test(),
+            &assessment,
+            &score_test(),
+            &recs_riches(),
+            Some(&dims_moyennes()),
+        )
+        .expect("build ReportData riche provenance + couverture");
+
+        // Garde-fou : les cinq sources sont contributives (charge maximale de la
+        // section provenance), ce qui exerce la borne haute de pagination.
+        use crate::report::provenance::SourceState;
+        assert!(
+            data.data_sources
+                .iter()
+                .all(|s| s.state == SourceState::Contributive),
+            "les cinq sources doivent etre contributives pour ce cas riche"
+        );
+
+        let pages = compile_document(&data).pages.len();
+        assert!(
+            (8..=12).contains(&pages),
+            "le rapport riche avec provenance et couverture doit rester dans 8 a 12 pages, obtenu {pages}"
+        );
     }
 }

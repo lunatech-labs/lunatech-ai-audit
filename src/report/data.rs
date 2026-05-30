@@ -10,8 +10,10 @@ use serde::Serialize;
 
 use crate::config::AppConfig;
 use crate::error::AppError;
-use crate::models::{Assessment, DimensionScores, Score};
+use crate::models::company_profile::{naf_label, size_label};
+use crate::models::{Assessment, CompanyProfile, DimensionScores, Score};
 use crate::report::charts::{comparison_bars_svg, radar_svg, ChartTheme};
+use crate::report::provenance::DataSource;
 use crate::scoring::Recommendations;
 
 /// Libellés FR des 6 dimensions du Cisco AI Readiness Index, dans l'ordre
@@ -50,6 +52,13 @@ const USE_CASE_ANSWER_KEYS: [&str; 4] = ["q12_usecase", "q13_data", "q14_sponsor
 pub struct ReportData {
     /// Entreprise, SIREN, NAF, effectif, date de l'audit.
     pub meta: ReportMeta,
+    /// Faits entreprise consolides (colonnes puis repli enrichment) : secteur,
+    /// effectif, annee de creation, anciennete et adresse du siege. Bloc lu par
+    /// la couverture Typst, distinct de `meta` qui reste l'en-tete historique.
+    pub company: CompanyProfile,
+    /// Provenance des donnees publiques : une entree par source interrogee,
+    /// avec son etat de restitution (voir specs/06-rapport-provenance-donnees).
+    pub data_sources: Vec<DataSource>,
     /// Vrai si l'audit est incomplet (bandeau "Audit partiel").
     pub partial: bool,
     /// 3 messages clés du résumé exécutif (force, écart, action).
@@ -216,6 +225,18 @@ impl ReportData {
             audit_date: today_fr(),
         };
 
+        // Annee courante derivee comme today_fr : year() renvoie un i32, borne en
+        // u16 pour le calcul d'age (derive traite proprement l'annee aberrante).
+        let current_year = {
+            use chrono::Datelike;
+            chrono::Utc::now().year().clamp(0, u16::MAX as i32) as u16
+        };
+        let company = crate::models::company_profile::derive(assessment, current_year);
+
+        // Provenance des donnees publiques : projection restitutive du blob
+        // enrichment, infaillible (toujours 5 sources). Cf. spec 06.
+        let data_sources = crate::report::provenance::derive(config, &assessment.enrichment);
+
         let branding = Branding {
             company_name: config.company_name.clone(),
             primary_color: config.company_primary_color.clone(),
@@ -228,6 +249,8 @@ impl ReportData {
 
         Ok(ReportData {
             meta,
+            company,
+            data_sources,
             partial,
             summary,
             score: score_block,
@@ -435,53 +458,6 @@ fn is_partial(assessment: &Assessment) -> bool {
         .filter(|k| has_answer(&assessment.answers, k))
         .count();
     present * 2 < DIMENSION_ANSWER_KEYS.len()
-}
-
-/// Libellé FR lisible d'une tranche d'effectif (codes INSEE simplifiés).
-/// Libellé FR du secteur déduit du code NAF, via sa section (lettre A a U).
-/// Noms des sections selon la nomenclature INSEE NAF rev. 2. Repli sur le code
-/// brut si la section ne peut pas être déterminée (graceful degradation).
-fn naf_label(naf_code: &str) -> String {
-    let section = match crate::scoring::benchmark::naf_section_from_code(naf_code) {
-        Some(s) => s,
-        None => return naf_code.to_string(),
-    };
-    let label = match section {
-        'A' => "Agriculture, sylviculture et pêche",
-        'B' => "Industries extractives",
-        'C' => "Industrie manufacturière",
-        'D' => "Production et distribution d'électricité et de gaz",
-        'E' => "Eau, assainissement et gestion des déchets",
-        'F' => "Construction",
-        'G' => "Commerce et réparation d'automobiles",
-        'H' => "Transports et entreposage",
-        'I' => "Hébergement et restauration",
-        'J' => "Information et communication",
-        'K' => "Activités financières et d'assurance",
-        'L' => "Activités immobilières",
-        'M' => "Activités spécialisées, scientifiques et techniques",
-        'N' => "Activités de services administratifs et de soutien",
-        'O' => "Administration publique",
-        'P' => "Enseignement",
-        'Q' => "Santé humaine et action sociale",
-        'R' => "Arts, spectacles et activités récréatives",
-        'S' => "Autres activités de services",
-        'T' => "Activités des ménages en tant qu'employeurs",
-        'U' => "Activités extra-territoriales",
-        _ => return naf_code.to_string(),
-    };
-    label.to_string()
-}
-
-fn size_label(bucket: &str) -> String {
-    match bucket {
-        "TPE" => "Très petite entreprise".to_string(),
-        "PE" => "Petite entreprise".to_string(),
-        "ME" => "Moyenne entreprise".to_string(),
-        "ETI" => "Entreprise de taille intermédiaire".to_string(),
-        "GE" => "Grande entreprise".to_string(),
-        other => other.to_string(),
-    }
 }
 
 /// Date du jour au format FR "JJ mois AAAA" (ex "30 mai 2026").
@@ -916,6 +892,8 @@ mod tests {
 
         for key in [
             "meta",
+            "company",
+            "data_sources",
             "partial",
             "summary",
             "score",
@@ -953,6 +931,60 @@ mod tests {
             "gap_zone sérialisé en variante"
         );
         assert!(v["meta"]["company_name"].is_string());
+
+        // Bloc company (spec 10) : champs obligatoires en chaine, optionnels
+        // presents comme cles (string ou null), contrat avec la couverture Typst.
+        let company = v["company"].as_object().expect("company objet");
+        assert!(v["company"]["company_name"].is_string());
+        assert!(v["company"]["siren"].is_string());
+        for key in [
+            "naf_label",
+            "size_label",
+            "created_year",
+            "age_years",
+            "age_context",
+            "address",
+        ] {
+            assert!(
+                company.contains_key(key),
+                "champ company optionnel manquant : {key}"
+            );
+        }
+
+        // Bloc data_sources (spec 06) : tableau dont chaque entree expose les
+        // champs consommes par la section provenance du template Typst.
+        let sources = v["data_sources"].as_array().expect("data_sources tableau");
+        assert!(!sources.is_empty(), "data_sources ne doit pas etre vide");
+        for src in sources {
+            for key in ["label", "contribution", "state", "state_label"] {
+                assert!(src.get(key).is_some(), "champ data_source manquant : {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn company_beneficie_du_repli_enrichment_la_ou_meta_omettait() {
+        // Colonnes naf_code / size_bucket a None, mais enrichment.sirene riche :
+        // le bloc company doit remplir naf_label et size_label par repli, la ou
+        // ReportMeta (qui ne lit que les colonnes) les laisse a None.
+        let mut assessment = empty_assessment();
+        assessment.enrichment = serde_json::json!({
+            "sirene": { "naf_code": "62.01Z", "size_bucket": "PE" }
+        });
+
+        let d = ReportData::build(&config(), &assessment, &score_with(0.0), &recs(), None)
+            .expect("build avec repli enrichment");
+
+        // ReportMeta ne lit que les colonnes : reste vide.
+        assert!(d.meta.naf_label.is_none());
+        assert!(d.meta.size_label.is_none());
+
+        // Le bloc company beneficie du repli enrichment.
+        assert_eq!(
+            d.company.naf_label.as_deref(),
+            Some("Information et communication")
+        );
+        assert_eq!(d.company.size_label.as_deref(), Some("Petite entreprise"));
     }
 
     #[test]
