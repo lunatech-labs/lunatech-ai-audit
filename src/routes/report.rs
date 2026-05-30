@@ -209,6 +209,7 @@ mod integration {
             recherche_entreprises_base: String::new(),
             annuaire_entreprises_base: String::new(),
             france_travail_base: String::new(),
+            france_travail_auth_base: String::new(),
             france_travail_client_id: None,
             france_travail_client_secret: None,
             bodacc_base: String::new(),
@@ -315,6 +316,7 @@ mod integration {
             config: config_test(),
             db,
             http: reqwest::Client::new(),
+            token_cache: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
         }
     }
 

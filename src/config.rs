@@ -16,6 +16,9 @@ pub struct AppConfig {
     pub annuaire_entreprises_base: String,
 
     pub france_travail_base: String,
+    /// Host d'authentification OAuth de France Travail, distinct du host DATA
+    /// `france_travail_base`. Defaut : `https://entreprise.francetravail.fr`.
+    pub france_travail_auth_base: String,
     pub france_travail_client_id: Option<String>,
     pub france_travail_client_secret: Option<String>,
 
@@ -53,6 +56,10 @@ impl AppConfig {
             france_travail_base: env_or(
                 "FRANCE_TRAVAIL_BASE",
                 "https://api.francetravail.io/partenaire/offresdemploi/v2",
+            ),
+            france_travail_auth_base: env_or(
+                "FRANCE_TRAVAIL_AUTH_BASE",
+                "https://entreprise.francetravail.fr",
             ),
             france_travail_client_id: std::env::var("FRANCE_TRAVAIL_CLIENT_ID")
                 .ok()

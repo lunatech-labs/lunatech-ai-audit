@@ -25,12 +25,15 @@ mod routes;
 mod scoring;
 
 use config::AppConfig;
+use enrichment::france_travail::SharedTokenCache;
 
 #[derive(Clone)]
 pub struct AppState {
     pub config: AppConfig,
     pub db: sqlx::SqlitePool,
     pub http: reqwest::Client,
+    /// Cache partage du jeton OAuth France Travail, mutualise entre requetes.
+    pub token_cache: SharedTokenCache,
 }
 
 #[tokio::main]
@@ -49,6 +52,7 @@ async fn main() -> Result<()> {
         config: config.clone(),
         db,
         http,
+        token_cache: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
     };
 
     let app = Router::new()
