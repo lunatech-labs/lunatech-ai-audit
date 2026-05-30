@@ -1882,6 +1882,7 @@ dependencies = [
  "chrono",
  "comemo",
  "dotenvy",
+ "form_urlencoded",
  "plotters",
  "reqwest",
  "scraper",

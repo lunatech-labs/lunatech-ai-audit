@@ -101,3 +101,147 @@ fn use_case_feasibility(answers: &serde_json::Value) -> f32 {
 
     0.30 * s_sponsor + 0.30 * s_data + 0.25 * s_horizon + 0.15 * 50.0 // 50 par défaut sur l'adéquation type
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Construit un Assessment a partir de answers et enrichment, sans DB.
+    fn assessment(answers: serde_json::Value, enrichment: serde_json::Value) -> Assessment {
+        Assessment {
+            id: "test".into(),
+            siren: "000000000".into(),
+            company_name: "Test".into(),
+            naf_code: None,
+            size_bucket: None,
+            answers,
+            enrichment,
+            email: None,
+            consent_recontact: false,
+        }
+    }
+
+    /// Reproduit a l'identique l'audit de demo du seed
+    /// (migrations/0002_seed_demo_assessment.sql), deja au bon format typé.
+    fn seed_demo() -> Assessment {
+        assessment(
+            json!({
+                "q3_stage": 4, "q4_roadmap": 3, "q5_data": 3,
+                "q6_stack": ["python", "cloud", "api"], "q7_talents": 3,
+                "q8_governance": ["charte", "dpo"], "q9_culture": 4, "q10_budget": 3,
+                "q12_usecase": "Automatiser le traitement des demandes clients par un assistant IA interne.",
+                "q13_data": "a_nettoyer", "q14_sponsor": "comex", "q15_horizon": "3_6"
+            }),
+            json!({
+                "github": {"repos_count": 12, "recent_commits": true, "ai_related_repos": 2},
+                "france_travail": {"ai_offers_count": 3},
+                "website": {"mentions_ai": true, "has_tech_blog": true},
+                "inpi_ai_patents": 1
+            }),
+        )
+    }
+
+    #[test]
+    fn seed_demo_score_de_reference_inchange() {
+        // Critere 7 : non-regression du seed. Valeur de reference capturee
+        // apres le correctif. Le seed est deja au bon format (nombres et
+        // tableaux), donc ce score est la verite attendue cote demo. Tout
+        // changement de formule, poids ou seuil casse ce test volontairement.
+        let score = compute(&seed_demo());
+
+        // Bornes contractuelles.
+        assert!((0.0..=100.0).contains(&score.global));
+        // Le declaratif contribue effectivement (non nul, non degenere).
+        assert!(score.score_self > 0.0, "score_self doit contribuer, {}", score.score_self);
+        // Valeurs de reference figees apres le correctif (le seed est deja au
+        // bon format). Tout changement de poids, formule ou seuil casse ce
+        // test volontairement (critere 8). Tolerance flottante etroite.
+        assert!((score.global - 50.988).abs() < 0.05, "global ref 50.988, obtenu {}", score.global);
+        assert!((score.score_self - 49.170).abs() < 0.05, "self ref 49.170, obtenu {}", score.score_self);
+        assert!((score.score_external - 39.05).abs() < 0.05, "external ref 39.05, obtenu {}", score.score_external);
+        assert!((score.score_usecase - 78.5).abs() < 0.01, "usecase ref 78.5, obtenu {}", score.score_usecase);
+    }
+
+    #[test]
+    fn use_case_feasibility_reste_correct_apres_correctif() {
+        // Le correctif ne touche pas au cas d'usage : q13/q14/q15 sont des
+        // chaines lues par as_str. On verrouille le mapping.
+        // comex (100) + a_nettoyer (70) + 3_6 (80) + adequation defaut (50).
+        let s = use_case_feasibility(&json!({
+            "q14_sponsor": "comex", "q13_data": "a_nettoyer", "q15_horizon": "3_6"
+        }));
+        // 0.30*100 + 0.30*70 + 0.25*80 + 0.15*50 = 30 + 21 + 20 + 7.5 = 78.5
+        assert!((s - 78.5).abs() < 0.01, "attendu 78.5, obtenu {s}");
+    }
+
+    #[test]
+    fn use_case_feasibility_valeurs_absentes_sans_panic() {
+        // Critere 6 : enums absents -> branches par defaut, pas de panic.
+        let s = use_case_feasibility(&json!({}));
+        // 0 + 0 + 0.25*30 + 0.15*50 = 7.5 + 7.5 = 15.0
+        assert!((s - 15.0).abs() < 0.01, "attendu 15.0, obtenu {s}");
+    }
+
+    #[test]
+    fn compute_audit_realiste_score_non_degenere() {
+        // Criteres 1, 2, 4 : un audit rempli avec des reponses moyennes a
+        // hautes produit un score nettement superieur au 25/100 du bug.
+        let a = assessment(
+            json!({
+                "q3_stage": 4, "q4_roadmap": 4, "q5_data": 4,
+                "q6_stack": ["python", "cloud", "api"], "q7_talents": 4,
+                "q8_governance": ["charte", "dpo"], "q9_culture": 4, "q10_budget": 4,
+                "q13_data": "a_nettoyer", "q14_sponsor": "comex", "q15_horizon": "3_6"
+            }),
+            json!({}), // enrichissement vide : on isole la contribution declarative.
+        );
+
+        let score = compute(&a);
+
+        assert!(score.score_self > 0.0, "le declaratif doit contribuer");
+        assert!(
+            score.global > 25.0,
+            "score global doit depasser nettement 25, obtenu {}",
+            score.global
+        );
+        assert!((0.0..=100.0).contains(&score.global));
+    }
+
+    #[test]
+    fn compute_declaratif_plus_haut_donne_global_strictement_superieur() {
+        // Critere 5 : deux audits identiques sauf des reponses declarees plus
+        // hautes ; le plus haut obtient un global strictement superieur.
+        let enrichment = json!({
+            "github": {"repos_count": 5, "recent_commits": true, "ai_related_repos": 1},
+            "france_travail": {"ai_offers_count": 2}
+        });
+        let base_uc = json!({
+            "q13_data": "a_nettoyer", "q14_sponsor": "comex", "q15_horizon": "3_6"
+        });
+
+        let mut bas = base_uc.clone();
+        let mut haut = base_uc.clone();
+        for (k, v) in [
+            ("q3_stage", 2), ("q4_roadmap", 2), ("q5_data", 2),
+            ("q7_talents", 2), ("q9_culture", 2), ("q10_budget", 2),
+        ] {
+            bas[k] = json!(v);
+            haut[k] = json!(v + 3); // 5
+        }
+        bas["q6_stack"] = json!(["python"]);
+        haut["q6_stack"] = json!(["python", "cloud", "api", "data", "ml"]);
+        bas["q8_governance"] = json!(["charte"]);
+        haut["q8_governance"] = json!(["charte", "dpo", "comite", "audit", "registre"]);
+
+        let s_bas = compute(&assessment(bas, enrichment.clone()));
+        let s_haut = compute(&assessment(haut, enrichment));
+
+        assert!(
+            s_haut.global > s_bas.global,
+            "global haut ({}) doit depasser bas ({})",
+            s_haut.global,
+            s_bas.global
+        );
+    }
+}
