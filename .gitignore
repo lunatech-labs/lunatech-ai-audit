@@ -13,3 +13,6 @@ node_modules/
 dist/
 /tmp/
 /data/local/
+
+# Artefact d apercu PDF (genere par cargo test ecrit_un_pdf_exemple)
+sample-report.pdf

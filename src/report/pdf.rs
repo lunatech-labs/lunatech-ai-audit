@@ -212,6 +212,18 @@ mod tests {
         );
     }
 
+    // Aperçu manuel : ecrit un PDF d'exemple a la racine du projet pour
+    // inspection visuelle (Apercu, Acrobat, Chrome). Ignore par defaut, lancer
+    // avec : cargo test ecrit_un_pdf_exemple -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn ecrit_un_pdf_exemple() {
+        let pdf = build(&report_data_complet()).expect("build PDF exemple");
+        let chemin = concat!(env!("CARGO_MANIFEST_DIR"), "/sample-report.pdf");
+        std::fs::write(chemin, &pdf).expect("ecriture du PDF exemple");
+        println!("PDF exemple ecrit : {chemin} ({} octets)", pdf.len());
+    }
+
     // Idempotence : deux appels successifs de build sur le MEME ReportData
     // produisent des octets identiques. ident: Smart::Auto + timestamp: None
     // suppriment toute source d'horodatage non déterministe ; les polices sont
