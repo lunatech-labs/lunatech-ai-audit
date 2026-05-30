@@ -72,7 +72,7 @@ Table `benchmark_snapshot`
 ## Module map (src/)
 
 - `main.rs` : bootstrap Tokio, init DB, init Axum router, charge config
-- `config.rs` : struct AppConfig depuis .env
+- `config.rs` : struct AppConfig depuis .env. L'adresse d'ecoute est configuree par une cle unique `APP_BINDING_ADDRESS` (hote et port en une seule valeur, ex 0.0.0.0:3000), au lieu de champs host et port separes.
 - `error.rs` : `AppError` impl `IntoResponse`
 - `routes/`
   - `home.rs` : `GET /`

@@ -1,11 +1,13 @@
 //! Chargement de la config depuis l'environnement (.env).
 
-use anyhow::Result;
+use std::net::SocketAddr;
+
+use anyhow::{Context, Result};
 
 #[derive(Clone, Debug)]
 pub struct AppConfig {
-    pub host: String,
-    pub port: u16,
+    /// Adresse d'ecoute du serveur (hote et port), ex 0.0.0.0:3000.
+    pub binding_address: SocketAddr,
     pub database_url: String,
 
     // APIs publiques
@@ -35,8 +37,11 @@ pub struct AppConfig {
 impl AppConfig {
     pub fn from_env() -> Result<Self> {
         Ok(Self {
-            host: env_or("APP_HOST", "0.0.0.0"),
-            port: env_or("APP_PORT", "3000").parse()?,
+            binding_address: env_or("APP_BINDING_ADDRESS", "0.0.0.0:3000")
+                .parse()
+                .context(
+                "APP_BINDING_ADDRESS invalide, format attendu hote:port, par exemple 0.0.0.0:3000",
+            )?,
             database_url: env_or("DATABASE_URL", "sqlite://data/local/audit.db"),
 
             insee_api_base: env_or("INSEE_API_BASE", "https://api.insee.fr/api-sirene/3.11"),

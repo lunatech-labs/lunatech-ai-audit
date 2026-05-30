@@ -11,7 +11,6 @@
 
 use anyhow::Result;
 use axum::Router;
-use std::net::SocketAddr;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -60,7 +59,7 @@ async fn main() -> Result<()> {
         .nest_service("/static", ServeDir::new("static"))
         .layer(TraceLayer::new_for_http());
 
-    let addr: SocketAddr = format!("{}:{}", config.host, config.port).parse()?;
+    let addr = config.binding_address;
     tracing::info!("Lunatech AI Audit en écoute sur http://{}", addr);
 
     let listener = tokio::net::TcpListener::bind(addr).await?;

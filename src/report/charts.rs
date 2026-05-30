@@ -415,8 +415,7 @@ mod tests {
 
     fn config_with(primary: &str, secondary: &str) -> AppConfig {
         AppConfig {
-            host: "0.0.0.0".into(),
-            port: 3000,
+            binding_address: "0.0.0.0:3000".parse().expect("adresse de test valide"),
             database_url: "sqlite::memory:".into(),
             insee_api_base: String::new(),
             insee_api_key: None,
