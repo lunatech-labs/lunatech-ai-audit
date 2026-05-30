@@ -309,13 +309,41 @@ mod tests {
     #[test]
     fn naf_section_from_code_couvre_les_divisions_limites() {
         // Bornes basses/hautes de plusieurs sections du mapping INSEE rev. 2.
-        assert_eq!(naf_section_from_code("01.11Z"), Some('A'), "division 01 -> A");
-        assert_eq!(naf_section_from_code("33.20A"), Some('C'), "division 33 -> C (borne haute industrie)");
-        assert_eq!(naf_section_from_code("35.11Z"), Some('D'), "division 35 -> D");
-        assert_eq!(naf_section_from_code("47.11F"), Some('G'), "division 47 -> G");
-        assert_eq!(naf_section_from_code("99.00Z"), Some('U'), "division 99 -> U");
-        assert_eq!(naf_section_from_code("84.11Z"), Some('O'), "division 84 -> O");
-        assert_eq!(naf_section_from_code("68.20B"), Some('L'), "division 68 -> L");
+        assert_eq!(
+            naf_section_from_code("01.11Z"),
+            Some('A'),
+            "division 01 -> A"
+        );
+        assert_eq!(
+            naf_section_from_code("33.20A"),
+            Some('C'),
+            "division 33 -> C (borne haute industrie)"
+        );
+        assert_eq!(
+            naf_section_from_code("35.11Z"),
+            Some('D'),
+            "division 35 -> D"
+        );
+        assert_eq!(
+            naf_section_from_code("47.11F"),
+            Some('G'),
+            "division 47 -> G"
+        );
+        assert_eq!(
+            naf_section_from_code("99.00Z"),
+            Some('U'),
+            "division 99 -> U"
+        );
+        assert_eq!(
+            naf_section_from_code("84.11Z"),
+            Some('O'),
+            "division 84 -> O"
+        );
+        assert_eq!(
+            naf_section_from_code("68.20B"),
+            Some('L'),
+            "division 68 -> L"
+        );
 
         // Division 34 n'existe pas en NAF rev. 2: doit retourner None.
         assert_eq!(
@@ -324,7 +352,11 @@ mod tests {
             "division 34 inexistante -> None"
         );
         // Division 04 n'existe pas (trou entre A et B).
-        assert_eq!(naf_section_from_code("04.00Z"), None, "division 04 inexistante -> None");
+        assert_eq!(
+            naf_section_from_code("04.00Z"),
+            None,
+            "division 04 inexistante -> None"
+        );
         // Division 00 invalide.
         assert_eq!(naf_section_from_code("00.00Z"), None, "division 00 -> None");
     }
