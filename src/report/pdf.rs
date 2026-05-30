@@ -4,10 +4,10 @@
 //! V1.1 : embed un template Typst (templates/report.typ) avec données injectées via JSON.
 //! V1.2 : embed les charts SVG (charts::radar_svg) en backgrounds dans le template.
 
-use anyhow::Result;
 use crate::config::AppConfig;
 use crate::models::{Assessment, Score};
 use crate::scoring::Recommendations;
+use anyhow::Result;
 
 pub fn build(
     _config: &AppConfig,

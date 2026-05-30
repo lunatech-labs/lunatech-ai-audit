@@ -6,4 +6,4 @@ pub mod score;
 
 pub use assessment::Assessment;
 pub use company::Company;
-pub use score::{Score, DimensionScores, MaturityLevel};
+pub use score::{DimensionScores, MaturityLevel, Score};

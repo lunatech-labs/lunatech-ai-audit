@@ -1,7 +1,7 @@
 //! BODACC : annonces légales (modifications, levées, procédures collectives).
 
-use serde::{Deserialize, Serialize};
 use crate::{config::AppConfig, error::AppResult};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub struct BodaccSignals {
@@ -10,7 +10,11 @@ pub struct BodaccSignals {
     pub has_capital_increase: bool,
 }
 
-pub async fn recent_for(http: &reqwest::Client, config: &AppConfig, siren: &str) -> AppResult<BodaccSignals> {
+pub async fn recent_for(
+    http: &reqwest::Client,
+    config: &AppConfig,
+    siren: &str,
+) -> AppResult<BodaccSignals> {
     let url = format!("{}/search", config.bodacc_base);
     let resp = http
         .get(&url)
@@ -28,11 +32,21 @@ pub async fn recent_for(http: &reqwest::Client, config: &AppConfig, siren: &str)
         Err(_) => return Ok(BodaccSignals::default()),
     };
 
-    let records = json.get("records").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-    let mut sig = BodaccSignals { recent_announcements: records.len() as u32, ..Default::default() };
+    let records = json
+        .get("records")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut sig = BodaccSignals {
+        recent_announcements: records.len() as u32,
+        ..Default::default()
+    };
 
     for r in &records {
-        let kind = r.pointer("/fields/familleavis_lib").and_then(|v| v.as_str()).unwrap_or("");
+        let kind = r
+            .pointer("/fields/familleavis_lib")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         if kind.contains("Procédure") || kind.contains("procedure") {
             sig.has_procedure_collective = true;
         }

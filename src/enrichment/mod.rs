@@ -7,9 +7,9 @@
 //!
 //! Voir docs/PUBLIC_DATA_SOURCES.md pour le détail des endpoints.
 
-pub mod insee_sirene;
-pub mod recherche_entreprises;
+pub mod bodacc;
 pub mod france_travail;
 pub mod github;
-pub mod bodacc;
+pub mod insee_sirene;
+pub mod recherche_entreprises;
 pub mod website_scraper;

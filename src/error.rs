@@ -42,7 +42,10 @@ impl IntoResponse for AppError {
             AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
             _ => {
                 tracing::error!("erreur serveur : {:?}", self);
-                (StatusCode::INTERNAL_SERVER_ERROR, "Erreur interne".to_string())
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Erreur interne".to_string(),
+                )
             }
         };
         (status, msg).into_response()

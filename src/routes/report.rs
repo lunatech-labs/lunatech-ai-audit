@@ -1,14 +1,17 @@
 //! Page résultats + génération PDF.
 
+use crate::models::Assessment;
+use crate::report::pdf;
+use crate::scoring;
+use crate::{
+    error::{AppError, AppResult},
+    AppState,
+};
 use askama::Template;
 use askama_axum::IntoResponse;
 use axum::extract::{Path, State};
 use axum::http::header;
 use axum::response::Response;
-use crate::{AppState, error::{AppError, AppResult}};
-use crate::scoring;
-use crate::models::Assessment;
-use crate::report::pdf;
 
 #[derive(Template)]
 #[template(path = "results.html")]
@@ -72,8 +75,12 @@ pub async fn download_pdf(
     Ok((
         [
             (header::CONTENT_TYPE, "application/pdf".to_string()),
-            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", filename)),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{}\"", filename),
+            ),
         ],
         pdf_bytes,
-    ).into_response())
+    )
+        .into_response())
 }

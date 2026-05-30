@@ -1,7 +1,7 @@
 //! GitHub API : détection d'une organisation publique liée à l'entreprise.
 
-use serde::{Deserialize, Serialize};
 use crate::{config::AppConfig, error::AppResult};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub struct GithubSignals {
@@ -12,7 +12,11 @@ pub struct GithubSignals {
     pub top_languages: Vec<String>,
 }
 
-pub async fn lookup_org(http: &reqwest::Client, config: &AppConfig, company_name: &str) -> AppResult<GithubSignals> {
+pub async fn lookup_org(
+    http: &reqwest::Client,
+    config: &AppConfig,
+    company_name: &str,
+) -> AppResult<GithubSignals> {
     let search_url = format!("{}/search/users", config.github_api_base);
     let q = format!("{} type:org", company_name);
     let mut req = http.get(&search_url).query(&[("q", q.as_str())]);
@@ -26,8 +30,14 @@ pub async fn lookup_org(http: &reqwest::Client, config: &AppConfig, company_name
         Err(_) => return Ok(GithubSignals::default()),
     };
 
-    let org = resp.pointer("/items/0/login").and_then(|v| v.as_str()).map(String::from);
-    let mut sig = GithubSignals { org_login: org.clone(), ..Default::default() };
+    let org = resp
+        .pointer("/items/0/login")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let mut sig = GithubSignals {
+        org_login: org.clone(),
+        ..Default::default()
+    };
 
     if let Some(login) = org {
         let repos_url = format!("{}/orgs/{}/repos", config.github_api_base, login);
@@ -40,13 +50,20 @@ pub async fn lookup_org(http: &reqwest::Client, config: &AppConfig, company_name
         if let Ok(resp) = req.send().await {
             if let Ok(repos) = resp.json::<Vec<serde_json::Value>>().await {
                 sig.repos_count = repos.len() as u32;
-                sig.ai_related_repos = repos.iter().filter(|r| {
-                    let blob = format!("{} {}",
-                        r.get("name").and_then(|v| v.as_str()).unwrap_or(""),
-                        r.get("description").and_then(|v| v.as_str()).unwrap_or(""),
-                    ).to_lowercase();
-                    ["ml", "ai", "llm", "data", "ia", "rag"].iter().any(|k| blob.contains(k))
-                }).count() as u32;
+                sig.ai_related_repos = repos
+                    .iter()
+                    .filter(|r| {
+                        let blob = format!(
+                            "{} {}",
+                            r.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+                            r.get("description").and_then(|v| v.as_str()).unwrap_or(""),
+                        )
+                        .to_lowercase();
+                        ["ml", "ai", "llm", "data", "ia", "rag"]
+                            .iter()
+                            .any(|k| blob.contains(k))
+                    })
+                    .count() as u32;
 
                 // recent_commits : on regarde le pushed_at du repo le plus récent
                 sig.recent_commits = repos.iter().any(|r| {

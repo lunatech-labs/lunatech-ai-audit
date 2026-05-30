@@ -1,9 +1,9 @@
 //! Scraping léger du site web de l'entreprise pour détecter la stack tech et les mentions AI.
 //! Respect de robots.txt simplifié (V2 : implémenter le full parsing).
 
+use crate::error::AppResult;
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
-use crate::error::AppResult;
 
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub struct WebsiteSignals {
@@ -20,20 +20,47 @@ pub async fn scrape(http: &reqwest::Client, website: Option<&str>) -> AppResult<
         None => return Ok(WebsiteSignals::default()),
     };
 
-    let resp = match http.get(&url).timeout(std::time::Duration::from_secs(2)).send().await {
+    let resp = match http
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(2))
+        .send()
+        .await
+    {
         Ok(r) => r,
-        Err(_) => return Ok(WebsiteSignals { url: Some(url), ..Default::default() }),
+        Err(_) => {
+            return Ok(WebsiteSignals {
+                url: Some(url),
+                ..Default::default()
+            })
+        }
     };
 
     // Détection via headers HTTP
-    let server = resp.headers().get("server").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    let powered = resp.headers().get("x-powered-by").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let server = resp
+        .headers()
+        .get("server")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let powered = resp
+        .headers()
+        .get("x-powered-by")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
 
     let html = resp.text().await.unwrap_or_default();
     let document = Html::parse_document(&html);
     let text_lower = html.to_lowercase();
 
-    let ai_keywords = ["intelligence artificielle", " ai ", "machine learning", "deep learning", "llm", "generative ai"];
+    let ai_keywords = [
+        "intelligence artificielle",
+        " ai ",
+        "machine learning",
+        "deep learning",
+        "llm",
+        "generative ai",
+    ];
     let mentions_ai = ai_keywords.iter().any(|k| text_lower.contains(k));
 
     let link_sel = Selector::parse("a").unwrap();
@@ -45,7 +72,11 @@ pub async fn scrape(http: &reqwest::Client, website: Option<&str>) -> AppResult<
         if href.contains("/blog") || text.contains("tech blog") {
             has_tech_blog = true;
         }
-        if href.contains("/careers") || href.contains("carrieres") || href.contains("/jobs") || text.contains("carrière") {
+        if href.contains("/careers")
+            || href.contains("carrieres")
+            || href.contains("/jobs")
+            || text.contains("carrière")
+        {
             has_careers_page = true;
         }
     }
@@ -63,8 +94,12 @@ pub async fn scrape(http: &reqwest::Client, website: Option<&str>) -> AppResult<
             detected.push(name.to_string());
         }
     }
-    if !server.is_empty() { detected.push(format!("server:{}", server)); }
-    if !powered.is_empty() { detected.push(format!("powered:{}", powered)); }
+    if !server.is_empty() {
+        detected.push(format!("server:{}", server));
+    }
+    if !powered.is_empty() {
+        detected.push(format!("powered:{}", powered));
+    }
 
     Ok(WebsiteSignals {
         url: Some(url),

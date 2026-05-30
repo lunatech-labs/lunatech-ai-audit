@@ -5,13 +5,16 @@
 //! - Lance en parallèle (tokio::join!) les appels INSEE, France Travail, GitHub, BODACC, scraping.
 //! - Persiste l'audit en SQLite et redirige vers /audit/:id/step/1.
 
+use crate::enrichment;
+use crate::{
+    error::{AppError, AppResult},
+    AppState,
+};
 use axum::extract::State;
 use axum::response::Redirect;
 use axum::Form;
 use serde::Deserialize;
 use uuid::Uuid;
-use crate::{AppState, error::{AppError, AppResult}};
-use crate::enrichment;
 
 #[derive(Deserialize)]
 pub struct StartForm {
@@ -24,11 +27,14 @@ pub async fn start_audit(
 ) -> AppResult<Redirect> {
     let query = form.siren_or_name.trim();
     if query.is_empty() {
-        return Err(AppError::BadRequest("Indiquez un SIREN ou un nom d'entreprise".into()));
+        return Err(AppError::BadRequest(
+            "Indiquez un SIREN ou un nom d'entreprise".into(),
+        ));
     }
 
     // 1. Identifier l'entreprise
-    let company = enrichment::recherche_entreprises::find(&state.http, &state.config, query).await?;
+    let company =
+        enrichment::recherche_entreprises::find(&state.http, &state.config, query).await?;
 
     // 2. Lancer en parallèle les enrichissements (graceful degradation : on continue si une source échoue).
     let (sirene, france_travail, github, bodacc, website) = tokio::join!(

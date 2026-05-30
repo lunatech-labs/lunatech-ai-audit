@@ -9,20 +9,20 @@
 //! Méthodologie : Cisco AI Readiness Index + NIST AI RMF + AI-CAM (Bruton 2023).
 //! Voir docs/SCORING.md pour le détail.
 
-use std::net::SocketAddr;
 use anyhow::Result;
 use axum::Router;
+use std::net::SocketAddr;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod config;
+mod enrichment;
 mod error;
 mod models;
+mod report;
 mod routes;
 mod scoring;
-mod enrichment;
-mod report;
 
 use config::AppConfig;
 
@@ -45,7 +45,11 @@ async fn main() -> Result<()> {
         .timeout(std::time::Duration::from_secs(5))
         .build()?;
 
-    let state = AppState { config: config.clone(), db, http };
+    let state = AppState {
+        config: config.clone(),
+        db,
+        http,
+    };
 
     let app = Router::new()
         .merge(routes::router(state.clone()))
@@ -63,8 +67,10 @@ async fn main() -> Result<()> {
 
 fn init_tracing() {
     tracing_subscriber::registry()
-        .with(tracing_subscriber::EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| "lunatech_ai_audit=debug,tower_http=info".into()))
+        .with(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "lunatech_ai_audit=debug,tower_http=info".into()),
+        )
         .with(tracing_subscriber::fmt::layer())
         .init();
 }
@@ -76,7 +82,11 @@ async fn init_db(url: &str) -> Result<sqlx::SqlitePool> {
             std::fs::create_dir_all(parent).ok();
         }
         // Touch.
-        std::fs::OpenOptions::new().create(true).write(true).open(path).ok();
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .open(path)
+            .ok();
     }
 
     let pool = sqlx::sqlite::SqlitePoolOptions::new()

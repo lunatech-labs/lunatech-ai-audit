@@ -1,7 +1,7 @@
 //! Modèle d'un audit AI-Readiness en cours ou complété.
 
-use serde::{Deserialize, Serialize};
 use crate::error::AppResult;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Assessment {
@@ -33,8 +33,14 @@ impl Assessment {
             company_name: row.2,
             naf_code: row.3,
             size_bucket: row.4,
-            answers: row.5.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({})),
-            enrichment: row.6.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({})),
+            answers: row
+                .5
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_else(|| serde_json::json!({})),
+            enrichment: row
+                .6
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_else(|| serde_json::json!({})),
             email: row.7,
             consent_recontact: row.8.unwrap_or(false),
         })

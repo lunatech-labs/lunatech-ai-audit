@@ -46,7 +46,8 @@ pub fn load() -> &'static HashMap<String, Benchmark> {
         let raw = std::fs::read_to_string("data/benchmarks.json")
             .expect("data/benchmarks.json introuvable");
         let file: BenchmarkFile = serde_json::from_str(&raw).expect("benchmarks.json invalide");
-        file.benchmarks.into_iter()
+        file.benchmarks
+            .into_iter()
             .map(|b| (format!("{}|{}", b.naf_section, b.size_bucket), b))
             .collect()
     })
@@ -62,8 +63,13 @@ pub fn percentile(naf_section: &str, size_bucket: &str, score_global: f32) -> u8
     };
 
     let p = &bm.scores.global;
-    if score_global < p.p25 { 15 }
-    else if score_global < p.p50 { 40 }
-    else if score_global < p.p75 { 65 }
-    else { 90 }
+    if score_global < p.p25 {
+        15
+    } else if score_global < p.p50 {
+        40
+    } else if score_global < p.p75 {
+        65
+    } else {
+        90
+    }
 }

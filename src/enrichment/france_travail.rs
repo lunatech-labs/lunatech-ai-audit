@@ -1,8 +1,8 @@
 //! API France Travail (offres d'emploi).
 //! Doc : https://francetravail.io/produits-partages/catalogue/offres-emploi
 
-use serde::{Deserialize, Serialize};
 use crate::{config::AppConfig, error::AppResult};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub struct FranceTravailSignals {
@@ -13,12 +13,25 @@ pub struct FranceTravailSignals {
 }
 
 const AI_KEYWORDS: &[&str] = &[
-    "machine learning", "deep learning", "data scientist", "ml engineer",
-    "ai engineer", "intelligence artificielle", "llm", "rag", "mlops",
-    "natural language processing", "nlp", "computer vision",
+    "machine learning",
+    "deep learning",
+    "data scientist",
+    "ml engineer",
+    "ai engineer",
+    "intelligence artificielle",
+    "llm",
+    "rag",
+    "mlops",
+    "natural language processing",
+    "nlp",
+    "computer vision",
 ];
 
-pub async fn offers_for(http: &reqwest::Client, config: &AppConfig, siret_or_siren: &str) -> AppResult<FranceTravailSignals> {
+pub async fn offers_for(
+    http: &reqwest::Client,
+    config: &AppConfig,
+    siret_or_siren: &str,
+) -> AppResult<FranceTravailSignals> {
     // V1 : sans OAuth, on retourne un stub à 0 si les credentials sont absents.
     // V1.1 : implémenter le flow OAuth2 client_credentials et requêter /offres/search.
 

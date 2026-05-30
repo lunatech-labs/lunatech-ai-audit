@@ -2,8 +2,12 @@
 //! Identification d'une entreprise à partir d'un SIREN ou d'un nom.
 //! Doc : https://api.gouv.fr/documentation/api-recherche-entreprises
 
+use crate::{
+    config::AppConfig,
+    error::{AppError, AppResult},
+    models::Company,
+};
 use serde::Deserialize;
-use crate::{config::AppConfig, error::{AppError, AppResult}, models::Company};
 
 #[derive(Deserialize)]
 struct ApiResponse {
@@ -35,12 +39,16 @@ pub async fn find(http: &reqwest::Client, config: &AppConfig, query: &str) -> Ap
         .json()
         .await?;
 
-    let first = resp.results.into_iter().next()
-        .ok_or_else(|| AppError::BadRequest(format!("Aucune entreprise trouvée pour '{}'", query)))?;
+    let first = resp.results.into_iter().next().ok_or_else(|| {
+        AppError::BadRequest(format!("Aucune entreprise trouvée pour '{}'", query))
+    })?;
 
     Ok(Company {
         siren: first.siren,
-        name: first.nom_complet.or(first.nom_raison_sociale).unwrap_or_else(|| query.to_string()),
+        name: first
+            .nom_complet
+            .or(first.nom_raison_sociale)
+            .unwrap_or_else(|| query.to_string()),
         naf_code: first.activite_principale,
         size_bucket: first.tranche_effectif_salarie,
         website: None,

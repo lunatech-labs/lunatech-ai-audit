@@ -1,9 +1,9 @@
 //! Page d'accueil : description du service + champ SIREN/nom entreprise.
 
+use crate::{error::AppResult, AppState};
 use askama::Template;
 use askama_axum::IntoResponse;
 use axum::extract::State;
-use crate::{AppState, error::AppResult};
 
 #[derive(Template)]
 #[template(path = "home.html")]

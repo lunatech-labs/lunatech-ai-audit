@@ -8,10 +8,10 @@
 //!   - Bruton et al. 2023 (AI-CAM, 5 niveaux)
 //!   - AlSheibani 2024 (facteurs de readiness)
 
-pub mod dimensions;
 pub mod benchmark;
+pub mod dimensions;
 
-use crate::models::{Assessment, Score, DimensionScores, MaturityLevel};
+use crate::models::{Assessment, DimensionScores, MaturityLevel, Score};
 
 /// Calcul du score complet à partir d'un audit.
 pub fn compute(assessment: &Assessment) -> Score {
@@ -61,9 +61,18 @@ fn weighted_avg(d: &DimensionScores) -> f32 {
 
 /// Score de faisabilité du cas d'usage prioritaire (Q12 à Q15).
 fn use_case_feasibility(answers: &serde_json::Value) -> f32 {
-    let sponsor = answers.get("q14_sponsor").and_then(|v| v.as_str()).unwrap_or("");
-    let data_ready = answers.get("q13_data").and_then(|v| v.as_str()).unwrap_or("");
-    let horizon = answers.get("q15_horizon").and_then(|v| v.as_str()).unwrap_or("");
+    let sponsor = answers
+        .get("q14_sponsor")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let data_ready = answers
+        .get("q13_data")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let horizon = answers
+        .get("q15_horizon")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
 
     let s_sponsor = match sponsor {
         "comex" => 100.0,
@@ -105,18 +114,30 @@ pub fn recommendations(_assessment: &Assessment, score: &Score) -> Recommendatio
         thirty.push("Réunir un comité de pilotage AI avec un sponsor COMEX et rédiger une roadmap à 12 mois.".into());
     }
     if score.by_dimension.data < 50.0 {
-        thirty.push("Cartographier les 3 jeux de données critiques pour votre premier use case.".into());
+        thirty.push(
+            "Cartographier les 3 jeux de données critiques pour votre premier use case.".into(),
+        );
     }
     if score.by_dimension.talent < 50.0 {
         sixty.push("Recruter ou former 1 référent AI interne (formation Lunatech AI Foundations, 5 jours).".into());
     }
     if score.by_dimension.governance < 50.0 {
-        sixty.push("Adopter une charte d'usage AI alignée NIST AI RMF et démarrer la conformité AI Act.".into());
+        sixty.push(
+            "Adopter une charte d'usage AI alignée NIST AI RMF et démarrer la conformité AI Act."
+                .into(),
+        );
     }
     if score.by_dimension.infrastructure < 50.0 {
-        ninety.push("Déployer un environnement MLOps minimal (Hugging Face / MLflow + GitHub Actions).".into());
+        ninety.push(
+            "Déployer un environnement MLOps minimal (Hugging Face / MLflow + GitHub Actions)."
+                .into(),
+        );
     }
     ninety.push("Livrer un POC mesurable du cas d'usage prioritaire avec metric de succès business définie.".into());
 
-    Recommendations { thirty_days: thirty, sixty_days: sixty, ninety_days: ninety }
+    Recommendations {
+        thirty_days: thirty,
+        sixty_days: sixty,
+        ninety_days: ninety,
+    }
 }

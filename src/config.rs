@@ -37,7 +37,9 @@ impl AppConfig {
             database_url: env_or("DATABASE_URL", "sqlite://data/local/audit.db"),
 
             insee_api_base: env_or("INSEE_API_BASE", "https://api.insee.fr/api-sirene/3.11"),
-            insee_api_key: std::env::var("INSEE_API_KEY").ok().filter(|s| !s.is_empty()),
+            insee_api_key: std::env::var("INSEE_API_KEY")
+                .ok()
+                .filter(|s| !s.is_empty()),
 
             recherche_entreprises_base: env_or(
                 "RECHERCHE_ENTREPRISES_BASE",
@@ -52,8 +54,12 @@ impl AppConfig {
                 "FRANCE_TRAVAIL_BASE",
                 "https://api.francetravail.io/partenaire/offresdemploi/v2",
             ),
-            france_travail_client_id: std::env::var("FRANCE_TRAVAIL_CLIENT_ID").ok().filter(|s| !s.is_empty()),
-            france_travail_client_secret: std::env::var("FRANCE_TRAVAIL_CLIENT_SECRET").ok().filter(|s| !s.is_empty()),
+            france_travail_client_id: std::env::var("FRANCE_TRAVAIL_CLIENT_ID")
+                .ok()
+                .filter(|s| !s.is_empty()),
+            france_travail_client_secret: std::env::var("FRANCE_TRAVAIL_CLIENT_SECRET")
+                .ok()
+                .filter(|s| !s.is_empty()),
 
             bodacc_base: env_or(
                 "BODACC_BASE",

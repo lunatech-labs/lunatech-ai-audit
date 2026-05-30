@@ -3,13 +3,16 @@
 //! GET  /audit/:id/step/:n  affiche l'étape
 //! POST /audit/:id/step/:n  sauvegarde puis redirige vers step n+1 ou /result
 
+use crate::{
+    error::{AppError, AppResult},
+    AppState,
+};
 use askama::Template;
 use askama_axum::IntoResponse;
-use axum::extract::{Path, State, Form};
+use axum::extract::{Form, Path, State};
 use axum::response::Redirect;
 use axum::response::Response;
 use serde::Deserialize;
-use crate::{AppState, error::{AppError, AppResult}};
 
 #[derive(Template)]
 #[template(path = "questionnaire.html")]
@@ -61,14 +64,14 @@ pub async fn submit_step(
     Form(form): Form<StepForm>,
 ) -> AppResult<Redirect> {
     // Merge des réponses dans le JSON 'answers' de l'audit.
-    let existing: (Option<String>,) =
-        sqlx::query_as("SELECT answers FROM assessment WHERE id = ?")
-            .bind(&id)
-            .fetch_one(&state.db)
-            .await
-            .map_err(|_| AppError::NotFound)?;
+    let existing: (Option<String>,) = sqlx::query_as("SELECT answers FROM assessment WHERE id = ?")
+        .bind(&id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|_| AppError::NotFound)?;
 
-    let mut current: serde_json::Value = existing.0
+    let mut current: serde_json::Value = existing
+        .0
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_else(|| serde_json::json!({}));
 
