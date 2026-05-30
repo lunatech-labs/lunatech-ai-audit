@@ -153,14 +153,34 @@ mod tests {
         // Bornes contractuelles.
         assert!((0.0..=100.0).contains(&score.global));
         // Le declaratif contribue effectivement (non nul, non degenere).
-        assert!(score.score_self > 0.0, "score_self doit contribuer, {}", score.score_self);
+        assert!(
+            score.score_self > 0.0,
+            "score_self doit contribuer, {}",
+            score.score_self
+        );
         // Valeurs de reference figees apres le correctif (le seed est deja au
         // bon format). Tout changement de poids, formule ou seuil casse ce
         // test volontairement (critere 8). Tolerance flottante etroite.
-        assert!((score.global - 50.988).abs() < 0.05, "global ref 50.988, obtenu {}", score.global);
-        assert!((score.score_self - 49.170).abs() < 0.05, "self ref 49.170, obtenu {}", score.score_self);
-        assert!((score.score_external - 39.05).abs() < 0.05, "external ref 39.05, obtenu {}", score.score_external);
-        assert!((score.score_usecase - 78.5).abs() < 0.01, "usecase ref 78.5, obtenu {}", score.score_usecase);
+        assert!(
+            (score.global - 50.988).abs() < 0.05,
+            "global ref 50.988, obtenu {}",
+            score.global
+        );
+        assert!(
+            (score.score_self - 49.170).abs() < 0.05,
+            "self ref 49.170, obtenu {}",
+            score.score_self
+        );
+        assert!(
+            (score.score_external - 39.05).abs() < 0.05,
+            "external ref 39.05, obtenu {}",
+            score.score_external
+        );
+        assert!(
+            (score.score_usecase - 78.5).abs() < 0.01,
+            "usecase ref 78.5, obtenu {}",
+            score.score_usecase
+        );
     }
 
     #[test]
@@ -223,8 +243,12 @@ mod tests {
         let mut bas = base_uc.clone();
         let mut haut = base_uc.clone();
         for (k, v) in [
-            ("q3_stage", 2), ("q4_roadmap", 2), ("q5_data", 2),
-            ("q7_talents", 2), ("q9_culture", 2), ("q10_budget", 2),
+            ("q3_stage", 2),
+            ("q4_roadmap", 2),
+            ("q5_data", 2),
+            ("q7_talents", 2),
+            ("q9_culture", 2),
+            ("q10_budget", 2),
         ] {
             bas[k] = json!(v);
             haut[k] = json!(v + 3); // 5

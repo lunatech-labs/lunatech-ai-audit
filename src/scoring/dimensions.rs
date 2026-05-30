@@ -195,7 +195,10 @@ mod tests {
         let s1 = checkbox_score(&json!({ "k": ["a"] }), "k", 5);
         let s3 = checkbox_score(&json!({ "k": ["a", "b", "c"] }), "k", 5);
         let s5 = checkbox_score(&json!({ "k": ["a", "b", "c", "d", "e"] }), "k", 5);
-        assert!(s1 < s3 && s3 < s5, "scores attendus croissants: {s1} {s3} {s5}");
+        assert!(
+            s1 < s3 && s3 < s5,
+            "scores attendus croissants: {s1} {s3} {s5}"
+        );
         assert_eq!(s1, 20.0);
         assert_eq!(s5, 100.0);
     }
@@ -236,7 +239,10 @@ mod tests {
             ("governance", d.governance),
             ("culture", d.culture),
         ] {
-            assert!(value > 0.0, "dimension {name} ne doit pas etre a 0, obtenu {value}");
+            assert!(
+                value > 0.0,
+                "dimension {name} ne doit pas etre a 0, obtenu {value}"
+            );
         }
 
         // Les valeurs refletent fidelement les reponses.

@@ -269,8 +269,7 @@ mod tests {
 
         // Soumission realiste telle que le navigateur l'emet : sliders en
         // chaines numeriques (occurrence unique) et checkbox en cles repetees.
-        let answers =
-            parse_answers(b"q3_stage=4&q5_data=5&q6_stack=a&q6_stack=b&q6_stack=c");
+        let answers = parse_answers(b"q3_stage=4&q5_data=5&q6_stack=a&q6_stack=b&q6_stack=c");
 
         let dims = from_answers(&answers);
 
