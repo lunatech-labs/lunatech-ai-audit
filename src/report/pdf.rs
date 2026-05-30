@@ -395,9 +395,8 @@ mod tests {
             let partiel = Arc::clone(&partiel);
             handles.push(thread::spawn(move || {
                 let data = if i % 2 == 0 { &*complet } else { &*partiel };
-                let pdf = build(data).unwrap_or_else(|e| {
-                    panic!("build concurrent du thread {i} a echoue : {e:?}")
-                });
+                let pdf = build(data)
+                    .unwrap_or_else(|e| panic!("build concurrent du thread {i} a echoue : {e:?}"));
                 assert!(
                     pdf.starts_with(b"%PDF-"),
                     "thread {i} : le PDF doit commencer par %PDF-"

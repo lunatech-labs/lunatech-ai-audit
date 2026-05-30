@@ -141,7 +141,7 @@ L'ordre ci-dessous est exécutable : chaque tâche ne dépend que de tâches sit
 **Critère d'acceptation** : `cargo build` passe ; appel manuel `cargo run` puis `GET /audit/:id/report.pdf` renvoie 200, un PDF téléchargeable, le bon nom de fichier daté, et le runtime async n'est pas bloqué.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

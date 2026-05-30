@@ -54,7 +54,6 @@ where
     f()
 }
 
-
 /// Cache du `FontBook` derive des polices Inter embarquees, construit une fois.
 ///
 /// Le `FontBook` reste un cache global : le parsing des polices est couteux et
