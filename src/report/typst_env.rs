@@ -356,6 +356,120 @@ mod tests {
         );
     }
 
+    // Helper de test T-01-08 : compile une source principale `main` dans un World
+    // ou theme.typ et components.typ sont enregistres comme sources virtuelles via
+    // include_str!. Renvoie Ok si la compilation reussit, sinon les diagnostics
+    // Typst formates (un par ligne) pour un message d'echec exploitable. Factorise
+    // la plomberie commune a tous les tests de compilation des composants.
+    fn compile_source(main: &str) -> Result<(), String> {
+        let theme = include_str!("../../templates/report/theme.typ").to_string();
+        let components = include_str!("../../templates/report/components.typ").to_string();
+
+        let world = LunatechWorld::new(main.to_string())
+            .with_virtual_source("/theme.typ", theme)
+            .with_virtual_source("/components.typ", components);
+
+        let mut tracer = typst::eval::Tracer::new();
+        match typst::compile(&world, &mut tracer) {
+            Ok(_) => Ok(()),
+            Err(diags) => Err(diags
+                .iter()
+                .map(|d| d.message.to_string())
+                .collect::<Vec<_>>()
+                .join(" | ")),
+        }
+    }
+
+    // En-tete standard partage par les tests de compilation : importe theme et
+    // components et fixe la police, sans aucun appel de composant.
+    const PREAMBULE: &str = "#import \"/theme.typ\": *\n\
+                             #import \"/components.typ\": *\n\
+                             #set text(font: \"Inter\")\n";
+
+    // T-01-08 : prouve que theme.typ et components.typ s'importent et que les
+    // composants score-gauge et partial-banner compilent sans erreur Typst via le
+    // World existant. Les fichiers .typ sont embarques par include_str! et
+    // enregistres comme sources virtuelles, conformement au plan 01-pdf-report.
+    #[test]
+    fn theme_et_components_compilent_via_le_world() {
+        let main = format!(
+            "{PREAMBULE}\
+             = Test\n\
+             #score-gauge(72, color: lunatech-primary)\n\
+             #partial-banner()\n"
+        );
+        let resultat = compile_source(&main);
+        assert!(
+            resultat.is_ok(),
+            "theme.typ et components.typ doivent compiler sans erreur Typst, \
+             diagnostics : {}",
+            resultat.unwrap_err()
+        );
+    }
+
+    // T-01-08 (cas limite le plus risque) : la jauge borne explicitement l'entree
+    // dans [0, 100] (ratio = value / 100, width = ratio * 100%). On verifie que les
+    // deux bornes ET deux entrees hors borne (au-dela de 100 et negative) compilent
+    // sans erreur, garantissant l'absence de largeur negative ou superieure a 100%.
+    #[test]
+    fn score_gauge_compile_aux_bornes_et_hors_bornes() {
+        for score in ["0", "100", "120", "-20"] {
+            let main = format!(
+                "{PREAMBULE}\
+                 #score-gauge({score}, color: lunatech-primary)\n"
+            );
+            let resultat = compile_source(&main);
+            assert!(
+                resultat.is_ok(),
+                "score-gauge({score}) doit compiler (entree bornee dans [0, 100]), \
+                 diagnostics : {}",
+                resultat.unwrap_err()
+            );
+        }
+    }
+
+    // T-01-08 : exerce en compilation TOUS les helpers exposes par theme.typ et
+    // components.typ, pas seulement gauge + banner. Une erreur de syntaxe latente
+    // dans header, footer, section-title, subsection-title, caption-text ou pill
+    // resterait invisible sans appel reel ; ce test la fait remonter.
+    #[test]
+    fn tous_les_composants_du_theme_compilent() {
+        let main = format!(
+            "{PREAMBULE}\
+             #set page(\n\
+                 header: header(\"ACME SA\"),\n\
+                 footer: footer(\"Lunatech AI Audit\"),\n\
+             )\n\
+             #section-title(\"Titre de section\")\n\
+             #subsection-title(\"Sous-titre\")\n\
+             #caption-text(\"Legende discrete\")\n\
+             #pill(\"Niveau 3\", color: lunatech-secondary)\n"
+        );
+        let resultat = compile_source(&main);
+        assert!(
+            resultat.is_ok(),
+            "tous les composants theme + components doivent compiler, \
+             diagnostics : {}",
+            resultat.unwrap_err()
+        );
+    }
+
+    // Garantit le respect de la regle Lunatech : aucun em dash (U+2014) ni dans
+    // theme.typ ni dans components.typ.
+    #[test]
+    fn theme_et_components_sans_em_dash() {
+        let theme = include_str!("../../templates/report/theme.typ");
+        let components = include_str!("../../templates/report/components.typ");
+        assert!(
+            !theme.contains('\u{2014}'),
+            "theme.typ ne doit pas contenir d'em dash"
+        );
+        assert!(
+            !components.contains('\u{2014}'),
+            "components.typ ne doit pas contenir d'em dash"
+        );
+    }
+
     // today doit renvoyer une date coherente sans la figer en dur (fragile). On
     // verifie un encadrement plausible de l'annee : le World vit a partir de
     // 2026, et la date UTC ne saurait depasser largement le futur proche.

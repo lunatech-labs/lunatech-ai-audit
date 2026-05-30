@@ -105,7 +105,7 @@ L'ordre ci-dessous est exécutable : chaque tâche ne dépend que de tâches sit
 **Critère d'acceptation** : un document Typst de test qui importe `theme.typ` et `components.typ` et appelle la jauge et le bandeau compile sans erreur via `LunatechWorld` ; aucune chaîne ne contient d'em dash.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

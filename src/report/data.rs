@@ -944,7 +944,10 @@ mod tests {
         assert!(v["summary"]["ecart"].is_string());
         assert!(v["summary"]["action"].is_string());
         assert!(v["score"]["global"].is_u64());
-        assert!(v["score"]["gap_zone"].is_string(), "gap_zone sérialisé en variante");
+        assert!(
+            v["score"]["gap_zone"].is_string(),
+            "gap_zone sérialisé en variante"
+        );
         assert!(v["meta"]["company_name"].is_string());
     }
 
@@ -1094,7 +1097,11 @@ mod tests {
             d.dimensions.iter().map(|x| (x.key, x.median)).collect();
         assert_eq!(by_key["strategy"], Some(50));
         assert_eq!(by_key["data"], Some(49), "49.4 doit s'arrondir a 49");
-        assert_eq!(by_key["infrastructure"], Some(46), "45.6 doit s'arrondir a 46");
+        assert_eq!(
+            by_key["infrastructure"],
+            Some(46),
+            "45.6 doit s'arrondir a 46"
+        );
         assert_eq!(by_key["governance"], Some(40));
     }
 
