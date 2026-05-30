@@ -33,15 +33,20 @@
   keywords: ("AI readiness", "audit", "Lunatech", data.meta.siren),
 )
 
-// Mise en page A4 avec en-tete et pied de page issus de components.
+// Mise en page A4 sur fond encre (theme luxe V1.1) avec en-tete et pied de page
+// issus de components. Le fill de page est l'ajout central de la V1.1 : la page
+// passe en encre pour s'accorder au design system et a la page web.
 #set page(
   paper: "a4",
   margin: (x: 2.2cm, y: 2.4cm),
+  fill: page-fill,
   header: header(data.meta.company_name),
   footer: footer(data.branding.footer),
 )
 
-#set text(font: "Inter", size: size-body, fill: lunatech-ink, lang: "fr")
+// Corps en Inter, texte clair sur fond encre. Les titres passent en serif via
+// les helpers du theme (section-title, subsection-title).
+#set text(font: "Inter", size: size-body, fill: body-fill, lang: "fr")
 #set par(justify: true, leading: 0.65em)
 
 // Section 1 : couverture (pas d'en-tete sur la couverture serait ideal, on garde

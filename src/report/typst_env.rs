@@ -553,7 +553,7 @@ mod tests {
         let main = format!(
             "{PREAMBULE}\
              = Test\n\
-             #score-gauge(72, color: lunatech-primary)\n\
+             #score-gauge(72, color: gold)\n\
              #partial-banner()\n"
         );
         let resultat = compile_source(&main);
@@ -574,7 +574,7 @@ mod tests {
         for score in ["0", "100", "120", "-20"] {
             let main = format!(
                 "{PREAMBULE}\
-                 #score-gauge({score}, color: lunatech-primary)\n"
+                 #score-gauge({score}, color: gold)\n"
             );
             let resultat = compile_source(&main);
             assert!(
@@ -601,7 +601,7 @@ mod tests {
              #section-title(\"Titre de section\")\n\
              #subsection-title(\"Sous-titre\")\n\
              #caption-text(\"Legende discrete\")\n\
-             #pill(\"Niveau 3\", color: lunatech-secondary)\n"
+             #pill(\"Niveau 3\", color: blue)\n"
         );
         let resultat = compile_source(&main);
         assert!(

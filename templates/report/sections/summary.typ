@@ -5,34 +5,36 @@
 #import "/theme.typ": *
 #import "/components.typ": *
 
-// Encart d'un message cle : un titre court colore et le texte du message.
+// Encart d'un message cle, pose sur fond sombre : panneau surface avec filet or,
+// libelle d'accent colore et texte clair.
 #let message(label, body, color) = {
   block(
     width: 100%,
-    fill: lunatech-light,
+    fill: surface,
+    stroke: (left: 2pt + gold),
     radius: 4pt,
     inset: (x: 12pt, y: 10pt),
     above: 6pt,
     below: 6pt,
     {
-      text(size: size-caption, weight: "bold", fill: color, upper(label))
+      text(font: font-family, size: size-caption, weight: "bold", fill: color, upper(label))
       v(3pt)
-      text(size: size-body, fill: lunatech-ink, body)
+      text(size: size-body, fill: text-light, body)
     },
   )
 }
 
 #let summary(data, brand) = {
-  section-title("Resume executif", color: brand)
+  section-title("Resume executif")
 
-  // Score global et niveau AI-CAM en tete.
+  // Grand chiffre du score en serif or, niveau AI-CAM a cote.
   grid(
     columns: (auto, 1fr),
     column-gutter: 16pt,
     align: (horizon, horizon),
-    text(size: 40pt, weight: "bold", fill: brand, [#data.score.global / 100]),
+    text(font: serif-family, size: 40pt, weight: "bold", fill: gold, [#data.score.global / 100]),
     {
-      text(size: size-h2, weight: "semibold", fill: lunatech-ink, data.score.level_label)
+      text(font: serif-family, size: size-h2, weight: "semibold", fill: text-light, data.score.level_label)
       v(2pt)
       caption-text(data.score.level_description)
     },
@@ -40,7 +42,7 @@
 
   v(16pt)
 
-  message("Point fort", data.summary.force, brand)
-  message("Principal ecart", data.summary.ecart, lunatech-muted)
-  message("Action prioritaire", data.summary.action, brand)
+  message("Point fort", data.summary.force, gold)
+  message("Principal ecart", data.summary.ecart, text-muted)
+  message("Action prioritaire", data.summary.action, gold)
 }

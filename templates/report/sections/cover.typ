@@ -22,33 +22,37 @@
     v(20pt)
   }
 
-  text(size: size-cover-title, weight: "bold", fill: brand, "Audit AI-Readiness")
+  text(font: serif-family, size: size-cover-title, weight: "bold", fill: text-light, "Audit AI-Readiness")
 
+  v(8pt)
+  rule-gold()
   v(10pt)
 
-  text(size: size-h1, weight: "semibold", fill: lunatech-ink, data.meta.company_name)
+  text(font: serif-family, size: size-h1, weight: "semibold", fill: text-light, data.meta.company_name)
 
   v(24pt)
 
-  // Bloc d'identification : siren, secteur, effectif, date.
-  let line(label, value) = {
+  // Bloc d'identification : siren, secteur, effectif, date. Labels en gris
+  // legende, valeurs en texte clair.
+  // Renomme `field` (et non `line`) pour ne pas masquer le builtin Typst `line`.
+  let field(label, value) = {
     grid(
       columns: (auto, 1fr),
       column-gutter: 10pt,
       caption-text(label),
-      text(size: size-body, fill: lunatech-ink, value),
+      text(size: size-body, fill: text-light, value),
     )
   }
 
-  line("SIREN", data.meta.siren)
+  field("SIREN", data.meta.siren)
   if data.meta.naf_label != none {
     v(4pt)
-    line("Secteur", data.meta.naf_label)
+    field("Secteur", data.meta.naf_label)
   }
   if data.meta.size_label != none {
     v(4pt)
-    line("Effectif", data.meta.size_label)
+    field("Effectif", data.meta.size_label)
   }
   v(4pt)
-  line("Date de l'audit", data.meta.audit_date)
+  field("Date de l'audit", data.meta.audit_date)
 }

@@ -30,48 +30,109 @@ const DIMENSION_LABELS: [&str; 6] = [
     "Culture",
 ];
 
-/// Couleur de grille et de texte neutre (gris), utilisée pour le fond du radar et
-/// la barre médiane quand aucune couleur secondaire n'est plus pertinente.
+// Chemin "mode clair" conserve volontairement pour la variante ivoire prevue
+// par le plan v1.1 (specs/01-pdf-report/plan-v1.1-theme-luxe.md), mais NON
+// active : le PDF utilise ChartTheme::dark(). D'ou les #[allow(dead_code)] qui
+// evitent un faux positif dead-code tout en gardant ce chemin pret a l'emploi.
+
+/// Couleur de grille et de texte neutre (gris), utilisée pour le fond clair du
+/// radar et la barre médiane quand aucune couleur secondaire n'est plus
+/// pertinente (mode clair, variante ivoire).
+#[allow(dead_code)]
 const GRID_COLOR: RGBColor = RGBColor(150, 150, 150);
 
-/// Couleur de texte des libellés (gris foncé lisible).
+/// Couleur de texte des libellés en mode clair (gris foncé lisible).
+#[allow(dead_code)]
 const TEXT_COLOR: RGBColor = RGBColor(60, 60, 60);
 
-/// Thème graphique portant les couleurs de marque Lunatech.
+/// Fond blanc opaque du mode clair (variante ivoire).
+#[allow(dead_code)]
+const WHITE_BACKGROUND: RGBColor = RGBColor(255, 255, 255);
+
+/// Fond encre du theme luxe sombre (design system #0E0F13). Pose sur la page
+/// encre du PDF, le SVG se fond dans la page sans dalle blanche.
+const INK_BACKGROUND: RGBColor = RGBColor(0x0E, 0x0F, 0x13);
+
+/// Or du design system (#C9A961) : profil radar et barre client sur fond sombre.
+/// Accent premium, jamais en aplat large (voir DESIGN_SYSTEM.md).
+const GOLD: RGBColor = RGBColor(0xC9, 0xA9, 0x61);
+
+/// Grille et axes du mode sombre : clair desature derive du texte clair, pose
+/// en faible opacite via `.mix(0.5)` dans le rendu (discret sur l'encre).
+const GRID_COLOR_DARK: RGBColor = RGBColor(0xA9, 0xAB, 0xA3);
+
+/// Texte clair du design system (#F4F4EF) pour les libellés sur fond encre.
+const TEXT_COLOR_DARK: RGBColor = RGBColor(0xF4, 0xF4, 0xEF);
+
+/// Médiane sectorielle en gris clair desature sur fond sombre : neutre, lisible,
+/// sans confusion avec l'alerte jaune ni avec le profil or.
+const MEDIAN_COLOR_DARK: RGBColor = RGBColor(0x8C, 0x8E, 0x88);
+
+/// Thème graphique portant les couleurs des SVG (mode clair de marque ou mode
+/// sombre du design system).
 ///
-/// Construit depuis `AppConfig` via [`ChartTheme::from_config`]. Les couleurs sont
-/// converties une fois en `RGBColor` pour être réutilisées par les fonctions de
-/// dessin sans reparser le hexadécimal.
+/// Construit depuis `AppConfig` via [`ChartTheme::from_config`] (mode clair
+/// pilotable) ou via [`ChartTheme::dark`] (theme luxe sombre, palette du design
+/// system). Les couleurs sont converties une fois en `RGBColor` pour être
+/// réutilisées par les fonctions de dessin sans reparser le hexadécimal.
 #[derive(Debug, Clone)]
 pub struct ChartTheme {
-    /// Couleur primaire de la marque (barres et polygone client).
+    /// Couleur primaire (barres et polygone client).
     pub primary: RGBColor,
-    /// Couleur secondaire de la marque (barre de la médiane sectorielle).
+    /// Couleur secondaire (barre de la médiane sectorielle).
     pub secondary: RGBColor,
-    /// Couleur de grille et de fond neutre.
+    /// Couleur de grille et d'axes.
     pub grid: RGBColor,
     /// Couleur de texte des libellés.
     pub text: RGBColor,
+    /// Couleur de fond du SVG (blanc en mode clair, encre en mode sombre).
+    pub background: RGBColor,
 }
 
 impl ChartTheme {
-    /// Construit le thème à partir de la configuration applicative.
+    /// Construit le thème clair à partir de la configuration applicative.
     ///
     /// Parse `company_primary_color` et `company_secondary_color` (format
     /// `#RRGGBB`). Un hexadécimal invalide remonte une [`AppError::Chart`] avec un
-    /// message en français, sans panic ni `unwrap`.
+    /// message en français, sans panic ni `unwrap`. Fond blanc opaque : variante
+    /// claire (ivoire), pilotable par la marque.
+    ///
+    /// Conserve pour la variante ivoire du plan v1.1, non active aujourd'hui
+    /// (le PDF utilise [`ChartTheme::dark`]).
+    #[allow(dead_code)]
     pub fn from_config(config: &AppConfig) -> Result<ChartTheme, AppError> {
         Ok(ChartTheme {
             primary: parse_hex_color(&config.company_primary_color)?,
             secondary: parse_hex_color(&config.company_secondary_color)?,
             grid: GRID_COLOR,
             text: TEXT_COLOR,
+            background: WHITE_BACKGROUND,
         })
+    }
+
+    /// Construit le thème sombre du theme luxe "Editorial sombre et or".
+    ///
+    /// Couleurs imposées par le design system, lisibles sur fond encre : fond
+    /// encre #0E0F13, grille claire discrète, texte clair #F4F4EF, profil radar
+    /// et barre client en or #C9A961, médiane sectorielle en gris clair desature
+    /// (neutre). Constructeur pur et déterministe, sans configuration.
+    pub fn dark() -> ChartTheme {
+        ChartTheme {
+            primary: GOLD,
+            secondary: MEDIAN_COLOR_DARK,
+            grid: GRID_COLOR_DARK,
+            text: TEXT_COLOR_DARK,
+            background: INK_BACKGROUND,
+        }
     }
 }
 
 /// Parse une couleur hexadécimale `#RRGGBB` (le `#` initial est optionnel) en
 /// `RGBColor`. Exactement 6 chiffres hexadécimaux sont attendus.
+///
+/// Utilisé par [`ChartTheme::from_config`] (chemin mode clair conserve pour la
+/// variante ivoire du plan v1.1, non active aujourd'hui).
+#[allow(dead_code)]
 fn parse_hex_color(hex: &str) -> Result<RGBColor, AppError> {
     let cleaned = hex.strip_prefix('#').unwrap_or(hex);
 
@@ -142,7 +203,7 @@ pub fn radar_svg(scores: &DimensionScores, theme: &ChartTheme) -> Result<String,
     {
         let backend = SVGBackend::with_string(&mut buffer, (WIDTH, HEIGHT));
         let area = backend.into_drawing_area();
-        area.fill(&WHITE)
+        area.fill(&theme.background)
             .map_err(|e| AppError::Chart(format!("échec du remplissage du fond : {e}")))?;
 
         // Grille de fond : un hexagone par niveau 25 / 50 / 75 / 100.
@@ -254,7 +315,7 @@ pub fn comparison_bars_svg(
     {
         let backend = SVGBackend::with_string(&mut buffer, (WIDTH, HEIGHT));
         let area = backend.into_drawing_area();
-        area.fill(&WHITE)
+        area.fill(&theme.background)
             .map_err(|e| AppError::Chart(format!("échec du remplissage du fond : {e}")))?;
 
         let label_style = (FONT_FAMILY, 13).into_font().color(&theme.text);
@@ -337,6 +398,7 @@ mod tests {
             secondary: RGBColor(255, 212, 59),
             grid: GRID_COLOR,
             text: TEXT_COLOR,
+            background: WHITE_BACKGROUND,
         }
     }
 
@@ -689,5 +751,132 @@ mod tests {
         let svg_bornes = comparison_bars_svg(&bornes, Some(&bornes), &theme()).expect("bornes");
         assert!(!svg_hors.is_empty());
         assert_eq!(svg_hors, svg_bornes);
+    }
+
+    // --- Theme luxe sombre (V1.1) : couleurs du design system sur fond encre ---
+
+    #[test]
+    fn dark_expose_palette_design_system() {
+        let dark = ChartTheme::dark();
+        assert_eq!(
+            dark.primary,
+            RGBColor(0xC9, 0xA9, 0x61),
+            "profil et barre or"
+        );
+        assert_eq!(dark.background, RGBColor(0x0E, 0x0F, 0x13), "fond encre");
+        assert_eq!(dark.text, RGBColor(0xF4, 0xF4, 0xEF), "texte clair");
+        assert_eq!(
+            dark.secondary,
+            RGBColor(0x8C, 0x8E, 0x88),
+            "mediane gris clair neutre"
+        );
+    }
+
+    #[test]
+    fn radar_svg_sombre_utilise_or_et_texte_clair() {
+        let svg = radar_svg(&sample_scores(), &ChartTheme::dark()).expect("radar sombre");
+        assert!(
+            contains_color(&svg, "#C9A961"),
+            "l'or du design system doit apparaitre dans le radar sombre"
+        );
+        assert!(
+            contains_color(&svg, "#F4F4EF"),
+            "le texte clair doit apparaitre dans le radar sombre"
+        );
+    }
+
+    #[test]
+    fn radar_svg_sombre_a_un_fond_encre_et_pas_de_blanc_opaque() {
+        let svg = radar_svg(&sample_scores(), &ChartTheme::dark()).expect("radar sombre");
+        assert!(
+            contains_color(&svg, "#0E0F13"),
+            "le fond encre doit etre present dans le radar sombre"
+        );
+        assert!(
+            !contains_color(&svg, "#FFFFFF"),
+            "aucune dalle blanche opaque ne doit apparaitre sur fond sombre"
+        );
+    }
+
+    #[test]
+    fn comparison_bars_svg_sombre_utilise_or_et_mediane_grise() {
+        let medians = DimensionScores {
+            strategy: 50.0,
+            data: 50.0,
+            infrastructure: 45.0,
+            talent: 48.0,
+            governance: 40.0,
+            culture: 52.0,
+        };
+        let svg = comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::dark())
+            .expect("barres sombres");
+        assert!(
+            contains_color(&svg, "#C9A961"),
+            "la barre client doit etre en or"
+        );
+        assert!(
+            contains_color(&svg, "#8C8E88"),
+            "la barre mediane doit etre en gris clair neutre"
+        );
+        assert!(contains_color(&svg, "#0E0F13"), "fond encre attendu");
+        assert!(
+            !contains_color(&svg, "#FFFFFF"),
+            "aucune dalle blanche opaque sur fond sombre"
+        );
+    }
+
+    #[test]
+    fn rendus_sombres_deterministes() {
+        let medians = sample_scores();
+        let radar_a = radar_svg(&sample_scores(), &ChartTheme::dark()).expect("radar a");
+        let radar_b = radar_svg(&sample_scores(), &ChartTheme::dark()).expect("radar b");
+        assert_eq!(radar_a, radar_b, "radar sombre deterministe");
+
+        let barres_a = comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::dark())
+            .expect("barres a");
+        let barres_b = comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::dark())
+            .expect("barres b");
+        assert_eq!(barres_a, barres_b, "barres sombres deterministes");
+    }
+
+    #[test]
+    fn rendus_sombres_cas_limites_sans_panic() {
+        let zeros = DimensionScores::default();
+        let hundreds = DimensionScores {
+            strategy: 100.0,
+            data: 100.0,
+            infrastructure: 100.0,
+            talent: 100.0,
+            governance: 100.0,
+            culture: 100.0,
+        };
+        assert!(!radar_svg(&zeros, &ChartTheme::dark())
+            .expect("zeros")
+            .is_empty());
+        assert!(!radar_svg(&hundreds, &ChartTheme::dark())
+            .expect("hundreds")
+            .is_empty());
+        // Mediane absente : seules les barres client, sans panic.
+        assert!(!comparison_bars_svg(&zeros, None, &ChartTheme::dark())
+            .expect("sans mediane")
+            .is_empty());
+        assert!(
+            !comparison_bars_svg(&hundreds, Some(&zeros), &ChartTheme::dark())
+                .expect("limites")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn rendus_sombres_conservent_les_libelles_fr() {
+        let medians = sample_scores();
+        let radar = radar_svg(&sample_scores(), &ChartTheme::dark()).expect("radar");
+        let barres = comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::dark())
+            .expect("barres");
+        assert!(contains_all_labels(&radar), "libelles FR du radar sombre");
+        assert!(
+            contains_all_labels(&barres),
+            "libelles FR des barres sombres"
+        );
     }
 }

@@ -194,7 +194,11 @@ impl ReportData {
     ) -> Result<Self, AppError> {
         // SVG générés en interne : le radar n'utilise que les scores client, les
         // barres comparent a la médiane (None géré par charts en dégradation).
-        let theme = ChartTheme::from_config(config)?;
+        // Theme luxe V1.1 : palette sombre du design system (fond encre, profil
+        // or, texte clair) pour s'accorder au fond encre de la page PDF. La
+        // marque reste pilotable via ChartTheme::from_config pour la variante
+        // claire, non activee par defaut.
+        let theme = ChartTheme::dark();
         let radar = radar_svg(&score.by_dimension, &theme)?;
         let comparison = comparison_bars_svg(&score.by_dimension, medians, &theme)?;
 

@@ -18,11 +18,11 @@
         columns: (1fr, auto),
         align: (left + horizon, right + horizon),
         column-gutter: 8pt,
-        text(size: size-body, weight: "semibold", fill: lunatech-ink, item.title),
-        pill("Effort : " + item.effort, color: brand),
+        text(size: size-body, weight: "semibold", fill: text-light, item.title),
+        pill("Effort : " + item.effort, color: gold),
       )
       v(3pt)
-      text(size: size-body, fill: lunatech-ink, item.description)
+      text(size: size-body, fill: text-light, item.description)
       v(2pt)
       caption-text("Accompagnement : " + item.mapping)
     },
@@ -43,7 +43,7 @@
 }
 
 #let action-plan(data, brand) = {
-  section-title("Plan d'action 30 - 60 - 90 jours", color: brand)
+  section-title("Plan d'action 30 - 60 - 90 jours")
 
   horizon("Sous 30 jours", data.action_plan.thirty_days, brand)
   v(8pt)

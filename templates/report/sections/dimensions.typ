@@ -7,11 +7,11 @@
 #import "/components.typ": *
 
 #let dimensions(data, brand) = {
-  section-title("Analyse par dimension", color: brand)
+  section-title("Analyse par dimension")
 
   text(
     size: size-body,
-    fill: lunatech-ink,
+    fill: text-light,
     "Votre maturite est evaluee sur les six piliers du referentiel Cisco AI Readiness Index.",
   )
 
@@ -50,16 +50,16 @@
         grid(
           columns: (1fr, auto),
           align: (left, right),
-          text(size: size-body, weight: "semibold", fill: lunatech-ink, dim.label_fr),
+          text(size: size-body, weight: "semibold", fill: text-light, dim.label_fr),
           {
-            text(size: size-body, weight: "bold", fill: brand, [#dim.score / 100])
+            text(font: serif-family, size: size-body, weight: "bold", fill: gold, [#dim.score / 100])
             if dim.median != none {
               caption-text([ (mediane #dim.median / 100)])
             }
           },
         )
         v(2pt)
-        text(size: size-body, fill: lunatech-ink, dim.paragraph)
+        text(size: size-body, fill: text-light, dim.paragraph)
       },
     )
   }
