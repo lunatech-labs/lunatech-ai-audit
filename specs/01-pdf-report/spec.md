@@ -51,6 +51,18 @@ Le PDF est généré en moins de 3 secondes, prêt à être imprimé ou partagé
 13. Un nom de fichier au format `audit-ai-<siren>-<YYYYMMDD>.pdf` est imposé via `Content-Disposition`.
 14. Si l'audit n'est pas complété (étapes manquantes), la route retourne un PDF marqué "Audit partiel" avec uniquement les sections disponibles, ou un 404 selon la décision phase plan.
 
+## Évolution V1.1 : alignement thème luxe
+
+Cette section est un renvoi, pas une refonte de la V1 livrée. La V1 du rapport PDF utilise Inter et les couleurs de marque, avec une jauge. Depuis, une direction visuelle commune a été validée pour tout le produit : "Editorial sombre et or", documentée dans `specs/00-foundations/DESIGN_SYSTEM.md`, qui fait foi pour le web et le PDF.
+
+Pour une V1.1 distincte, le thème Typst du rapport (`templates/report/theme.typ`) devra être accordé à ce design system :
+
+- Palette encre profond et or, mêmes principes de respiration et de filets fins que sur le web.
+- Titres en serif display à fort contraste, corps en Inter. Le PDF n'embarque aujourd'hui qu'Inter, accorder le thème impose d'embarquer une police serif display supplémentaire.
+- Jauge de score et radar accordés à l'identité, cohérents avec le rendu web.
+
+Décision à trancher en phase plan de cette V1.1 : embarquer ou non la police serif et avec quel poids, en restant sous la cible de 3 Mo par fichier. Cette V1.1 fera l'objet de son propre plan et de ses propres tâches. La présente spec et son `tasks.md` ne sont pas modifiés au delà de ce renvoi.
+
 ## Hors scope
 
 - Personnalisation visuelle du PDF par le client (couleurs, logos client). On reste exclusivement Lunatech.
@@ -74,6 +86,7 @@ Le PDF est généré en moins de 3 secondes, prêt à être imprimé ou partagé
 
 ## Références
 
+- `specs/00-foundations/DESIGN_SYSTEM.md` : identité visuelle "Editorial sombre et or" à accorder au PDF, voir la section Évolution V1.1.
 - `specs/00-foundations/ARCHITECTURE.md` : route `/audit/:id/report.pdf` déjà déclarée.
 - `specs/00-foundations/SCORING.md` : formule de scoring, niveaux AI-CAM, métrique gap perception, recommandations 30-60-90.
 - `specs/00-foundations/BENCHMARK_DATA.md` : structure du benchmark sectoriel utilisé pour la comparaison.
