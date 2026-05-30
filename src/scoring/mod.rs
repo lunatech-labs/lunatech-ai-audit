@@ -10,6 +10,11 @@
 
 pub mod benchmark;
 pub mod dimensions;
+pub mod recommendations;
+
+// Effort est reexporte par anticipation : consomme par ReportData en T-01-07.
+#[allow(unused_imports)]
+pub use recommendations::{recommendations, ActionItem, Effort, Recommendations};
 
 use crate::models::{Assessment, DimensionScores, MaturityLevel, Score};
 
@@ -95,49 +100,4 @@ fn use_case_feasibility(answers: &serde_json::Value) -> f32 {
     };
 
     0.30 * s_sponsor + 0.30 * s_data + 0.25 * s_horizon + 0.15 * 50.0 // 50 par défaut sur l'adéquation type
-}
-
-pub struct Recommendations {
-    pub thirty_days: Vec<String>,
-    pub sixty_days: Vec<String>,
-    pub ninety_days: Vec<String>,
-}
-
-/// Stub V1 : on retourne des recommandations placeholders.
-/// V1.1 chargera data/recommendations.json et choisira les recos en fonction des dimensions faibles.
-pub fn recommendations(_assessment: &Assessment, score: &Score) -> Recommendations {
-    let mut thirty = Vec::new();
-    let mut sixty = Vec::new();
-    let mut ninety = Vec::new();
-
-    if score.by_dimension.strategy < 50.0 {
-        thirty.push("Réunir un comité de pilotage AI avec un sponsor COMEX et rédiger une roadmap à 12 mois.".into());
-    }
-    if score.by_dimension.data < 50.0 {
-        thirty.push(
-            "Cartographier les 3 jeux de données critiques pour votre premier use case.".into(),
-        );
-    }
-    if score.by_dimension.talent < 50.0 {
-        sixty.push("Recruter ou former 1 référent AI interne (formation Lunatech AI Foundations, 5 jours).".into());
-    }
-    if score.by_dimension.governance < 50.0 {
-        sixty.push(
-            "Adopter une charte d'usage AI alignée NIST AI RMF et démarrer la conformité AI Act."
-                .into(),
-        );
-    }
-    if score.by_dimension.infrastructure < 50.0 {
-        ninety.push(
-            "Déployer un environnement MLOps minimal (Hugging Face / MLflow + GitHub Actions)."
-                .into(),
-        );
-    }
-    ninety.push("Livrer un POC mesurable du cas d'usage prioritaire avec metric de succès business définie.".into());
-
-    Recommendations {
-        thirty_days: thirty,
-        sixty_days: sixty,
-        ninety_days: ninety,
-    }
 }

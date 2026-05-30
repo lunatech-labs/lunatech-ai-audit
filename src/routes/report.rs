@@ -3,6 +3,7 @@
 use crate::models::Assessment;
 use crate::report::pdf;
 use crate::scoring;
+use crate::scoring::ActionItem;
 use crate::{
     error::{AppError, AppResult},
     AppState,
@@ -27,9 +28,9 @@ pub struct ResultsTemplate {
     pub dim_talent: u8,
     pub dim_governance: u8,
     pub dim_culture: u8,
-    pub recommendations_30: Vec<String>,
-    pub recommendations_60: Vec<String>,
-    pub recommendations_90: Vec<String>,
+    pub recommendations_30: Vec<ActionItem>,
+    pub recommendations_60: Vec<ActionItem>,
+    pub recommendations_90: Vec<ActionItem>,
     pub primary_color: String,
 }
 

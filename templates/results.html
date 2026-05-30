@@ -34,18 +34,45 @@
     <h2>Plan d'action 30-60-90 jours</h2>
 
     <h3>30 jours</h3>
-    <ul>
-      {% for r in recommendations_30 %}<li>{{ r }}</li>{% endfor %}
+    <ul class="action-list">
+      {% for r in recommendations_30 %}
+      <li class="action-item">
+        <div class="action-head">
+          <span class="action-title">{{ r.title }}</span>
+          <span class="action-effort">Effort : {{ r.effort.label() }}</span>
+        </div>
+        <p class="action-desc">{{ r.description }}</p>
+        <p class="action-mapping">{{ r.mapping }}</p>
+      </li>
+      {% endfor %}
     </ul>
 
     <h3>60 jours</h3>
-    <ul>
-      {% for r in recommendations_60 %}<li>{{ r }}</li>{% endfor %}
+    <ul class="action-list">
+      {% for r in recommendations_60 %}
+      <li class="action-item">
+        <div class="action-head">
+          <span class="action-title">{{ r.title }}</span>
+          <span class="action-effort">Effort : {{ r.effort.label() }}</span>
+        </div>
+        <p class="action-desc">{{ r.description }}</p>
+        <p class="action-mapping">{{ r.mapping }}</p>
+      </li>
+      {% endfor %}
     </ul>
 
     <h3>90 jours</h3>
-    <ul>
-      {% for r in recommendations_90 %}<li>{{ r }}</li>{% endfor %}
+    <ul class="action-list">
+      {% for r in recommendations_90 %}
+      <li class="action-item">
+        <div class="action-head">
+          <span class="action-title">{{ r.title }}</span>
+          <span class="action-effort">Effort : {{ r.effort.label() }}</span>
+        </div>
+        <p class="action-desc">{{ r.description }}</p>
+        <p class="action-mapping">{{ r.mapping }}</p>
+      </li>
+      {% endfor %}
     </ul>
   </section>
 

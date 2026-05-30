@@ -69,7 +69,7 @@ L'ordre ci-dessous est exécutable : chaque tâche ne dépend que de tâches sit
 **Critère d'acceptation** : `cargo build` passe ; un test vérifie que `recommendations(...)` renvoie des `ActionItem` non vides répartis sur 30/60/90 jours avec un effort et un mapping renseignés ; la page résultats HTML compile et affiche toujours les recommandations.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

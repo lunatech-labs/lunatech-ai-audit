@@ -540,8 +540,7 @@ mod tests {
     #[test]
     fn parse_hex_valeurs_rgb_attendues() {
         // Vérifie le décodage canal par canal sur un hex connu.
-        let theme = ChartTheme::from_config(&config_with("#0B5FFF", "#000000"))
-            .expect("hex connu");
+        let theme = ChartTheme::from_config(&config_with("#0B5FFF", "#000000")).expect("hex connu");
         assert_eq!(theme.primary, RGBColor(0x0B, 0x5F, 0xFF));
         assert_eq!(theme.secondary, RGBColor(0, 0, 0));
     }
@@ -549,8 +548,8 @@ mod tests {
     #[test]
     fn parse_hex_casse_mixte_acceptee() {
         // La casse mixte doit décoder vers la même valeur que la casse haute.
-        let mixte = ChartTheme::from_config(&config_with("#aAbBcC", "#FfFfFf"))
-            .expect("casse mixte");
+        let mixte =
+            ChartTheme::from_config(&config_with("#aAbBcC", "#FfFfFf")).expect("casse mixte");
         assert_eq!(mixte.primary, RGBColor(0xAA, 0xBB, 0xCC));
         assert_eq!(mixte.secondary, RGBColor(255, 255, 255));
     }
@@ -687,8 +686,7 @@ mod tests {
         };
         let svg_hors =
             comparison_bars_svg(&hors_bornes, Some(&bornes), &theme()).expect("hors bornes");
-        let svg_bornes =
-            comparison_bars_svg(&bornes, Some(&bornes), &theme()).expect("bornes");
+        let svg_bornes = comparison_bars_svg(&bornes, Some(&bornes), &theme()).expect("bornes");
         assert!(!svg_hors.is_empty());
         assert_eq!(svg_hors, svg_bornes);
     }
