@@ -1,0 +1,724 @@
+/* ==========================================================================
+   Lunatech AI Audit : theme luxe "Editorial sombre et or"
+   Source de verite : specs/00-foundations/DESIGN_SYSTEM.md
+   Aucune couleur de marque codee en dur. La marque se consomme via var(--brand).
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Jetons (:root)
+   Palette mappee 1 pour 1 sur le design system. La marque (--brand) a un repli
+   sur le bleu Lunatech, mais le serveur peut l'injecter sur .topbar (cascade).
+   -------------------------------------------------------------------------- */
+:root {
+  --ink:     #0E0F13; /* fond principal des pages */
+  --surface: #14151A; /* cartes et panneaux poses sur l'encre */
+  --gold:    #C9A961; /* accent premium : filets, details, bordures */
+  --blue:    #0B5FFF; /* accent interactif : liens, focus, actions */
+  --yellow:  #FFD43B; /* accent secondaire ponctuel, jamais dominant */
+  --ivory:   #FAFAF7; /* surface claire si besoin */
+  --text:    #F4F4EF; /* texte courant sur fond encre */
+  --muted:   #A8A89F; /* gris legende, mentions secondaires non critiques */
+  --brand:   var(--blue); /* repli si le serveur n'injecte rien */
+
+  /* Filets or fins (jamais d'aplat or large) */
+  --rule:        1px solid rgba(201, 169, 97, 0.35);
+  --rule-faint:  1px solid rgba(201, 169, 97, 0.18);
+  --gold-soft:   rgba(201, 169, 97, 0.10);
+
+  /* Familles typographiques */
+  --font-serif: "Playfair Display", Georgia, "Times New Roman", serif;
+  --font-body:  "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  /* Espacements */
+  --space:    1rem;
+  --space-sm: 0.5rem;
+  --space-lg: 2rem;
+  --space-xl: 4rem;
+
+  /* Rayons et transitions */
+  --radius:     6px;
+  --radius-lg:  10px;
+  --transition: 150ms ease;
+
+  /* Largeur de lecture */
+  --container-max: 960px;
+}
+
+/* --------------------------------------------------------------------------
+   2. @font-face : polices self-hosted, font-display swap (evite le FOIT)
+   -------------------------------------------------------------------------- */
+@font-face {
+  font-family: "Playfair Display";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/static/fonts/PlayfairDisplay-SemiBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Playfair Display";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/static/fonts/PlayfairDisplay-Bold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/static/fonts/Inter-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/static/fonts/Inter-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/static/fonts/Inter-SemiBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/static/fonts/Inter-Bold.woff2") format("woff2");
+}
+
+/* --------------------------------------------------------------------------
+   3. Reset leger et base
+   -------------------------------------------------------------------------- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--ink);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-weight: 400;
+  font-size: 1rem;
+  line-height: 1.65; /* interligne genereux pour la respiration */
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+img,
+canvas,
+svg {
+  max-width: 100%;
+}
+
+/* Titres serif a fort contraste */
+h1,
+h2,
+h3 {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  line-height: 1.15;
+  margin: 0 0 var(--space) 0;
+  color: var(--text);
+}
+
+h1 {
+  font-size: clamp(2rem, 5vw, 3.25rem);
+  letter-spacing: -0.01em;
+}
+
+h2 {
+  font-size: clamp(1.6rem, 3.5vw, 2.25rem);
+}
+
+h3 {
+  font-size: 1.25rem;
+}
+
+p {
+  margin: 0 0 var(--space) 0;
+}
+
+a {
+  color: var(--text);
+  text-decoration: none;
+  transition: color var(--transition);
+}
+
+a:hover {
+  color: var(--brand);
+}
+
+strong {
+  font-weight: 700;
+  color: var(--gold);
+}
+
+/* Focus visible global : anneau bleu net (interactif). Jamais d'outline none seul. */
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* --------------------------------------------------------------------------
+   4. Layout : topbar, container, footer
+   -------------------------------------------------------------------------- */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space);
+  padding: var(--space) var(--space-lg);
+  border-bottom: var(--rule); /* filet or fin de separation */
+}
+
+.brand {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  color: var(--text);
+}
+
+.brand:hover {
+  color: var(--text);
+}
+
+/* Petite pastille en couleur de marque, heritee du serveur via .topbar */
+.logo-dot {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  background: var(--brand);
+  align-self: center;
+}
+
+.brand-name {
+  font-family: var(--font-body);
+  font-weight: 600;
+  font-size: 1.05rem;
+  letter-spacing: 0.01em;
+}
+
+.brand-sub {
+  font-family: var(--font-body);
+  font-weight: 500;
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold); /* or discret */
+}
+
+.nav-link {
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.nav-link:hover {
+  color: var(--brand);
+}
+
+.container {
+  max-width: var(--container-max);
+  margin: 0 auto;
+  padding: var(--space-xl) var(--space-lg);
+}
+
+.footer {
+  border-top: var(--rule); /* filet or fin de separation haute */
+  padding: var(--space-lg);
+  max-width: var(--container-max);
+  margin: 0 auto;
+}
+
+.footer p {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  line-height: 1.7;
+}
+
+/* --------------------------------------------------------------------------
+   5. Composants
+   -------------------------------------------------------------------------- */
+
+/* --- home : hero --- */
+.hero {
+  padding: var(--space-lg) 0 var(--space-xl);
+  border-bottom: var(--rule-faint); /* filet or comme detail premium sous le hero */
+  margin-bottom: var(--space-xl);
+}
+
+.hero-content {
+  max-width: 42rem;
+}
+
+.badge {
+  display: inline-block;
+  font-size: 0.8rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  padding: 0.35rem 0.85rem;
+  border: var(--rule);
+  border-radius: 999px;
+  color: var(--text);
+  background: var(--gold-soft);
+  margin-bottom: var(--space-lg);
+}
+
+.lead {
+  font-size: 1.15rem;
+  line-height: 1.7;
+  color: var(--muted);
+  max-width: 38rem;
+}
+
+/* --- home : formulaire de demarrage --- */
+.audit-start {
+  margin-top: var(--space-lg);
+}
+
+.audit-start label {
+  display: block;
+  font-weight: 500;
+  margin-bottom: var(--space-sm);
+}
+
+.input-row {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: stretch;
+}
+
+.input-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Champs de saisie communs (home et questionnaire) */
+input[type="text"],
+input[type="range"],
+select,
+textarea {
+  font-family: var(--font-body);
+  font-size: 1rem;
+  color: var(--text);
+  background: var(--surface);
+  border: var(--rule); /* filet or fin */
+  border-radius: var(--radius);
+  padding: 0.7rem 0.85rem;
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+
+input[type="text"]::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+}
+
+input[type="text"]:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none; /* remplace par un anneau bleu explicite */
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue); /* meme epaisseur que les boutons, focus net */
+}
+
+/* Boutons : action principale contrastee, detail or, focus bleu.
+   Le fond de marque est pose en inline par les templates ; ici un repli. */
+button,
+.btn-pdf {
+  font-family: var(--font-body);
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--brand);
+  border: 1px solid rgba(201, 169, 97, 0.45); /* detail or admis */
+  border-radius: var(--radius);
+  padding: 0.7rem 1.4rem;
+  cursor: pointer;
+  transition: filter var(--transition), box-shadow var(--transition);
+}
+
+button:hover,
+.btn-pdf:hover {
+  filter: brightness(1.08);
+}
+
+button:focus-visible,
+.btn-pdf:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--blue);
+}
+
+.hint {
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-top: var(--space-sm);
+}
+
+/* --- home : comment ca marche --- */
+.how {
+  margin-bottom: var(--space-xl);
+}
+
+.steps {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-lg) 0 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--space-lg);
+}
+
+.steps li {
+  background: var(--surface);
+  border: var(--rule-faint);
+  border-radius: var(--radius-lg);
+  padding: var(--space-lg);
+}
+
+.steps h3 {
+  margin-top: var(--space);
+}
+
+.steps p {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+/* Grand chiffre d'etape serif mis en scene, accent or */
+.step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 1.5rem;
+  color: var(--gold);
+  border: var(--rule); /* cercle a filet or */
+  border-radius: 50%;
+}
+
+/* --- home : confiance et cartes --- */
+.trust {
+  margin-bottom: var(--space-xl);
+}
+
+.trust > p {
+  max-width: 42rem;
+  color: var(--muted);
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-lg);
+  margin-top: var(--space-lg);
+}
+
+.card {
+  background: var(--surface); /* surface sombre posee sur l'encre */
+  border: var(--rule-faint); /* filet or fin, pas d'ombre lourde */
+  border-radius: var(--radius-lg);
+  padding: var(--space-lg);
+}
+
+.card h3 {
+  margin-top: 0;
+}
+
+.card p {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* --- questionnaire --- */
+.step-page {
+  max-width: 42rem;
+}
+
+.progress-wrap {
+  height: 6px;
+  background: var(--surface);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-bottom: var(--space-sm);
+}
+
+/* Largeur et fond de marque poses en inline par le template */
+.progress-bar {
+  height: 100%;
+  background: var(--brand);
+  border-radius: 999px;
+  transition: width var(--transition);
+}
+
+.progress-label {
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-bottom: var(--space-lg);
+}
+
+.step-form label {
+  display: block;
+  font-weight: 500;
+  margin: var(--space-lg) 0 var(--space-sm);
+}
+
+.step-form select,
+.step-form textarea {
+  display: block;
+  width: 100%;
+}
+
+.step-form p {
+  color: var(--muted);
+}
+
+/* Curseur de plage sobre : piste surface, poignee or */
+input[type="range"] {
+  display: block;
+  width: 100%;
+  padding: 0;
+  height: 6px;
+  background: var(--surface);
+  border: var(--rule-faint);
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 50%;
+  background: var(--gold);
+  border: none;
+  cursor: pointer;
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 50%;
+  background: var(--gold);
+  border: none;
+  cursor: pointer;
+}
+
+.form-actions {
+  margin-top: var(--space-xl);
+}
+
+/* --- results : entete et score --- */
+.results-header {
+  text-align: center;
+  padding-bottom: var(--space-lg);
+  border-bottom: var(--rule-faint);
+  margin-bottom: var(--space-xl);
+}
+
+.kicker {
+  font-size: 0.85rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: var(--space-sm);
+}
+
+/* Tres grand chiffre serif (Playfair 700). Couleur de marque posee en inline. */
+.score-big {
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: clamp(4rem, 12vw, 7rem);
+  line-height: 1;
+  color: var(--brand);
+  margin: var(--space) 0;
+}
+
+.score-big span {
+  font-size: 0.3em;
+  font-weight: 600;
+  color: var(--muted);
+  margin-left: 0.2rem;
+}
+
+/* Badge de niveau de maturite, or neutre */
+.level {
+  display: inline-block;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 0.35rem 1rem;
+  border: var(--rule);
+  border-radius: 999px;
+  color: var(--gold);
+  margin: 0 0 var(--space);
+}
+
+.gap {
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+/* --- results : dimensions et radar --- */
+.dimensions {
+  margin-bottom: var(--space-xl);
+}
+
+.dim-list {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-lg) auto;
+  max-width: 38rem;
+}
+
+.dim-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0.7rem 0;
+  border-bottom: var(--rule-faint); /* filet or fin entre lignes */
+}
+
+.dim-list li span:first-child {
+  color: var(--text);
+}
+
+.dim-list li span:last-child {
+  font-weight: 600;
+  color: var(--gold);
+}
+
+#radar {
+  display: block;
+  margin: var(--space-lg) auto 0;
+  max-width: 100%;
+  height: auto;
+}
+
+/* --- results : plan 30-60-90 --- */
+.plan {
+  margin-bottom: var(--space-xl);
+}
+
+.plan h3 {
+  margin-top: var(--space-xl);
+  padding-bottom: var(--space-sm);
+  border-bottom: var(--rule); /* filet or fin sous l'intertitre de phase */
+}
+
+.action-list {
+  list-style: none;
+  padding: 0;
+  margin: var(--space) 0 0;
+  display: grid;
+  gap: var(--space);
+}
+
+.action-item {
+  background: var(--surface);
+  border: var(--rule-faint);
+  border-radius: var(--radius-lg);
+  padding: var(--space-lg);
+}
+
+.action-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space);
+  margin-bottom: var(--space-sm);
+}
+
+.action-title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* Badge compact d'effort, or neutre */
+.action-effort {
+  flex: 0 0 auto;
+  font-size: 0.8rem;
+  font-weight: 500;
+  padding: 0.2rem 0.7rem;
+  border: var(--rule-faint);
+  border-radius: 999px;
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+.action-desc {
+  margin: 0 0 var(--space-sm);
+}
+
+.action-mapping {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted); /* reference methodo, mention secondaire */
+}
+
+/* --- results : appel a l'action PDF --- */
+.cta {
+  text-align: center;
+  margin-top: var(--space-xl);
+}
+
+/* Bouton de telechargement proeminent, fond de marque pose en inline */
+.btn-pdf {
+  display: inline-block;
+  font-size: 1.05rem;
+  padding: 0.9rem 1.8rem;
+}
+
+/* --------------------------------------------------------------------------
+   6. Responsive : breakpoint principal autour de 720px
+   -------------------------------------------------------------------------- */
+@media (max-width: 720px) {
+  .container {
+    padding: var(--space-lg) var(--space);
+  }
+
+  .topbar {
+    padding: var(--space) var(--space);
+  }
+
+  /* Grilles multi colonnes en colonne simple */
+  .steps,
+  .cards {
+    grid-template-columns: 1fr;
+  }
+
+  .input-row {
+    flex-direction: column;
+  }
+
+  .input-row input,
+  .input-row button {
+    width: 100%;
+  }
+
+  .action-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
