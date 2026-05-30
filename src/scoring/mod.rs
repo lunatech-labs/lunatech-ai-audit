@@ -268,4 +268,38 @@ mod tests {
             s_bas.global
         );
     }
+
+    #[test]
+    fn france_travail_name_attenue_le_score_external_vs_seed() {
+        // Non-regression croisee (acceptance criteria 3) : un audit identique
+        // au seed mais dont l'enrichissement France Travail porte un
+        // match_confidence "name" produit un score_external STRICTEMENT
+        // inferieur a celui du seed. Le rattachement faible attenue le signal
+        // talent (count=3 -> base 65 ; legacy garde 65, "name" descend a
+        // 50 + 0.375*(65-50) = 55.625), ce qui tire weighted_avg vers le bas
+        // via le poids 0.20 de Talent. On compare deux scores calcules, sans
+        // figer de constante fragile.
+        let seed = seed_demo();
+        let baseline = compute(&seed);
+
+        let mut faible = seed;
+        faible.enrichment["france_travail"]["match_confidence"] = json!("name");
+        let attenue = compute(&faible);
+
+        assert!(
+            attenue.score_external < baseline.score_external,
+            "name doit attenuer le score_external: attenue {} >= baseline {}",
+            attenue.score_external,
+            baseline.score_external
+        );
+        // Seules les dimensions externes Talent changent : les autres
+        // contributions externes restent identiques, donc l'ecart vient bien
+        // du signal France Travail attenue.
+        assert!(
+            attenue.by_dimension.talent < baseline.by_dimension.talent,
+            "le talent mixe doit baisser: attenue {} >= baseline {}",
+            attenue.by_dimension.talent,
+            baseline.by_dimension.talent
+        );
+    }
 }

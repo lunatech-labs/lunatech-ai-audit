@@ -96,7 +96,6 @@ const OAUTH_SCOPE: &str = "api_offresdemploiv2 o2dsoffre";
 ///
 /// Desérialisation defensive : `token_type` et `scope` sont ignores car non requis.
 #[derive(Deserialize)]
-#[allow(dead_code)] // cable par offers_for en T-07-07
 struct TokenResponse {
     /// Jeton d'acces Bearer.
     access_token: String,
@@ -128,7 +127,6 @@ fn token_form_params(config: &AppConfig) -> Vec<(&'static str, String)> {
 /// POST form-urlencoded vers le host d'authentification, avec le realm partenaire
 /// et le scope EXACT. Timeout de 3 secondes. Ne journalise jamais le `client_secret`
 /// ni l'`access_token` : seul le statut HTTP peut etre tracé.
-#[allow(dead_code)] // cable par offers_for en T-07-07
 async fn fetch_token(http: &reqwest::Client, config: &AppConfig) -> AppResult<TokenCache> {
     let url = format!(
         "{}/connexion/oauth2/access_token?realm=%2Fpartenaire",
@@ -162,7 +160,6 @@ async fn fetch_token(http: &reqwest::Client, config: &AppConfig) -> AppResult<To
 ///    et si toujours perime appeler `fetch_token` puis stocker le resultat.
 ///
 /// Aucun garde n'est tenu a travers un `await` hors du `RwLock` asynchrone de Tokio.
-#[allow(dead_code)] // cable par offers_for en T-07-07
 async fn ensure_token(
     http: &reqwest::Client,
     config: &AppConfig,
@@ -239,7 +236,6 @@ struct OfferEntreprise {
 /// `FranceTravailSignals.match_confidence` reste une `Option<String>` et sera
 /// rempli via `as_str().to_string()` au cablage (T-07-07).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // cable par offers_for en T-07-07
 enum MatchConfidence {
     /// Rattachement fort : le SIRET de l'offre porte le SIREN de l'entreprise.
     Siret,
@@ -249,7 +245,6 @@ enum MatchConfidence {
 
 impl MatchConfidence {
     /// Rend la valeur stable attendue dans le blob JSON : "siret" ou "name".
-    #[allow(dead_code)] // cable par offers_for en T-07-07
     fn as_str(&self) -> &'static str {
         match self {
             MatchConfidence::Siret => "siret",
@@ -319,7 +314,6 @@ fn normalize_name(raw: &str) -> String {
 /// confiance est alors `Siret` (plan, section "Flux principal"). S'il n'y a que
 /// des matchs par nom, la confiance est `Name`. Sans aucune offre rattachee, on
 /// retourne `(vec![], None)`. Les offres sont empruntees pour eviter des clones.
-#[allow(dead_code)] // cable par offers_for en T-07-07
 fn attach_to_company<'a>(
     offers: &'a [Offer],
     siren: &str,
@@ -406,7 +400,6 @@ fn parse_content_range_total(header_value: &str) -> Option<u32> {
 /// Le volume total est lu dans le header `Content-Range` (source fiable), avec
 /// repli sur la taille de la liste si le header est absent ou malforme. Le jeton
 /// n'est jamais journalise : seuls le statut HTTP et le nombre de resultats le sont.
-#[allow(dead_code)] // cable par offers_for en T-07-07
 async fn search_offers(
     http: &reqwest::Client,
     config: &AppConfig,
@@ -473,22 +466,74 @@ const AI_KEYWORDS: &[&str] = &[
     "computer vision",
 ];
 
+/// Point d'entree de l'enrichissement France Travail.
+///
+/// Court-circuit immediat sans aucun appel reseau si les credentials OAuth ne
+/// sont pas configures (`client_id` ou `client_secret` absent) : on retourne
+/// alors `outcome == NotQueried` (plan, section "Flux principal / offers_for").
+///
+/// Sinon, le flux est : obtention d'un jeton OAuth en cache (`ensure_token`),
+/// recherche des offres par nom (`search_offers`), rattachement a l'entreprise
+/// par SIRET puis nom normalise (`attach_to_company`), et derivation des signaux
+/// talent et AI (`derive_signals`). Trois issues distinctes sont exposees :
+/// `NotQueried`, `NoMatch` (interroge sans offre rattachee) et `Matched`.
+///
+/// Les pannes reseau, expirations, statuts non 200/206 et erreurs de
+/// desérialisation remontent via `?` et sont neutralisees en `null` par
+/// `enrich.rs` (`.ok()`), conformement a la degradation gracieuse du projet
+/// (plan, section "Erreurs"). L'audit aboutit toujours. Le jeton et le secret ne
+/// sont jamais journalises : seuls le statut, le nombre de resultats et l'issue
+/// peuvent l'etre.
 pub async fn offers_for(
     http: &reqwest::Client,
     config: &AppConfig,
-    siret_or_siren: &str,
+    cache: &SharedTokenCache,
+    company_name: &str,
+    siren: &str,
 ) -> AppResult<FranceTravailSignals> {
-    // V1 : sans OAuth, on retourne un stub à 0 si les credentials sont absents.
-    // V1.1 : implémenter le flow OAuth2 client_credentials et requêter /offres/search.
-
-    if config.france_travail_client_id.is_none() {
-        return Ok(FranceTravailSignals::default());
+    // Court-circuit : sans credentials complets, aucun appel reseau n'est tente.
+    if config.france_travail_client_id.is_none() || config.france_travail_client_secret.is_none() {
+        tracing::debug!("France Travail : credentials absents, source non interrogee");
+        return Ok(FranceTravailSignals {
+            outcome: FranceTravailOutcome::NotQueried,
+            ..Default::default()
+        });
     }
 
-    // TODO : implémenter le flow OAuth + appel API. Squelette ci-dessous.
-    let _ = (http, siret_or_siren);
-    tracing::debug!("France Travail enrichment : OAuth flow non implémenté en V1");
-    Ok(FranceTravailSignals::default())
+    let token = ensure_token(http, config, cache).await?;
+    let (offers, total) = search_offers(http, config, &token, company_name).await?;
+
+    let (matched, confidence) = attach_to_company(&offers, siren, company_name);
+
+    if matched.is_empty() {
+        tracing::debug!(total, "France Travail : aucune offre rattachee (NoMatch)");
+        return Ok(FranceTravailSignals {
+            outcome: FranceTravailOutcome::NoMatch,
+            total_offers: total,
+            matched_offers: 0,
+            ..Default::default()
+        });
+    }
+
+    let (matched_offers, ai_offers_count, data_offers_count, keywords_found) =
+        derive_signals(&matched);
+
+    tracing::debug!(
+        total,
+        matched_offers,
+        ai_offers_count,
+        "France Travail : offres rattachees (Matched)"
+    );
+
+    Ok(FranceTravailSignals {
+        outcome: FranceTravailOutcome::Matched,
+        total_offers: total,
+        matched_offers,
+        ai_offers_count,
+        data_offers_count,
+        keywords_found,
+        match_confidence: confidence.map(|c| c.as_str().to_string()),
+    })
 }
 
 /// Normalise un texte d'offre pour le matching par MOTS ENTIERS.
@@ -499,7 +544,6 @@ pub async fn offers_for(
 /// mot-cle via `contains(" keyword ")` sans faux positif de sous-chaine : " rag "
 /// ne matche pas " garage ", et "data" ne matche pas "mandataire", tout en
 /// laissant matcher les mots-cles multi-mots ("machine learning") comme sequence.
-#[allow(dead_code)] // cable par offers_for en T-07-07
 fn normalize_for_matching(text: &str) -> String {
     let deaccented = deaccent(&text.to_lowercase());
     let tokens: Vec<&str> = deaccented
@@ -514,13 +558,11 @@ fn normalize_for_matching(text: &str) -> String {
 ///
 /// Le mot-cle est suppose deja en minuscules et sans accent (cas des const
 /// `AI_KEYWORDS` et `DATA_KEYWORDS`). Le test porte sur `" keyword "` encadre.
-#[allow(dead_code)] // cable par offers_for en T-07-07
 fn matches_keyword(normalized_text: &str, keyword: &str) -> bool {
     normalized_text.contains(&format!(" {} ", keyword))
 }
 
 /// Compte les mots-cles AI presents dans un texte deja normalise, en mots entiers.
-#[allow(dead_code)] // cable par offers_for en T-07-07
 fn count_ai_keywords(normalized_text: &str) -> usize {
     AI_KEYWORDS
         .iter()
@@ -548,7 +590,6 @@ const DATA_KEYWORDS: &[&str] = &[
 ///
 /// Matching par mots entiers (via `matches_keyword`) : "data" ne matche donc pas
 /// "mandataire", et "donnees" desaccentue dans le texte matche bien "donnees".
-#[allow(dead_code)] // cable par offers_for en T-07-07
 fn is_data_offer(normalized_text: &str) -> bool {
     DATA_KEYWORDS
         .iter()
@@ -572,7 +613,6 @@ fn is_data_offer(normalized_text: &str) -> bool {
 ///   peuvent se recouvrir (une offre "data scientist" compte dans les deux).
 /// - `keywords_found` est l'union DEDUPLIQUEE des mots-cles d'`AI_KEYWORDS` reperes a
 ///   travers toutes les offres, dans l'ordre d'apparition dans `AI_KEYWORDS`.
-#[allow(dead_code)] // cable par offers_for en T-07-07
 fn derive_signals(matched: &[&Offer]) -> (u32, u32, u32, Vec<String>) {
     let matched_offers = matched.len() as u32;
     let mut ai_offers_count = 0u32;
@@ -743,6 +783,36 @@ mod tests {
         assert_eq!(signals.matched_offers, 0);
         assert!(signals.match_confidence.is_none());
     }
+
+    // --- Cablage offers_for (T-07-07) ---
+
+    #[tokio::test]
+    async fn offers_for_sans_credentials_ne_fait_aucun_appel_reseau() {
+        // Sans client_id ni client_secret, offers_for court-circuite AVANT tout
+        // usage du client http : on retourne NotQueried sans toucher au reseau.
+        // Le host d'auth pointe sur une adresse injoignable pour garantir qu'un
+        // eventuel appel echouerait (le test resterait neanmoins vert car le
+        // court-circuit precede toute requete).
+        let mut config = config_test();
+        config.france_travail_auth_base = "http://127.0.0.1:1".into();
+        config.france_travail_base = "http://127.0.0.1:1".into();
+        config.france_travail_client_id = None;
+        config.france_travail_client_secret = None;
+
+        let cache: SharedTokenCache = Arc::new(RwLock::new(None));
+        let http = reqwest::Client::new();
+
+        let signals = offers_for(&http, &config, &cache, "Lunatech", "123456789")
+            .await
+            .expect("le court-circuit sans credentials doit reussir sans reseau");
+
+        assert_eq!(signals.outcome, FranceTravailOutcome::NotQueried);
+        assert_eq!(signals.total_offers, 0);
+        assert!(signals.match_confidence.is_none());
+    }
+
+    // Les chemins Matched / NoMatch necessitent un mock HTTP : ils ne sont pas
+    // testes ici mais couverts par les tests d'integration de T-07-09.
 
     // --- Desérialisation défensive de TokenResponse (T-07-03, lacune 1) ---
 

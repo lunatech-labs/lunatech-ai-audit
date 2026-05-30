@@ -29,12 +29,35 @@ pub fn from_external_signals(enrichment: &serde_json::Value) -> DimensionScores 
             .get("ai_offers_count")
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
-        s.talent = match count {
+        // Bareme historique sur le volume d'offres AI rattachees (inchange,
+        // garde la non-regression du seed de reference).
+        let base_talent = match count {
             0 => 20.0,
             1..=2 => 40.0,
             3..=5 => 65.0,
             6..=10 => 80.0,
             _ => 95.0,
+        };
+
+        // Le rattachement des offres a l'entreprise (offers_for) expose sa
+        // confiance via match_confidence. Quand ce champ est absent (audits
+        // legacy et seed de reference), on conserve strictement le bareme
+        // historique sans aucune borne ni ponderation.
+        s.talent = match ft.get("match_confidence").and_then(|v| v.as_str()) {
+            // Rattachement fort par SIRET : on borne l'override de France
+            // Travail sur la dimension Talent. SCORING.md et
+            // PUBLIC_DATA_SOURCES.md plafonnent cet override a 30% de
+            // l'auto-declaration Q7. En melangeant le signal avec le neutre 50
+            // par un facteur 0.75, la part externe globale 0.4 (mix de mod.rs)
+            // multipliee par cette contribution bornee reste sous ce plafond.
+            Some("siret") => 50.0 + 0.75 * (base_talent - 50.0),
+            // Rattachement faible par nom : on pondere davantage vers le neutre
+            // (facteur moitie) pour refleter l'incertitude du rapprochement par
+            // nom, qui peut confondre des entreprises homonymes.
+            Some("name") => 50.0 + 0.375 * (base_talent - 50.0),
+            // Absent ou valeur inattendue : comportement legacy strictement
+            // inchange, sans borne ni ponderation.
+            _ => base_talent,
         };
     }
 
@@ -279,5 +302,178 @@ mod tests {
         assert!(hi.talent > lo.talent);
         assert!(hi.governance > lo.governance);
         assert!(hi.culture > lo.culture);
+    }
+
+    // --- France Travail : borne d'override Talent et confiance de rattachement ---
+
+    #[test]
+    fn france_travail_sans_match_confidence_garde_le_bareme_legacy() {
+        // Le seed de reference fournit france_travail sans match_confidence :
+        // le bareme historique doit s'appliquer tel quel (count=3 -> 65.0),
+        // ce qui verrouille seed_demo_score_de_reference_inchange.
+        let enrichment = json!({ "france_travail": { "ai_offers_count": 3 } });
+        let s = from_external_signals(&enrichment);
+        assert_eq!(s.talent, 65.0);
+    }
+
+    #[test]
+    fn france_travail_match_confidence_siret_applique_la_borne() {
+        // count=10 tombe dans 6..=10 -> base 80.0. Avec un rattachement fort,
+        // on melange avec le neutre 50 par 0.75.
+        let enrichment = json!({
+            "france_travail": { "ai_offers_count": 10, "match_confidence": "siret" }
+        });
+        let s = from_external_signals(&enrichment);
+        assert_eq!(s.talent, 50.0 + 0.75 * (80.0 - 50.0));
+    }
+
+    #[test]
+    fn france_travail_match_confidence_name_pondere_vers_le_neutre() {
+        // Pour un meme count, le rattachement faible par nom doit rester plus
+        // proche du neutre 50 que le rattachement fort par SIRET, et son
+        // override effectif (ecart a 50) reste borne.
+        let siret = from_external_signals(&json!({
+            "france_travail": { "ai_offers_count": 10, "match_confidence": "siret" }
+        }));
+        let name = from_external_signals(&json!({
+            "france_travail": { "ai_offers_count": 10, "match_confidence": "name" }
+        }));
+
+        assert!(
+            name.talent < siret.talent,
+            "name {} doit etre sous siret {}",
+            name.talent,
+            siret.talent
+        );
+        assert!(
+            (name.talent - 50.0).abs() < (siret.talent - 50.0).abs(),
+            "name doit rester plus proche du neutre que siret"
+        );
+        // L'override effectif sur Talent reste sous celui du bareme brut.
+        assert!((name.talent - 50.0).abs() <= 0.375 * (95.0 - 50.0));
+    }
+
+    #[test]
+    fn france_travail_match_confidence_inattendu_retombe_en_legacy() {
+        // Une valeur inattendue est traitee comme absente : bareme legacy.
+        let enrichment = json!({
+            "france_travail": { "ai_offers_count": 3, "match_confidence": "xyz" }
+        });
+        let s = from_external_signals(&enrichment);
+        assert_eq!(s.talent, 65.0);
+    }
+
+    /// Petit utilitaire de lecture : talent externe pour un count et une
+    /// confiance donnes, sans repeter la construction du JSON partout.
+    fn ft_talent(count: u64, confidence: Option<&str>) -> f32 {
+        let ft = match confidence {
+            Some(c) => json!({ "ai_offers_count": count, "match_confidence": c }),
+            None => json!({ "ai_offers_count": count }),
+        };
+        from_external_signals(&json!({ "france_travail": ft })).talent
+    }
+
+    #[test]
+    fn france_travail_siret_borne_explicite_ecart_a_50_plafonne() {
+        // Acceptance criteria 3 : l'override de France Travail sur Talent est
+        // borne. Avec le facteur 0.75, l'ecart au neutre 50 ne peut depasser
+        // 0.75 * (95 - 50) = 33.75 quel que soit le count. La part externe
+        // globale etant a 0.4 dans le mix de mod.rs et Talent pesant 0.20 dans
+        // weighted_avg, la contribution effective de cet ecart au score global
+        // reste tres en dessous des 30 points d'override prevus par SCORING.md.
+        // Ici on verrouille la borne a la source, sur la dimension.
+        let ecart_max = 0.75 * (95.0 - 50.0); // 33.75
+        for count in [0u64, 3, 10, 100] {
+            let talent = ft_talent(count, Some("siret"));
+            assert!(
+                (talent - 50.0).abs() <= ecart_max + 0.001,
+                "count {count} siret: ecart |{talent} - 50| doit rester <= {ecart_max}"
+            );
+        }
+        // La borne est effectivement atteinte au plafond du bareme (count > 10
+        // -> base 95), preuve que 33.75 est bien le maximum et non une marge
+        // jamais sollicitee.
+        assert!((ft_talent(100, Some("siret")) - 50.0).abs() - ecart_max < 0.001);
+    }
+
+    #[test]
+    fn france_travail_name_borne_explicite_ecart_a_50_plafonne() {
+        // Meme exigence pour le rattachement faible par nom : le facteur 0.375
+        // borne l'ecart au neutre a 0.375 * (95 - 50) = 16.875, plus serre que
+        // le SIRET car le rapprochement par nom est plus incertain.
+        let ecart_max = 0.375 * (95.0 - 50.0); // 16.875
+        for count in [0u64, 3, 10, 100] {
+            let talent = ft_talent(count, Some("name"));
+            assert!(
+                (talent - 50.0).abs() <= ecart_max + 0.001,
+                "count {count} name: ecart |{talent} - 50| doit rester <= {ecart_max}"
+            );
+        }
+        assert!((ft_talent(100, Some("name")) - 50.0).abs() - ecart_max < 0.001);
+    }
+
+    #[test]
+    fn france_travail_borne_symetrique_vers_le_bas() {
+        // Un signal NEGATIF (aucune offre, count=0 -> base 20) est lui aussi
+        // attenue vers le neutre : il ne descend pas jusqu'a 20. La borne est
+        // symetrique. SIRET : 50 + 0.75 * (20 - 50) = 27.5. Name plus proche
+        // encore du neutre : 50 + 0.375 * (20 - 50) = 38.75.
+        let siret = ft_talent(0, Some("siret"));
+        let name = ft_talent(0, Some("name"));
+        assert!(
+            (siret - 27.5).abs() < 0.001,
+            "siret count=0 attendu 27.5, obtenu {siret}"
+        );
+        assert!(
+            (name - 38.75).abs() < 0.001,
+            "name count=0 attendu 38.75, obtenu {name}"
+        );
+        // Le signal negatif attenue reste au-dessus du bareme brut 20.0.
+        assert!(siret > 20.0 && name > siret);
+    }
+
+    #[test]
+    fn france_travail_siret_monotone_sur_le_count() {
+        // Acceptance criteria 3 : a confiance egale (siret), un count plus eleve
+        // ne peut jamais produire un talent inferieur. La transformation affine
+        // 50 + 0.75 * (base - 50) preserve l'ordre du bareme (pente positive).
+        let counts = [0u64, 1, 3, 6, 11, 100];
+        let mut prev = f32::MIN;
+        for count in counts {
+            let talent = ft_talent(count, Some("siret"));
+            assert!(
+                talent >= prev,
+                "monotonie rompue: count {count} donne {talent}, sous le precedent {prev}"
+            );
+            prev = talent;
+        }
+    }
+
+    #[test]
+    fn france_travail_ordre_legacy_siret_name_neutre_pour_un_count_fort() {
+        // Acceptance criteria 3 : pour un meme count fort (10 -> base 80), plus
+        // le rattachement est fiable, plus l'ecart au neutre est conserve.
+        // Ordre attendu et valeurs exactes :
+        //   legacy 80 > siret 72.5 > name 61.25 > neutre 50.
+        let legacy = ft_talent(10, None);
+        let siret = ft_talent(10, Some("siret"));
+        let name = ft_talent(10, Some("name"));
+
+        assert!(
+            (legacy - 80.0).abs() < 0.001,
+            "legacy attendu 80.0, obtenu {legacy}"
+        );
+        assert!(
+            (siret - 72.5).abs() < 0.001,
+            "siret attendu 72.5, obtenu {siret}"
+        );
+        assert!(
+            (name - 61.25).abs() < 0.001,
+            "name attendu 61.25, obtenu {name}"
+        );
+        assert!(
+            legacy > siret && siret > name && name > 50.0,
+            "ordre attendu legacy > siret > name > 50: {legacy} {siret} {name}"
+        );
     }
 }

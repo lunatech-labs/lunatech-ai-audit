@@ -39,7 +39,13 @@ pub async fn start_audit(
     // 2. Lancer en parallèle les enrichissements (graceful degradation : on continue si une source échoue).
     let (sirene, france_travail, github, bodacc, website) = tokio::join!(
         enrichment::insee_sirene::lookup(&state.http, &state.config, &company.siren),
-        enrichment::france_travail::offers_for(&state.http, &state.config, &company.siren),
+        enrichment::france_travail::offers_for(
+            &state.http,
+            &state.config,
+            &state.token_cache,
+            &company.name,
+            &company.siren
+        ),
         enrichment::github::lookup_org(&state.http, &state.config, &company.name),
         enrichment::bodacc::recent_for(&state.http, &state.config, &company.siren),
         enrichment::website_scraper::scrape(&state.http, company.website.as_deref()),

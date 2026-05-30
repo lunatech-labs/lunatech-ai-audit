@@ -57,7 +57,7 @@ Ordre global : types, puis config et etat partage, puis OAuth, recherche, rattac
 **Critere d'acceptation** : tests verts : un statut 206 avec Content-Range donne le bon total ; un header absent ou malforme retombe proprement ; une reponse avec champs absents se desérialise sans panic.
 **Effort estime** : ~50 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
@@ -69,7 +69,7 @@ Ordre global : types, puis config et etat partage, puis OAuth, recherche, rattac
 **Critere d'acceptation** : tests unitaires verts : match fort par SIRET, match faible par nom, offre non rattachee ignoree, SIRET absent gere sans panic, normalisation correcte (accents et formes juridiques).
 **Effort estime** : ~40 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
@@ -93,7 +93,7 @@ Ordre global : types, puis config et etat partage, puis OAuth, recherche, rattac
 **Critere d'acceptation** : `cargo build` passe. Test sans credentials : `outcome == NotQueried` et aucun appel reseau. La compilation de `enrich.rs` reflete la nouvelle signature.
 **Effort estime** : ~40 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
@@ -105,7 +105,7 @@ Ordre global : types, puis config et etat partage, puis OAuth, recherche, rattac
 **Critere d'acceptation** : le test de reference `seed_demo_score_de_reference_inchange` reste vert (score global et externe figes inchanges). Un test ciblé verifie qu'un `outcome == Matched` avec `match_confidence == "name"` ne pousse pas Talent au-dela du plafond 30%.
 **Effort estime** : ~50 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
