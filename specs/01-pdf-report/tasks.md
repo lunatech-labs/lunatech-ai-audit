@@ -117,7 +117,7 @@ L'ordre ci-dessous est exécutable : chaque tâche ne dépend que de tâches sit
 **Critère d'acceptation** : compilé avec un `ReportData` complet sérialisé en JSON injecté via `sys.inputs`, `report.typ` produit un document de 8 à 12 pages couvrant les 7 sections ; avec un `ReportData` partiel, le bandeau apparaît et les sections manquantes sont gérées sans erreur de compilation.
 **Effort estimé** : ~75 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

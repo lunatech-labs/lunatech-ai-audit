@@ -2,10 +2,12 @@
 //!
 //! Implemente le trait `typst::World` sans aucun acces au systeme de fichiers
 //! reel : la source principale `report.typ` et les fichiers `.typ` partages
-//! sont des sources virtuelles resolues par `FileId` dans des `HashMap`. Les
-//! ressources lourdes et immuables (`Library` standard, `FontBook`) sont mises
-//! en cache une fois dans des `OnceLock` au niveau module. Tout chemin inconnu
-//! renvoie une erreur Typst propre, jamais un panic.
+//! sont des sources virtuelles resolues par `FileId` dans des `HashMap`. Le
+//! `FontBook` (immuable, parsing couteux) est mis en cache une fois dans un
+//! `OnceLock` au niveau module. La `Library`, elle, est PAR INSTANCE : elle
+//! porte les donnees injectees via `sys.inputs` (voir `with_inputs`), qui
+//! varient a chaque rendu. Tout chemin inconnu renvoie une erreur Typst propre,
+//! jamais un panic.
 //!
 //! Voir plan 01-pdf-report, section "Implementation du World".
 
@@ -14,28 +16,72 @@ use std::sync::OnceLock;
 
 use comemo::Prehashed;
 use typst::diag::{FileError, FileResult};
-use typst::foundations::{Bytes, Datetime};
+use typst::foundations::{Bytes, Datetime, Dict, IntoValue};
 use typst::syntax::{FileId, Source, VirtualPath};
 use typst::text::{Font, FontBook};
 use typst::Library;
 
 use super::fonts::embedded_fonts;
 
-/// Cache de la bibliotheque standard Typst, construite une seule fois.
-static LIBRARY: OnceLock<Prehashed<Library>> = OnceLock::new();
-
 /// Cache du `FontBook` derive des polices Inter embarquees, construit une fois.
+///
+/// Le `FontBook` reste un cache global : le parsing des polices est couteux et
+/// totalement immuable d'un rendu a l'autre, donc partage entre instances.
 static BOOK: OnceLock<Prehashed<FontBook>> = OnceLock::new();
-
-/// Renvoie la bibliotheque standard Typst, mise en cache au niveau module.
-fn library() -> &'static Prehashed<Library> {
-    LIBRARY.get_or_init(|| Prehashed::new(Library::default()))
-}
 
 /// Renvoie le `FontBook` des polices embarquees, mis en cache au niveau module.
 fn book() -> &'static Prehashed<FontBook> {
     BOOK.get_or_init(|| Prehashed::new(FontBook::from_fonts(embedded_fonts())))
 }
+
+/// Cle des donnees injectees, lue cote Typst via `sys.inputs.at("data")`.
+const INPUT_DATA_KEY: &str = "data";
+
+/// Contenu de la source principale du rapport (`/report.typ`), embarque.
+pub const REPORT_MAIN_TYP: &str = include_str!("../../templates/report/report.typ");
+
+/// Sources `.typ` partagees du rapport (theme, composants, 7 sections),
+/// embarquees via `include_str!`, indexees par leur chemin virtuel absolu.
+///
+/// Source de verite UNIQUE des chemins virtuels : `report::pdf::build` et les
+/// tests enregistrent exactement ces couples, et `report.typ` les importe via
+/// les memes chemins (`#import "/sections/cover.typ"`, etc.). Toute evolution
+/// d'un chemin se fait ici seulement.
+pub const REPORT_TEMPLATE_SOURCES: &[(&str, &str)] = &[
+    ("/theme.typ", include_str!("../../templates/report/theme.typ")),
+    (
+        "/components.typ",
+        include_str!("../../templates/report/components.typ"),
+    ),
+    (
+        "/sections/cover.typ",
+        include_str!("../../templates/report/sections/cover.typ"),
+    ),
+    (
+        "/sections/summary.typ",
+        include_str!("../../templates/report/sections/summary.typ"),
+    ),
+    (
+        "/sections/score.typ",
+        include_str!("../../templates/report/sections/score.typ"),
+    ),
+    (
+        "/sections/dimensions.typ",
+        include_str!("../../templates/report/sections/dimensions.typ"),
+    ),
+    (
+        "/sections/usecase.typ",
+        include_str!("../../templates/report/sections/usecase.typ"),
+    ),
+    (
+        "/sections/action_plan.typ",
+        include_str!("../../templates/report/sections/action_plan.typ"),
+    ),
+    (
+        "/sections/methodology.typ",
+        include_str!("../../templates/report/sections/methodology.typ"),
+    ),
+];
 
 /// World Typst en memoire, totalement sandboxe.
 ///
@@ -51,6 +97,14 @@ pub struct LunatechWorld {
     sources: HashMap<FileId, Source>,
     /// Fichiers binaires virtuels (SVG, polices) indexes par identifiant.
     files: HashMap<FileId, Bytes>,
+    /// Bibliotheque standard Typst, PAR INSTANCE.
+    ///
+    /// Contrairement au `FontBook`, la `Library` ne peut plus etre un cache
+    /// global partage : les donnees du rapport sont injectees dans `sys.inputs`,
+    /// or en Typst 0.11 les inputs vivent dans la `Library` (construite via
+    /// `Library::builder().with_inputs(Dict)`). Comme les inputs varient a
+    /// chaque rendu, chaque World porte sa propre `Library`.
+    library: Prehashed<Library>,
 }
 
 impl LunatechWorld {
@@ -69,7 +123,24 @@ impl LunatechWorld {
             main_id,
             sources,
             files: HashMap::new(),
+            // Sans inputs : bibliotheque standard par defaut.
+            library: Prehashed::new(Library::default()),
         }
+    }
+
+    /// Injecte les donnees du rapport accessibles cote Typst via `sys.inputs`.
+    ///
+    /// `json_data` est la chaine JSON serialisee depuis `ReportData`. Elle est
+    /// exposee sous la cle `"data"` : le template lit `sys.inputs.at("data")`
+    /// puis `json.decode(...)`. Reconstruit la `Library` de l'instance avec ces
+    /// inputs (les inputs vivent dans la `Library` en Typst 0.11). Retourne
+    /// `self` pour le chainage.
+    pub fn with_inputs(mut self, json_data: String) -> Self {
+        let mut inputs = Dict::new();
+        inputs.insert(INPUT_DATA_KEY.into(), json_data.into_value());
+        let library = Library::builder().with_inputs(inputs).build();
+        self.library = Prehashed::new(library);
+        self
     }
 
     /// Enregistre une source Typst virtuelle additionnelle (theme, section).
@@ -91,11 +162,22 @@ impl LunatechWorld {
         self.files.insert(id, bytes.into());
         self
     }
+
+    /// Enregistre tous les templates du rapport (theme, composants, 7 sections)
+    /// aux chemins virtuels attendus par `report.typ`, depuis la source de
+    /// verite [`REPORT_TEMPLATE_SOURCES`]. A utiliser conjointement avec
+    /// `LunatechWorld::new(REPORT_MAIN_TYP.to_string())` et `with_inputs`.
+    pub fn with_report_templates(mut self) -> Self {
+        for (path, content) in REPORT_TEMPLATE_SOURCES {
+            self = self.with_virtual_source(path, (*content).to_string());
+        }
+        self
+    }
 }
 
 impl typst::World for LunatechWorld {
     fn library(&self) -> &Prehashed<Library> {
-        library()
+        &self.library
     }
 
     fn book(&self) -> &Prehashed<FontBook> {
@@ -310,22 +392,44 @@ mod tests {
         );
     }
 
-    // Determinisme du sandbox : deux Worlds distincts partagent les ressources
-    // immuables mises en cache au niveau module (Library et FontBook). On compare
-    // l'identite des references, ce qui prouve l'absence de reconstruction par
-    // instance (cout de parsing paye une seule fois, AC determinisme du plan).
+    // Determinisme du sandbox : le FontBook (immuable, parsing couteux) reste
+    // partage au niveau module entre instances. La Library, elle, est desormais
+    // PAR INSTANCE : l'injection de donnees via sys.inputs (with_inputs) impose
+    // des inputs differents a chaque rendu, or en Typst 0.11 les inputs vivent
+    // dans la Library. On ne peut donc plus garantir le partage de la Library.
+    // On verifie l'invariant qui tient encore : le FontBook reste partage.
     #[test]
-    fn deux_worlds_partagent_library_et_book_en_cache() {
+    fn deux_worlds_partagent_le_book_en_cache() {
         let a = LunatechWorld::new("= A".to_string());
         let b = LunatechWorld::new("= B".to_string());
 
         assert!(
-            std::ptr::eq(a.library(), b.library()),
-            "la Library doit etre partagee entre instances via le cache module"
-        );
-        assert!(
             std::ptr::eq(a.book(), b.book()),
             "le FontBook doit etre partage entre instances via le cache module"
+        );
+        // La Library est par instance : deux Worlds distincts ne partagent plus
+        // la meme reference (ce qui rend possible l'injection sys.inputs).
+        assert!(
+            !std::ptr::eq(a.library(), b.library()),
+            "la Library est par instance depuis le support de sys.inputs"
+        );
+    }
+
+    // with_inputs doit rendre les donnees lisibles cote Typst via sys.inputs.
+    // On injecte un JSON, on le decode dans le document et on utilise un champ :
+    // si l'injection ne fonctionnait pas, la compilation echouerait.
+    #[test]
+    fn with_inputs_expose_les_donnees_via_sys_inputs() {
+        let json = "{\"company\":\"Lunatech\"}".to_string();
+        let main = "#let data = json.decode(sys.inputs.at(\"data\"))\n= #data.company".to_string();
+        let world = LunatechWorld::new(main).with_inputs(json);
+
+        let mut tracer = typst::eval::Tracer::new();
+        let result = typst::compile(&world, &mut tracer);
+        assert!(
+            result.is_ok(),
+            "l'injection sys.inputs doit compiler, erreurs : {:?}",
+            result.err()
         );
     }
 
@@ -484,5 +588,582 @@ mod tests {
             (2026..=2100).contains(&annee),
             "annee attendue dans une plage plausible, obtenu {annee}"
         );
+    }
+
+    // ----- T-01-09 : compilation du rapport complet (7 sections) -----
+
+    use crate::config::AppConfig;
+    use crate::models::{Assessment, DimensionScores, MaturityLevel, Score};
+    use crate::report::data::ReportData;
+    use crate::scoring::{ActionItem, Effort, Recommendations};
+
+    // Construit le World du rapport via la source de verite partagee
+    // (REPORT_MAIN_TYP + with_report_templates). T-01-10 (report::pdf::build)
+    // utilisera exactement le meme chemin de construction. On injecte les
+    // donnees via with_inputs (sys.inputs).
+    fn world_rapport_complet(json_data: String) -> LunatechWorld {
+        LunatechWorld::new(REPORT_MAIN_TYP.to_string())
+            .with_report_templates()
+            .with_inputs(json_data)
+    }
+
+    fn config_test() -> AppConfig {
+        AppConfig {
+            host: "0.0.0.0".into(),
+            port: 3000,
+            database_url: "sqlite::memory:".into(),
+            insee_api_base: String::new(),
+            insee_api_key: None,
+            recherche_entreprises_base: String::new(),
+            annuaire_entreprises_base: String::new(),
+            france_travail_base: String::new(),
+            france_travail_client_id: None,
+            france_travail_client_secret: None,
+            bodacc_base: String::new(),
+            github_api_base: String::new(),
+            github_token: None,
+            company_name: "Lunatech".into(),
+            company_primary_color: "#0B5FFF".into(),
+            company_secondary_color: "#FFD43B".into(),
+        }
+    }
+
+    fn dims_test() -> DimensionScores {
+        DimensionScores {
+            strategy: 40.0,
+            data: 65.0,
+            infrastructure: 30.0,
+            talent: 55.0,
+            governance: 20.0,
+            culture: 70.0,
+        }
+    }
+
+    fn score_test() -> Score {
+        Score {
+            global: 48.0,
+            level: MaturityLevel::from_score(48.0),
+            by_dimension: dims_test(),
+            gap_perception: 8.0,
+            score_self: 50.0,
+            score_external: 42.0,
+            score_usecase: 62.0,
+        }
+    }
+
+    fn recs_test() -> Recommendations {
+        let item = |t: &str| ActionItem {
+            title: t.into(),
+            description: "Mettez en place les conditions de succes de cette action.".into(),
+            effort: Effort::Moyen,
+            mapping: "Lunatech AI Strategy Sprint".into(),
+        };
+        Recommendations {
+            thirty_days: vec![
+                item("Cadrer la strategie AI"),
+                item("Cartographier les donnees"),
+            ],
+            sixty_days: vec![item("Lancer un pilote"), item("Former les equipes")],
+            ninety_days: vec![item("Industrialiser"), item("Gouverner les modeles")],
+        }
+    }
+
+    fn assessment_complet() -> Assessment {
+        Assessment {
+            id: "a1".into(),
+            siren: "123456789".into(),
+            company_name: "Acme".into(),
+            naf_code: Some("62.01Z".into()),
+            size_bucket: Some("PE".into()),
+            answers: serde_json::json!({
+                "q3_stage": "pilote",
+                "q4_roadmap": "oui",
+                "q5_data": "partielles",
+                "q6_stack": "cloud",
+                "q7_talents": "interne",
+                "q8_governance": "charte",
+                "q9_culture": "ouverte",
+                "q10_budget": "alloue",
+                "q12_usecase": "Automatiser le support client.",
+                "q13_data": "a_nettoyer",
+                "q14_sponsor": "comex",
+                "q15_horizon": "3_6"
+            }),
+            enrichment: serde_json::json!({}),
+            email: None,
+            consent_recontact: false,
+        }
+    }
+
+    fn assessment_partiel() -> Assessment {
+        Assessment {
+            id: "a2".into(),
+            siren: "987654321".into(),
+            company_name: "Vide".into(),
+            naf_code: None,
+            size_bucket: None,
+            answers: serde_json::json!({}),
+            enrichment: serde_json::json!({}),
+            email: None,
+            consent_recontact: false,
+        }
+    }
+
+    fn json_de(data: &ReportData) -> String {
+        serde_json::to_string(data).expect("serialisation JSON du ReportData")
+    }
+
+    fn diagnostics(diags: &[typst::diag::SourceDiagnostic]) -> String {
+        diags
+            .iter()
+            .map(|d| d.message.to_string())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+
+    // Coeur de T-01-09 : un ReportData complet, injecte via sys.inputs, compile le
+    // rapport entier (7 sections + orchestrateur) sans erreur, et produit un
+    // document de 8 a 12 pages A4 (AC 2). Verifie aussi que les SVG sont decodes.
+    #[test]
+    fn rapport_complet_compile_et_tient_dans_8_a_12_pages() {
+        let medians = DimensionScores {
+            strategy: 50.0,
+            data: 50.0,
+            infrastructure: 45.0,
+            talent: 48.0,
+            governance: 40.0,
+            culture: 52.0,
+        };
+        let data = ReportData::build(
+            &config_test(),
+            &assessment_complet(),
+            &score_test(),
+            &recs_test(),
+            Some(&medians),
+        )
+        .expect("build ReportData complet");
+
+        let world = world_rapport_complet(json_de(&data));
+        let mut tracer = typst::eval::Tracer::new();
+        let document = match typst::compile(&world, &mut tracer) {
+            Ok(doc) => doc,
+            Err(diags) => panic!(
+                "compilation du rapport complet echouee : {}",
+                diagnostics(&diags)
+            ),
+        };
+
+        let pages = document.pages.len();
+        assert!(
+            (8..=12).contains(&pages),
+            "le rapport doit faire 8 a 12 pages A4 (AC 2), obtenu {pages}"
+        );
+    }
+
+    // Cas degrade (AC 14) : audit partiel et cas d'usage absent. Le bandeau de
+    // couverture et les encarts "indisponible" ne doivent pas casser la
+    // compilation ni la mise en page.
+    #[test]
+    fn rapport_partiel_sans_use_case_compile() {
+        let data = ReportData::build(
+            &config_test(),
+            &assessment_partiel(),
+            &score_test(),
+            &recs_test(),
+            None,
+        )
+        .expect("build ReportData partiel");
+        assert!(data.partial, "l'assessment vide doit etre marque partiel");
+        assert!(data.use_case.is_none(), "use_case doit etre None");
+
+        let world = world_rapport_complet(json_de(&data));
+        let mut tracer = typst::eval::Tracer::new();
+        let result = typst::compile(&world, &mut tracer);
+        let document = match result {
+            Ok(doc) => doc,
+            Err(diags) => panic!("le rapport partiel doit compiler : {}", diagnostics(&diags)),
+        };
+        // Meme en mode degrade, la structure en 7 sections produit au moins 8
+        // pages (7 sauts de page) et reste dans la borne de l'AC 2.
+        let pages = document.pages.len();
+        assert!(
+            (8..=12).contains(&pages),
+            "le rapport partiel doit rester dans 8 a 12 pages, obtenu {pages}"
+        );
+    }
+
+    // ----- T-01-09 (complement) : bornes de pages robustes, presence des
+    // sections, SVG injectes, difference partiel vs complet, em dash. -----
+
+    use typst::layout::FrameItem;
+    use typst::model::Document;
+
+    // Recommandations denses : trois actions par horizon, descriptions longues.
+    // Sert a fabriquer un rapport "riche" qui exerce la borne haute (12 pages).
+    fn recs_riches() -> Recommendations {
+        let item = |t: &str| ActionItem {
+            title: t.into(),
+            // Description longue mais realiste, pour gonfler la section plan
+            // d'action et tester qu'on ne deborde pas au-dela de 12 pages.
+            description: "Mettez en place un cadre clair, alignez les parties \
+                prenantes sur des objectifs mesurables, securisez les ressources \
+                necessaires et definissez des jalons de suivi reguliers sur la \
+                periode."
+                .into(),
+            effort: Effort::Moyen,
+            mapping: "Lunatech AI Strategy Sprint".into(),
+        };
+        Recommendations {
+            thirty_days: vec![
+                item("Cadrer la strategie AI"),
+                item("Cartographier les donnees"),
+                item("Nommer un sponsor executif"),
+            ],
+            sixty_days: vec![
+                item("Lancer un pilote"),
+                item("Former les equipes"),
+                item("Mettre en place la gouvernance"),
+            ],
+            ninety_days: vec![
+                item("Industrialiser"),
+                item("Gouverner les modeles"),
+                item("Mesurer la valeur business"),
+            ],
+        }
+    }
+
+    // Scores moyens sur les six dimensions : les paragraphes "intermediaire"
+    // sont les plus longs (palier 40-69 dans data.rs), ce qui maximise la
+    // densite de la section dimensions.
+    fn dims_moyennes() -> DimensionScores {
+        DimensionScores {
+            strategy: 55.0,
+            data: 60.0,
+            infrastructure: 50.0,
+            talent: 58.0,
+            governance: 52.0,
+            culture: 65.0,
+        }
+    }
+
+    // Concatene le texte rendu de tout le document, en parcourant recursivement
+    // les frames (groupes inclus). Sert a verifier la presence de chaines cles
+    // sans dependre de la pagination. Note : la justification et les ligatures
+    // peuvent fractionner un long libelle sur plusieurs runs, on ne cherche donc
+    // que des jetons courts et stables.
+    fn texte_rendu(document: &Document) -> String {
+        fn parcours(frame: &typst::layout::Frame, out: &mut String) {
+            for (_, item) in frame.items() {
+                match item {
+                    FrameItem::Text(t) => out.push_str(&t.text),
+                    FrameItem::Group(g) => parcours(&g.frame, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = String::new();
+        for page in &document.pages {
+            parcours(&page.frame, &mut out);
+        }
+        out
+    }
+
+    // Compte les images (FrameItem::Image) du document, groupes inclus. Le radar
+    // et les barres comparatives sont injectes en SVG via image.decode : on
+    // attend donc au moins deux images dans un rapport complet.
+    fn nombre_images(document: &Document) -> usize {
+        fn parcours(frame: &typst::layout::Frame, n: &mut usize) {
+            for (_, item) in frame.items() {
+                match item {
+                    FrameItem::Image(..) => *n += 1,
+                    FrameItem::Group(g) => parcours(&g.frame, n),
+                    _ => {}
+                }
+            }
+        }
+        let mut n = 0;
+        for page in &document.pages {
+            parcours(&page.frame, &mut n);
+        }
+        n
+    }
+
+    // Compile un ReportData en document, en factorisant la plomberie tracer +
+    // diagnostics. Panique avec un message FR exploitable si la compilation
+    // echoue.
+    fn compile_document(data: &ReportData) -> Document {
+        let world = world_rapport_complet(json_de(data));
+        let mut tracer = typst::eval::Tracer::new();
+        match typst::compile(&world, &mut tracer) {
+            Ok(doc) => doc,
+            Err(diags) => panic!("compilation echouee : {}", diagnostics(&diags)),
+        }
+    }
+
+    // BORNE HAUTE (AC 2) : un rapport "riche" (paragraphes de dimension longs,
+    // trois actions par horizon, use_case present, medianes affichees) ne doit
+    // PAS depasser 12 pages. Si cette borne saute, c'est un vrai defaut de mise
+    // en page a renvoyer a rust-coder, pas a corriger dans le .typ ici.
+    #[test]
+    fn rapport_riche_ne_depasse_pas_douze_pages() {
+        let medians = dims_test();
+        let score = Score {
+            global: 58.0,
+            level: MaturityLevel::from_score(58.0),
+            by_dimension: dims_moyennes(),
+            gap_perception: 4.0,
+            score_self: 60.0,
+            score_external: 56.0,
+            score_usecase: 64.0,
+        };
+        let data = ReportData::build(
+            &config_test(),
+            &assessment_complet(),
+            &score,
+            &recs_riches(),
+            Some(&medians),
+        )
+        .expect("build ReportData riche");
+        assert!(
+            data.use_case.is_some(),
+            "le ReportData riche doit contenir un use_case"
+        );
+
+        let pages = compile_document(&data).pages.len();
+        assert!(
+            pages <= 12,
+            "un rapport riche ne doit pas depasser 12 pages (AC 2), obtenu {pages}"
+        );
+        assert!(
+            pages >= 8,
+            "un rapport riche doit aussi tenir la borne basse de 8 pages, obtenu {pages}"
+        );
+    }
+
+    // BORNE BASSE (AC 2 + AC 14) : un rapport minimal (audit partiel, use_case
+    // absent, plan d'action vide) doit rester au moins a 8 pages. Verrouille la
+    // borne basse independamment du test complet existant.
+    #[test]
+    fn rapport_minimal_reste_au_moins_huit_pages() {
+        let recs_vides = Recommendations {
+            thirty_days: vec![],
+            sixty_days: vec![],
+            ninety_days: vec![],
+        };
+        let data = ReportData::build(
+            &config_test(),
+            &assessment_partiel(),
+            &score_test(),
+            &recs_vides,
+            None,
+        )
+        .expect("build ReportData minimal");
+        assert!(data.partial, "l'assessment vide doit etre marque partiel");
+
+        let pages = compile_document(&data).pages.len();
+        assert!(
+            (8..=12).contains(&pages),
+            "un rapport minimal doit rester dans 8 a 12 pages (AC 2), obtenu {pages}"
+        );
+    }
+
+    // PRESENCE DES SECTIONS (AC 3 a 9) : on extrait le texte rendu et on verifie
+    // la presence de jetons courts et stables couvrant les 7 sections : titre du
+    // rapport, nom de l'entreprise auditee, niveau de maturite, les six libelles
+    // FR de dimension, le titre de la section methodologie et un author_year de
+    // source. On ne cherche que des jetons courts pour rester robuste a la
+    // justification et aux ligatures qui fractionnent les longs libelles.
+    #[test]
+    fn rapport_complet_contient_les_chaines_cles() {
+        let data = ReportData::build(
+            &config_test(),
+            &assessment_complet(),
+            &score_test(),
+            &recs_test(),
+            Some(&dims_test()),
+        )
+        .expect("build ReportData complet");
+
+        let texte = texte_rendu(&compile_document(&data));
+
+        // Titre du rapport (AC 3). "Audit AI-Readiness" peut etre coupe, on
+        // cherche un fragment stable.
+        assert!(
+            texte.contains("Readiness"),
+            "le titre Audit AI-Readiness doit apparaitre (AC 3)"
+        );
+        // Nom de l'entreprise auditee injecte (AC 3).
+        assert!(
+            texte.contains("Acme"),
+            "le nom de l'entreprise auditee doit apparaitre (AC 3)"
+        );
+        // Niveau de maturite AI-CAM (AC 4 / AC 5). level_label = "Niveau 2 -
+        // Reproductible" pour un score de 48.
+        assert!(
+            texte.contains("Niveau"),
+            "le libelle de niveau de maturite doit apparaitre (AC 5)"
+        );
+        assert!(
+            texte.contains("Reproductible"),
+            "le libelle exact du niveau (Reproductible) doit apparaitre (AC 5)"
+        );
+        // Les six libelles FR de dimension (AC 6).
+        for label in [
+            "Strategie",
+            "Donnees",
+            "Infrastructure",
+            "Talents",
+            "Gouvernance",
+            "Culture",
+        ] {
+            // Les accents peuvent differer entre source et rendu : on neutralise
+            // les accents pour la comparaison.
+            let texte_sans_accent = sans_accents(&texte);
+            assert!(
+                texte_sans_accent.contains(label),
+                "le libelle de dimension {label} doit apparaitre (AC 6)"
+            );
+        }
+        // Titre de la section methodologie (AC 9).
+        assert!(
+            sans_accents(&texte).contains("Methodologie"),
+            "le titre de la section methodologie doit apparaitre (AC 9)"
+        );
+        // Au moins un author_year de source academique (AC 9).
+        assert!(
+            texte.contains("Cisco") || texte.contains("Bruton"),
+            "au moins une source academique doit apparaitre (AC 9)"
+        );
+    }
+
+    // Neutralise les accents FR pour comparer le texte rendu a des jetons ASCII,
+    // les sources des templates et des donnees melangeant formes accentuees et
+    // non accentuees.
+    fn sans_accents(s: &str) -> String {
+        s.chars()
+            .map(|c| match c {
+                'e' | 'é' | 'è' | 'ê' | 'ë' => 'e',
+                'É' | 'È' | 'Ê' | 'Ë' => 'E',
+                'a' | 'à' | 'â' => 'a',
+                'î' | 'ï' => 'i',
+                'ô' => 'o',
+                'û' | 'ù' => 'u',
+                'ç' => 'c',
+                other => other,
+            })
+            .collect()
+    }
+
+    // SVG INJECTES (AC 6) : le radar et les barres comparatives sont injectes via
+    // image.decode. On verifie que le document complet contient au moins deux
+    // images reellement decodees, pas seulement que la compilation reussit.
+    #[test]
+    fn rapport_complet_contient_les_deux_svg() {
+        let data = ReportData::build(
+            &config_test(),
+            &assessment_complet(),
+            &score_test(),
+            &recs_test(),
+            Some(&dims_test()),
+        )
+        .expect("build ReportData complet");
+
+        let images = nombre_images(&compile_document(&data));
+        assert!(
+            images >= 2,
+            "le rapport doit contenir au moins le radar et les barres (2 images), obtenu {images}"
+        );
+    }
+
+    // PARTIEL vs COMPLET (AC 14) : au-dela de "compile", on verifie une
+    // difference observable dans le texte rendu. Le complet contient la
+    // description du cas d'usage saisie ; le partiel affiche le bandeau "Audit
+    // partiel" et l'encart de cas d'usage non renseigne.
+    #[test]
+    fn rapport_partiel_et_complet_different_dans_le_texte() {
+        let complet = ReportData::build(
+            &config_test(),
+            &assessment_complet(),
+            &score_test(),
+            &recs_test(),
+            Some(&dims_test()),
+        )
+        .expect("build complet");
+        let partiel = ReportData::build(
+            &config_test(),
+            &assessment_partiel(),
+            &score_test(),
+            &recs_test(),
+            None,
+        )
+        .expect("build partiel");
+
+        let texte_complet = sans_accents(&texte_rendu(&compile_document(&complet)));
+        let texte_partiel = sans_accents(&texte_rendu(&compile_document(&partiel)));
+
+        // Le complet reprend la description du use_case (jeton "support").
+        assert!(
+            texte_complet.contains("support"),
+            "le rapport complet doit reprendre la description du cas d'usage"
+        );
+        // Le partiel affiche le bandeau d'audit partiel.
+        assert!(
+            texte_partiel.contains("partiel"),
+            "le rapport partiel doit afficher le bandeau Audit partiel"
+        );
+        // Le partiel affiche l'encart de cas d'usage non renseigne et ne contient
+        // pas la description du use_case complet.
+        assert!(
+            texte_partiel.contains("non renseigne"),
+            "le rapport partiel doit signaler le cas d'usage non renseigne"
+        );
+        assert!(
+            !texte_partiel.contains("support"),
+            "le rapport partiel ne doit pas contenir la description du use_case complet"
+        );
+    }
+
+    // Regle Lunatech : aucun em dash (U+2014) dans report.typ ni dans les sept
+    // sections. Balaye le contenu source des templates (lecture via include_str!,
+    // donc evalue a la compilation des tests).
+    #[test]
+    fn templates_report_sans_em_dash() {
+        let sources: [(&str, &str); 8] = [
+            ("report.typ", include_str!("../../templates/report/report.typ")),
+            (
+                "sections/cover.typ",
+                include_str!("../../templates/report/sections/cover.typ"),
+            ),
+            (
+                "sections/summary.typ",
+                include_str!("../../templates/report/sections/summary.typ"),
+            ),
+            (
+                "sections/score.typ",
+                include_str!("../../templates/report/sections/score.typ"),
+            ),
+            (
+                "sections/dimensions.typ",
+                include_str!("../../templates/report/sections/dimensions.typ"),
+            ),
+            (
+                "sections/usecase.typ",
+                include_str!("../../templates/report/sections/usecase.typ"),
+            ),
+            (
+                "sections/action_plan.typ",
+                include_str!("../../templates/report/sections/action_plan.typ"),
+            ),
+            (
+                "sections/methodology.typ",
+                include_str!("../../templates/report/sections/methodology.typ"),
+            ),
+        ];
+        for (nom, contenu) in sources {
+            assert!(
+                !contenu.contains('\u{2014}'),
+                "{nom} ne doit pas contenir d'em dash (regle Lunatech)"
+            );
+        }
     }
 }

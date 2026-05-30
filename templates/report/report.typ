@@ -1,0 +1,74 @@
+// report.typ
+// Orchestrateur du rapport PDF Lunatech AI Audit (T-01-09). Lit les donnees
+// injectees via sys.inputs (cle "data"), pose les metadonnees document, configure
+// la page (A4, en-tete, pied de page, police Inter) et compose les 7 sections
+// dans l'ordre, en visant 8 a 12 pages A4. Sans em dash ni emoji.
+//
+// Convention de chemins virtuels (a respecter a l'identique par T-01-10 et
+// report::pdf::build) : la source principale est /report.typ, le theme /theme.typ,
+// les composants /components.typ, et chaque section /sections/<nom>.typ. Ces
+// chemins doivent etre enregistres dans le World via with_virtual_source.
+
+#import "/theme.typ": *
+#import "/components.typ": *
+#import "/sections/cover.typ": cover
+#import "/sections/summary.typ": summary
+#import "/sections/score.typ": score
+#import "/sections/dimensions.typ": dimensions
+#import "/sections/usecase.typ": usecase
+#import "/sections/action_plan.typ": action-plan
+#import "/sections/methodology.typ": methodology
+
+// Donnees du rapport : sys.inputs.at("data") est une chaine JSON injectee par
+// Rust (with_inputs). json.decode accepte une chaine (Readable::Str) en 0.11.
+#let data = json.decode(sys.inputs.at("data"))
+
+// Couleur de marque convertie une fois pour toutes les sections.
+#let brand = rgb(data.branding.primary_color)
+
+// Metadonnees document, posees au niveau racine avant tout contenu (T-01-08).
+#set document(
+  title: "Audit AI-Readiness - " + data.meta.company_name,
+  author: "Lunatech",
+  keywords: ("AI readiness", "audit", "Lunatech", data.meta.siren),
+)
+
+// Mise en page A4 avec en-tete et pied de page issus de components.
+#set page(
+  paper: "a4",
+  margin: (x: 2.2cm, y: 2.4cm),
+  header: header(data.meta.company_name),
+  footer: footer(data.branding.footer),
+)
+
+#set text(font: "Inter", size: size-body, fill: lunatech-ink, lang: "fr")
+#set par(justify: true, leading: 0.65em)
+
+// Section 1 : couverture (pas d'en-tete sur la couverture serait ideal, on garde
+// la coherence simple en V1).
+#cover(data, brand)
+#pagebreak()
+
+// Section 2 : resume executif (une page).
+#summary(data, brand)
+#pagebreak()
+
+// Section 3 : score detaille.
+#score(data, brand)
+#pagebreak()
+
+// Section 4 : analyse par dimension (radar, barres, paragraphes). Dense, peut
+// s'etaler sur deux pages.
+#dimensions(data, brand)
+#pagebreak()
+
+// Section 5 : cas d'usage prioritaire.
+#usecase(data, brand)
+#pagebreak()
+
+// Section 6 : plan d'action 30 / 60 / 90 jours.
+#action-plan(data, brand)
+#pagebreak()
+
+// Section 7 : methodologie et sources.
+#methodology(data, brand)
