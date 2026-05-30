@@ -1647,4 +1647,183 @@ mod tests {
         let (_m2, _ai2, _data2, keywords_found_bis) = derive_signals(&matched);
         assert_eq!(keywords_found, keywords_found_bis);
     }
+
+    // --- Integration HTTP mockee de offers_for (T-07-09) ---
+    //
+    // Ces tests montent un MockServer wiremock local qui sert a la fois le chemin
+    // OAuth (`/connexion/oauth2/access_token`) et le chemin de recherche
+    // (`/partenaire/offresdemploi/v2/offres/search`) : aucun appel reseau reel.
+    // Le `config_test()` est surcharge pour pointer auth ET data sur le mock, et
+    // pour fournir des credentials non vides (sinon offers_for court-circuite en
+    // NotQueried avant tout appel). Le cache de jeton part vide a chaque test.
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    /// Config de test pointee sur un MockServer, avec credentials presents.
+    ///
+    /// auth et data partagent la meme base (les chemins different) pour qu'un
+    /// seul MockServer serve les deux endpoints.
+    fn config_pointing_at(mock_uri: &str) -> AppConfig {
+        let mut config = config_test();
+        config.france_travail_auth_base = mock_uri.to_string();
+        config.france_travail_base = mock_uri.to_string();
+        config.france_travail_client_id = Some("id".into());
+        config.france_travail_client_secret = Some("secret".into());
+        config
+    }
+
+    /// Cache de jeton vide, force le passage par le fetch OAuth mocke.
+    fn empty_cache() -> SharedTokenCache {
+        Arc::new(RwLock::new(None))
+    }
+
+    /// Monte la reponse OAuth nominale (200, jeton valide) sur le MockServer.
+    async fn mount_token_ok(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(path("/connexion/oauth2/access_token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"access_token":"tok","expires_in":1499})),
+            )
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn offers_for_matched_par_siret_avec_offre_ai() {
+        // Token 200 puis search 200 avec une offre dont le siret porte le siren
+        // teste et dont l'intitule est oriente AI : on attend un rattachement fort
+        // (confiance "siret"), au moins une offre rattachee et au moins une offre AI.
+        let server = MockServer::start().await;
+        mount_token_ok(&server).await;
+
+        Mock::given(method("GET"))
+            .and(path("/partenaire/offresdemploi/v2/offres/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "resultats": [
+                    {
+                        "intitule": "Data Scientist H/F",
+                        "description": "machine learning au sein de l equipe data",
+                        "entreprise": { "nom": "Lunatech", "siret": "12345678900012" }
+                    }
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let config = config_pointing_at(&server.uri());
+        let cache = empty_cache();
+        let http = reqwest::Client::new();
+
+        let signals = offers_for(&http, &config, &cache, "Lunatech", "123456789")
+            .await
+            .expect("le flux nominal Matched doit reussir");
+
+        assert_eq!(signals.outcome, FranceTravailOutcome::Matched);
+        assert!(signals.matched_offers >= 1);
+        assert!(signals.ai_offers_count >= 1);
+        assert_eq!(signals.match_confidence.as_deref(), Some("siret"));
+    }
+
+    #[tokio::test]
+    async fn offers_for_no_match_quand_aucune_offre_ne_correspond() {
+        // Token 200 puis search 200 avec une offre dont NI le siret NI le nom ne
+        // correspondent a l'entreprise auditee : interroge mais sans rattachement.
+        let server = MockServer::start().await;
+        mount_token_ok(&server).await;
+
+        Mock::given(method("GET"))
+            .and(path("/partenaire/offresdemploi/v2/offres/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "resultats": [
+                    {
+                        "intitule": "Comptable",
+                        "description": "tenue des comptes",
+                        "entreprise": { "nom": "Autre Entreprise", "siret": "99999999900012" }
+                    }
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let config = config_pointing_at(&server.uri());
+        let cache = empty_cache();
+        let http = reqwest::Client::new();
+
+        let signals = offers_for(&http, &config, &cache, "Lunatech", "123456789")
+            .await
+            .expect("une recherche sans rattachement doit reussir en NoMatch");
+
+        assert_eq!(signals.outcome, FranceTravailOutcome::NoMatch);
+        assert_eq!(signals.matched_offers, 0);
+        assert!(signals.match_confidence.is_none());
+    }
+
+    #[tokio::test]
+    async fn offers_for_traite_le_statut_206_comme_un_succes() {
+        // Token 200 puis search 206 (Partial Content) avec un header Content-Range.
+        // Le 206 est un succes (pagination), et total_offers est lu dans le header
+        // (300749), pas deduit de la taille de la liste (ici une seule offre).
+        let server = MockServer::start().await;
+        mount_token_ok(&server).await;
+
+        Mock::given(method("GET"))
+            .and(path("/partenaire/offresdemploi/v2/offres/search"))
+            .respond_with(
+                ResponseTemplate::new(206)
+                    .insert_header("Content-Range", "offres 0-149/300749")
+                    .set_body_json(serde_json::json!({
+                        "resultats": [
+                            {
+                                "intitule": "Machine Learning Engineer",
+                                "description": "mise en production de modeles",
+                                "entreprise": { "nom": "Lunatech", "siret": "12345678900012" }
+                            }
+                        ]
+                    })),
+            )
+            .mount(&server)
+            .await;
+
+        let config = config_pointing_at(&server.uri());
+        let cache = empty_cache();
+        let http = reqwest::Client::new();
+
+        let signals = offers_for(&http, &config, &cache, "Lunatech", "123456789")
+            .await
+            .expect("un statut 206 doit etre traite comme un succes");
+
+        assert_eq!(signals.outcome, FranceTravailOutcome::Matched);
+        // Le total provient du header Content-Range, pas de la taille de la liste.
+        assert_eq!(signals.total_offers, 300749);
+        assert!(signals.matched_offers >= 1);
+    }
+
+    #[tokio::test]
+    async fn offers_for_degrade_gracieusement_sur_400_invalid_client() {
+        // Le token renvoie 400 invalid_client (credentials erronas). offers_for doit
+        // renvoyer Err (sans paniquer) : cette erreur est neutralisee en prod par le
+        // `.ok()` de enrich.rs, donc l'audit n'est pas interrompu. Le secret n'est
+        // jamais journalise (garanti par le code de prod, non asserte ici).
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/connexion/oauth2/access_token"))
+            .respond_with(
+                ResponseTemplate::new(400)
+                    .set_body_json(serde_json::json!({"error":"invalid_client"})),
+            )
+            .mount(&server)
+            .await;
+
+        let config = config_pointing_at(&server.uri());
+        let cache = empty_cache();
+        let http = reqwest::Client::new();
+
+        let result = offers_for(&http, &config, &cache, "Lunatech", "123456789").await;
+
+        assert!(
+            result.is_err(),
+            "un 400 invalid_client sur le token doit remonter une erreur, neutralisee en prod"
+        );
+    }
 }

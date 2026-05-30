@@ -54,3 +54,6 @@ plotters = { version = "0.3", default-features = false, features = ["svg_backend
 opt-level = 3
 lto = "thin"
 strip = true
+
+[dev-dependencies]
+wiremock = "0.6.5"

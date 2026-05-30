@@ -117,7 +117,7 @@ Ordre global : types, puis config et etat partage, puis OAuth, recherche, rattac
 **Critere d'acceptation** : `cargo test` passe, les quatre scenarios (Matched, NoMatch, 206, 400) sont couverts sans appel reseau reel, et aucun secret n'apparait dans la sortie de test.
 **Effort estime** : ~50 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
