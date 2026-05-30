@@ -129,7 +129,7 @@ L'ordre ci-dessous est exécutable : chaque tâche ne dépend que de tâches sit
 **Critère d'acceptation** : test unitaire : `build` sur un `ReportData` complet renvoie un `Vec<u8>` non vide commençant par `%PDF-` ; deux appels successifs donnent des octets identiques (déterminisme, date injectée et non horodatée en interne) ; un template volontairement cassé remonte un `AppError::Pdf` lisible, pas un panic.
 **Effort estimé** : ~60 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

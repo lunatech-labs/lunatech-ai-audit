@@ -2,12 +2,11 @@
 
 use crate::models::Assessment;
 use crate::report::pdf;
+use crate::report::ReportData;
 use crate::scoring;
+use crate::scoring::benchmark::median_scores_for;
 use crate::scoring::ActionItem;
-use crate::{
-    error::{AppError, AppResult},
-    AppState,
-};
+use crate::{error::AppResult, AppState};
 use askama::Template;
 use askama_axum::IntoResponse;
 use axum::extract::{Path, State};
@@ -68,9 +67,12 @@ pub async fn download_pdf(
     let assessment = Assessment::load(&state.db, &id).await?;
     let score = scoring::compute(&assessment);
     let recs = scoring::recommendations(&assessment, &score);
+    let medians = median_scores_for(&assessment);
 
-    let pdf_bytes = pdf::build(&state.config, &assessment, &score, &recs)
-        .map_err(|e| AppError::Internal(anyhow::anyhow!(e)))?;
+    // Construction temporaire (T-01-11 fera le polish : spawn_blocking, headers
+    // définitifs, nom de fichier daté, gestion partielle).
+    let data = ReportData::build(&state.config, &assessment, &score, &recs, medians.as_ref())?;
+    let pdf_bytes = pdf::build(&data)?;
 
     let filename = format!("audit-ai-{}.pdf", assessment.siren);
     Ok((

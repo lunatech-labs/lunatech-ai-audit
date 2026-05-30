@@ -12,7 +12,7 @@
 //! Voir plan 01-pdf-report, section "Implementation du World".
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use comemo::Prehashed;
 use typst::diag::{FileError, FileResult};
@@ -22,6 +22,38 @@ use typst::text::{Font, FontBook};
 use typst::Library;
 
 use super::fonts::embedded_fonts;
+
+/// Verrou de compilation Typst au niveau processus.
+///
+/// `typst::compile` s'appuie sur le cache memoize GLOBAL de comemo, partage
+/// entre tous les threads et keye sur des `FileId` (`/report.typ`, `/theme.typ`,
+/// ...) identiques d'un rendu a l'autre. Deux compilations concurrentes peuvent
+/// alors se corrompre mutuellement sur ce cache et faire echouer la resolution
+/// des sources virtuelles ("file not found"). On serialise donc toute
+/// compilation derriere ce verrou via [`compile`]. Le cout est borne et la
+/// generation PDF tourne de toute facon sous `spawn_blocking` cote handler.
+static COMPILE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Execute `f` en detenant le verrou de compilation Typst au niveau processus.
+///
+/// Tout ce qui touche au cache memoize global de comemo doit passer par ici :
+/// non seulement `typst::compile`, mais aussi la CONSTRUCTION du World
+/// (`FileId::new`, interning des chemins virtuels), car l'accelerateur de comemo
+/// associe des `FileId` interner concurremment a des emplacements thread-local
+/// et se corrompt si plusieurs threads interning les memes chemins en parallele.
+/// On serialise donc construction et compilation dans une meme section critique.
+/// Verrou empoisonne (panic anterieur) : on recupere le garde, le cache n'a pas
+/// d'invariant a maintenir cote appelant.
+pub fn with_compile_lock<F, R>(f: F) -> R
+where
+    F: FnOnce() -> R,
+{
+    let _guard = COMPILE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    f()
+}
+
 
 /// Cache du `FontBook` derive des polices Inter embarquees, construit une fois.
 ///
@@ -48,7 +80,10 @@ pub const REPORT_MAIN_TYP: &str = include_str!("../../templates/report/report.ty
 /// les memes chemins (`#import "/sections/cover.typ"`, etc.). Toute evolution
 /// d'un chemin se fait ici seulement.
 pub const REPORT_TEMPLATE_SOURCES: &[(&str, &str)] = &[
-    ("/theme.typ", include_str!("../../templates/report/theme.typ")),
+    (
+        "/theme.typ",
+        include_str!("../../templates/report/theme.typ"),
+    ),
     (
         "/components.typ",
         include_str!("../../templates/report/components.typ"),
@@ -1129,7 +1164,10 @@ mod tests {
     #[test]
     fn templates_report_sans_em_dash() {
         let sources: [(&str, &str); 8] = [
-            ("report.typ", include_str!("../../templates/report/report.typ")),
+            (
+                "report.typ",
+                include_str!("../../templates/report/report.typ"),
+            ),
             (
                 "sections/cover.typ",
                 include_str!("../../templates/report/sections/cover.typ"),
