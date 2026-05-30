@@ -192,6 +192,272 @@ async fn ensure_token(
     Ok(token)
 }
 
+/// Reponse de l'endpoint de recherche d'offres.
+///
+/// Desérialisation defensive : le tableau `resultats` peut etre absent
+/// (cle manquante ou corps inattendu). Aucun champ n'est suppose present.
+#[derive(Debug, Deserialize)]
+struct OffersResponse {
+    /// Liste des offres retournees. Absente si la cle `resultats` manque.
+    #[serde(default)]
+    resultats: Option<Vec<Offer>>,
+}
+
+/// Offre d'emploi telle que retournee par France Travail.
+///
+/// Tous les champs sont optionnels : `intitule`, `description`, `entreprise`
+/// (et au-dela) sont frequemment absents ou nuls cote API (note de recherche,
+/// section "Pieges"). Ne jamais supposer leur presence.
+#[derive(Debug, Deserialize)]
+struct Offer {
+    /// Titre du poste. Cle pour detecter les metiers data / ML / AI.
+    #[serde(default)]
+    intitule: Option<String>,
+    /// Texte libre de l'offre. Cle pour detecter LLM, RAG, MLOps, etc.
+    #[serde(default)]
+    description: Option<String>,
+    /// Bloc employeur, souvent partiel ou absent.
+    #[serde(default)]
+    entreprise: Option<OfferEntreprise>,
+}
+
+/// Bloc employeur d'une offre. Tous les champs sont optionnels.
+#[derive(Debug, Deserialize)]
+struct OfferEntreprise {
+    /// Nom de l'employeur, base du rattachement faible par nom normalise.
+    #[serde(default)]
+    nom: Option<String>,
+    /// SIRET de l'employeur, base du rattachement fort. Frequemment absent.
+    #[serde(default)]
+    siret: Option<String>,
+}
+
+/// Confiance du rattachement d'une offre a l'entreprise auditee.
+///
+/// Type interne typé plutot qu'une `String` libre, pour fermer la porte aux
+/// fautes de frappe (revue SUG-03). Le champ public
+/// `FranceTravailSignals.match_confidence` reste une `Option<String>` et sera
+/// rempli via `as_str().to_string()` au cablage (T-07-07).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // cable par offers_for en T-07-07
+enum MatchConfidence {
+    /// Rattachement fort : le SIRET de l'offre porte le SIREN de l'entreprise.
+    Siret,
+    /// Rattachement faible : seuls les noms normalises concordent.
+    Name,
+}
+
+impl MatchConfidence {
+    /// Rend la valeur stable attendue dans le blob JSON : "siret" ou "name".
+    #[allow(dead_code)] // cable par offers_for en T-07-07
+    fn as_str(&self) -> &'static str {
+        match self {
+            MatchConfidence::Siret => "siret",
+            MatchConfidence::Name => "name",
+        }
+    }
+}
+
+/// Formes juridiques retirees du nom avant comparaison, en mots entiers.
+///
+/// On ne supprime jamais une sous-chaine au milieu d'un mot (ex : le "sa" de
+/// "salon" est preserve), la comparaison se faisant token par token.
+const LEGAL_FORMS: &[&str] = &["sas", "sasu", "sarl", "sa", "sci", "eurl"];
+
+/// Normalise une raison sociale pour comparer deux noms d'entreprise.
+///
+/// Met en minuscules, retire les accents FR courants, supprime la ponctuation
+/// parasite, retire les formes juridiques (SAS, SASU, SARL, SA, SCI, EURL) en
+/// tant que mots entiers, et normalise les espaces multiples. Le resultat est
+/// trim et separe par des espaces simples.
+///
+/// ```ignore
+/// assert_eq!(normalize_name("Lunatech SAS"), normalize_name("LUNATECH"));
+/// ```
+/// Retire les accents FR courants d'une chaine, sans toucher a la casse.
+///
+/// Table unique partagee par `normalize_name` et le matching de mots-cles, pour
+/// ne pas dupliquer la correspondance accent vers lettre de base. Les caracteres
+/// non accentues sont laisses inchanges.
+fn deaccent(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'à' | 'â' | 'ä' => 'a',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            other => other,
+        })
+        .collect()
+}
+
+fn normalize_name(raw: &str) -> String {
+    // Minuscules + retrait des accents FR courants (meme table que deaccent).
+    let lowered = deaccent(&raw.to_lowercase());
+
+    // La ponctuation devient un separateur : on tokenise sur tout ce qui n'est
+    // ni alphanumerique ni espace, ce qui absorbe aussi les espaces multiples.
+    lowered
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .filter(|token| !LEGAL_FORMS.contains(token))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Rattache les offres a l'entreprise auditee par SIRET puis par nom normalise.
+///
+/// Pour chaque offre : match FORT si `entreprise.siret` est present et que ses
+/// 9 premiers caracteres egalent `siren` ; sinon match FAIBLE si
+/// `normalize_name(entreprise.nom) == normalize_name(company_name)` ; sinon
+/// l'offre est ignoree. Toute absence (entreprise, nom, siret) est geree sans
+/// panique.
+///
+/// Confiance globale : la presence d'au moins un match par SIRET prime, la
+/// confiance est alors `Siret` (plan, section "Flux principal"). S'il n'y a que
+/// des matchs par nom, la confiance est `Name`. Sans aucune offre rattachee, on
+/// retourne `(vec![], None)`. Les offres sont empruntees pour eviter des clones.
+#[allow(dead_code)] // cable par offers_for en T-07-07
+fn attach_to_company<'a>(
+    offers: &'a [Offer],
+    siren: &str,
+    company_name: &str,
+) -> (Vec<&'a Offer>, Option<MatchConfidence>) {
+    let target_name = normalize_name(company_name);
+
+    let mut matched: Vec<&Offer> = Vec::new();
+    let mut has_siret_match = false;
+
+    for offer in offers {
+        let Some(entreprise) = offer.entreprise.as_ref() else {
+            continue;
+        };
+
+        // Match fort par SIRET : get(..9) gere proprement un siret plus court.
+        let siret_match = entreprise
+            .siret
+            .as_deref()
+            .and_then(|s| s.get(..9))
+            .is_some_and(|prefix| prefix == siren);
+
+        if siret_match {
+            matched.push(offer);
+            has_siret_match = true;
+            continue;
+        }
+
+        // Match faible par nom normalise. Un nom cible vide (raison sociale
+        // reduite a une forme juridique apres normalisation) est ecarte : sinon
+        // toute offre dont le nom se normalise aussi en chaine vide serait
+        // rattachee a tort, ce qui inventerait un signal que la spec proscrit.
+        let name_match = !target_name.is_empty()
+            && entreprise
+                .nom
+                .as_deref()
+                .is_some_and(|nom| normalize_name(nom) == target_name);
+
+        if name_match {
+            matched.push(offer);
+        }
+    }
+
+    if matched.is_empty() {
+        return (matched, None);
+    }
+
+    let confidence = if has_siret_match {
+        MatchConfidence::Siret
+    } else {
+        MatchConfidence::Name
+    };
+
+    (matched, Some(confidence))
+}
+
+/// Timeout applique a l'appel de recherche d'offres (convention CLAUDE.md : 3 secondes).
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Fenetre de pagination demandee : les 150 premieres offres (base zero).
+///
+/// Le maximum autorise par l'API est 150 resultats par requete (note de recherche,
+/// section "Parametres de query").
+const SEARCH_RANGE: &str = "0-149";
+
+/// Extrait le volume total d'offres du header `Content-Range`.
+///
+/// Le header a la forme `offres 0-149/300749` : le nombre apres le `/` est le
+/// total fiable (note de recherche, section "Pagination et code HTTP 206").
+/// Fonction pure isolee pour etre testable sans reseau. Retourne `None` si le
+/// format est inattendu, sans jamais paniquer.
+fn parse_content_range_total(header_value: &str) -> Option<u32> {
+    header_value.rsplit('/').next()?.trim().parse::<u32>().ok()
+}
+
+/// Recherche les offres d'emploi correspondant a un nom d'entreprise.
+///
+/// GET vers le host data `/partenaire/offresdemploi/v2/offres/search`, avec
+/// `motsCles` et `range`, et le jeton Bearer en en-tete. Timeout de 3 secondes.
+/// Les statuts 200 et 206 (Partial Content) sont traites comme des succes
+/// (note de recherche, section "Pagination et code HTTP 206") ; tout autre
+/// statut remonte une erreur, degradee plus haut en T-07-07.
+///
+/// Le volume total est lu dans le header `Content-Range` (source fiable), avec
+/// repli sur la taille de la liste si le header est absent ou malforme. Le jeton
+/// n'est jamais journalise : seuls le statut HTTP et le nombre de resultats le sont.
+#[allow(dead_code)] // cable par offers_for en T-07-07
+async fn search_offers(
+    http: &reqwest::Client,
+    config: &AppConfig,
+    token: &str,
+    company_name: &str,
+) -> AppResult<(Vec<Offer>, u32)> {
+    let url = format!(
+        "{}/partenaire/offresdemploi/v2/offres/search",
+        config.france_travail_base
+    );
+
+    let resp = http
+        .get(&url)
+        .query(&[("motsCles", company_name), ("range", SEARCH_RANGE)])
+        .header("Authorization", format!("Bearer {}", token))
+        .timeout(SEARCH_TIMEOUT)
+        .send()
+        .await?;
+
+    let status = resp.status();
+    tracing::debug!(status = %status, "France Travail : reponse recherche recue");
+
+    if status != reqwest::StatusCode::OK && status != reqwest::StatusCode::PARTIAL_CONTENT {
+        // Statut non 200/206 : erreur degradee gracieusement plus haut (T-07-07).
+        // On reutilise la variante interne existante, aucune nouvelle variante requise (plan).
+        return Err(crate::error::AppError::Internal(anyhow::anyhow!(
+            "France Travail recherche : statut inattendu {}",
+            status
+        )));
+    }
+
+    // Lire le header AVANT de consommer le corps (resp est consomme par json()).
+    let total_from_header = resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_content_range_total);
+
+    let body: OffersResponse = resp.json().await?;
+    let offers = body.resultats.unwrap_or_default();
+    let total = total_from_header.unwrap_or(offers.len() as u32);
+
+    tracing::debug!(
+        results = offers.len(),
+        total,
+        "France Travail : offres desérialisees"
+    );
+
+    Ok((offers, total))
+}
+
 const AI_KEYWORDS: &[&str] = &[
     "machine learning",
     "deep learning",
@@ -225,10 +491,132 @@ pub async fn offers_for(
     Ok(FranceTravailSignals::default())
 }
 
-#[allow(dead_code)]
-fn count_ai_keywords(description: &str) -> usize {
-    let lower = description.to_lowercase();
-    AI_KEYWORDS.iter().filter(|k| lower.contains(*k)).count()
+/// Normalise un texte d'offre pour le matching par MOTS ENTIERS.
+///
+/// Minuscule + desaccentuation (meme table que `normalize_name`) + tokenisation
+/// sur tout caractere non alphanumerique, puis rejointe par une seule espace et
+/// encadree d'espaces : `" mot1 mot2 ... "`. Cet encadrement permet de tester un
+/// mot-cle via `contains(" keyword ")` sans faux positif de sous-chaine : " rag "
+/// ne matche pas " garage ", et "data" ne matche pas "mandataire", tout en
+/// laissant matcher les mots-cles multi-mots ("machine learning") comme sequence.
+#[allow(dead_code)] // cable par offers_for en T-07-07
+fn normalize_for_matching(text: &str) -> String {
+    let deaccented = deaccent(&text.to_lowercase());
+    let tokens: Vec<&str> = deaccented
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .collect();
+    format!(" {} ", tokens.join(" "))
+}
+
+/// Indique si un texte deja normalise (`normalize_for_matching`) contient le
+/// mot-cle en tant que mot ou sequence de mots entiers.
+///
+/// Le mot-cle est suppose deja en minuscules et sans accent (cas des const
+/// `AI_KEYWORDS` et `DATA_KEYWORDS`). Le test porte sur `" keyword "` encadre.
+#[allow(dead_code)] // cable par offers_for en T-07-07
+fn matches_keyword(normalized_text: &str, keyword: &str) -> bool {
+    normalized_text.contains(&format!(" {} ", keyword))
+}
+
+/// Compte les mots-cles AI presents dans un texte deja normalise, en mots entiers.
+#[allow(dead_code)] // cable par offers_for en T-07-07
+fn count_ai_keywords(normalized_text: &str) -> usize {
+    AI_KEYWORDS
+        .iter()
+        .filter(|k| matches_keyword(normalized_text, k))
+        .count()
+}
+
+/// Mots-cles data-centriques, plus etroits que `AI_KEYWORDS`.
+///
+/// Une offre "data" est une offre dont le texte (intitule + description) contient
+/// au moins un de ces termes. C'est un sous-ensemble orientation data : certains
+/// chevauchent `AI_KEYWORDS` (ex : "data scientist"), donc une offre peut compter
+/// a la fois en data ET en AI. A l'inverse, une offre purement AI sans terme data
+/// (ex : "ml engineer", "computer vision") compte en AI mais pas en data. Distinct
+/// d'`AI_KEYWORDS`, qui n'est jamais modifie.
+const DATA_KEYWORDS: &[&str] = &[
+    "data scientist",
+    "data engineer",
+    "data analyst",
+    "data",
+    "donnees",
+];
+
+/// Indique si un texte deja normalise contient au moins un mot-cle data-centrique.
+///
+/// Matching par mots entiers (via `matches_keyword`) : "data" ne matche donc pas
+/// "mandataire", et "donnees" desaccentue dans le texte matche bien "donnees".
+#[allow(dead_code)] // cable par offers_for en T-07-07
+fn is_data_offer(normalized_text: &str) -> bool {
+    DATA_KEYWORDS
+        .iter()
+        .any(|k| matches_keyword(normalized_text, k))
+}
+
+/// Derive les signaux talent et AI a partir des offres rattachees a l'entreprise.
+///
+/// Retourne le tuple `(matched_offers, ai_offers_count, data_offers_count, keywords_found)`.
+/// Le tuple est prefere a une struct dediee car les quatre valeurs alimentent
+/// directement les champs homonymes de `FranceTravailSignals` au cablage (T-07-07).
+///
+/// Pour chaque offre, le texte d'analyse est `intitule + " " + description` (champs
+/// `Option` traites comme vide si `None`), mis en minuscules :
+/// - `matched_offers` vaut `matched.len()`.
+/// - `ai_offers_count` compte les offres dont le texte matche AU MOINS un mot-cle
+///   d'`AI_KEYWORDS` (signal principal du scoring, semantique inchangee), via
+///   `count_ai_keywords(..) > 0`.
+/// - `data_offers_count` compte les offres "data" au sens de `DATA_KEYWORDS` (notion
+///   plus etroite). On a toujours `data_offers_count <= matched_offers`, et data et AI
+///   peuvent se recouvrir (une offre "data scientist" compte dans les deux).
+/// - `keywords_found` est l'union DEDUPLIQUEE des mots-cles d'`AI_KEYWORDS` reperes a
+///   travers toutes les offres, dans l'ordre d'apparition dans `AI_KEYWORDS`.
+#[allow(dead_code)] // cable par offers_for en T-07-07
+fn derive_signals(matched: &[&Offer]) -> (u32, u32, u32, Vec<String>) {
+    let matched_offers = matched.len() as u32;
+    let mut ai_offers_count = 0u32;
+    let mut data_offers_count = 0u32;
+
+    // Mots-cles AI vus globalement, pour deduire keywords_found en ordre stable.
+    let mut seen = vec![false; AI_KEYWORDS.len()];
+
+    for offer in matched {
+        let intitule = offer.intitule.as_deref().unwrap_or("");
+        let description = offer.description.as_deref().unwrap_or("");
+        // Texte d'analyse normalise une fois (minuscule + desaccentue + mots
+        // entiers encadres d'espaces), partage par les trois mesures pour rester
+        // coherent et eviter tout faux positif de sous-chaine.
+        let text = normalize_for_matching(&format!("{} {}", intitule, description));
+
+        if count_ai_keywords(&text) > 0 {
+            ai_offers_count += 1;
+        }
+        if is_data_offer(&text) {
+            data_offers_count += 1;
+        }
+
+        for (idx, keyword) in AI_KEYWORDS.iter().enumerate() {
+            if matches_keyword(&text, keyword) {
+                seen[idx] = true;
+            }
+        }
+    }
+
+    // Ordre stable : on parcourt AI_KEYWORDS et on ne garde que les mots-cles vus.
+    let keywords_found = AI_KEYWORDS
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| seen[*idx])
+        .map(|(_, k)| k.to_string())
+        .collect();
+
+    (
+        matched_offers,
+        ai_offers_count,
+        data_offers_count,
+        keywords_found,
+    )
 }
 
 #[cfg(test)]
@@ -433,5 +821,760 @@ mod tests {
         );
         // Avec ttl = 0, le jeton est immediatement traite comme perime par ensure_token.
         assert!(expires_at <= Instant::now());
+    }
+
+    // --- Parsing du header Content-Range (T-07-04) ---
+
+    #[test]
+    fn parse_content_range_total_extrait_le_total() {
+        // Forme nominale documentee : "offres 0-149/300749".
+        assert_eq!(
+            parse_content_range_total("offres 0-149/300749"),
+            Some(300749)
+        );
+    }
+
+    #[test]
+    fn parse_content_range_total_sur_header_vide_ou_malforme_donne_none() {
+        // Aucun de ces cas ne doit paniquer ni renvoyer un total errone.
+        assert_eq!(parse_content_range_total(""), None);
+        assert_eq!(parse_content_range_total("n'importe quoi"), None);
+        assert_eq!(parse_content_range_total("offres 0-149/"), None);
+    }
+
+    #[test]
+    fn parse_content_range_total_zero_est_un_total_legitime() {
+        // "aucune offre" est un resultat valide, distinct du format malforme.
+        // On doit obtenir Some(0), pas None : le total zero porte une information.
+        assert_eq!(parse_content_range_total("offres 0-0/0"), Some(0));
+    }
+
+    #[test]
+    fn parse_content_range_total_au_dela_de_u32_max_donne_none_sans_troncature() {
+        // Point cle : un total qui deborde u32 ne doit jamais etre tronque silencieusement.
+        // Le parse u32 echoue donc proprement sur None, sans panic ni valeur fausse.
+        assert_eq!(
+            parse_content_range_total("offres 0-149/99999999999999"),
+            None
+        );
+        // Juste au-dessus de la borne : u32::MAX + 1 retombe aussi sur None.
+        assert_eq!(parse_content_range_total("offres 0-149/4294967296"), None);
+        // Borne haute exacte : u32::MAX reste accepte (aucun off-by-one cote borne).
+        assert_eq!(
+            parse_content_range_total("offres 0-149/4294967295"),
+            Some(u32::MAX)
+        );
+    }
+
+    #[test]
+    fn parse_content_range_total_refuse_un_total_negatif() {
+        // Un total signe negatif n'a pas de sens et le parse u32 le rejette proprement.
+        assert_eq!(parse_content_range_total("offres 0-149/-5"), None);
+    }
+
+    #[test]
+    fn parse_content_range_total_tolere_les_espaces_autour_du_nombre() {
+        // La fonction applique trim() apres le dernier '/', donc les espaces de
+        // tete et de fin autour du nombre sont absorbes. Test qui acte ce comportement reel.
+        assert_eq!(
+            parse_content_range_total("offres 0-149/ 300749"),
+            Some(300749)
+        );
+        assert_eq!(
+            parse_content_range_total("offres 0-149/300749 "),
+            Some(300749)
+        );
+    }
+
+    #[test]
+    fn parse_content_range_total_multi_slash_prend_le_dernier_segment() {
+        // Comportement observe et deterministe : rsplit('/').next() prend le segment
+        // APRES le dernier '/'. Donc un '/' supplementaire en fin de header change le
+        // segment analyse. Ces tests documentent ce comportement reel, sans panic.
+
+        // Un segment final non numerique (apres un '/' parasite) retombe sur None.
+        assert_eq!(parse_content_range_total("offres 0-149/300749/extra"), None);
+        // Si le dernier segment est numerique, c'est lui qui est lu (et non un autre nombre).
+        assert_eq!(parse_content_range_total("items/12/34"), Some(34));
+        // Header reduit a "/42" : le segment final "42" est lu sans panic.
+        assert_eq!(parse_content_range_total("/42"), Some(42));
+    }
+
+    // --- Desérialisation defensive des offres (T-07-04) ---
+
+    #[test]
+    fn offers_response_deserialise_une_reponse_complete() {
+        let json = r#"{
+            "resultats": [
+                {
+                    "intitule": "Data Scientist H/F",
+                    "description": "Au sein de l equipe data ...",
+                    "entreprise": { "nom": "ACME", "siret": "12345678900012" }
+                }
+            ]
+        }"#;
+        let resp: OffersResponse =
+            serde_json::from_str(json).expect("la reponse complete doit se desérialiser");
+        let offers = resp.resultats.expect("resultats doit etre present");
+        assert_eq!(offers.len(), 1);
+        let offer = &offers[0];
+        assert_eq!(offer.intitule.as_deref(), Some("Data Scientist H/F"));
+        let entreprise = offer.entreprise.as_ref().expect("entreprise presente");
+        assert_eq!(entreprise.nom.as_deref(), Some("ACME"));
+        assert_eq!(entreprise.siret.as_deref(), Some("12345678900012"));
+    }
+
+    #[test]
+    fn offers_response_tolere_les_champs_absents() {
+        // Offre vide et offre sans bloc entreprise : aucun champ suppose present.
+        let json = r#"{"resultats":[{}]}"#;
+        let resp: OffersResponse =
+            serde_json::from_str(json).expect("une offre sans champs doit se desérialiser");
+        let offers = resp.resultats.expect("resultats present");
+        assert_eq!(offers.len(), 1);
+        assert!(offers[0].intitule.is_none());
+        assert!(offers[0].description.is_none());
+        assert!(offers[0].entreprise.is_none());
+    }
+
+    #[test]
+    fn offers_response_sans_cle_resultats_est_geree() {
+        // Corps inattendu sans la cle "resultats" : pas de panic, resultats == None.
+        let resp: OffersResponse =
+            serde_json::from_str("{}").expect("un corps sans resultats doit se desérialiser");
+        assert!(resp.resultats.is_none());
+    }
+
+    #[test]
+    fn offer_entreprise_presente_mais_siret_et_nom_absents() {
+        // Cas frequent cote API : le bloc entreprise existe mais est vide.
+        // Le bloc doit etre Some (present), ses champs internes None, sans panic.
+        let json = r#"{"resultats":[{"entreprise":{}}]}"#;
+        let resp: OffersResponse =
+            serde_json::from_str(json).expect("une entreprise vide doit se desérialiser");
+        let offers = resp.resultats.expect("resultats present");
+        assert_eq!(offers.len(), 1);
+        let entreprise = offers[0]
+            .entreprise
+            .as_ref()
+            .expect("le bloc entreprise present doit etre Some, meme vide");
+        assert!(
+            entreprise.nom.is_none(),
+            "nom absent doit donner None, pas une panic"
+        );
+        assert!(
+            entreprise.siret.is_none(),
+            "siret absent doit donner None, pas une panic"
+        );
+    }
+
+    #[test]
+    fn offer_entreprise_explicitement_null_est_geree() {
+        // entreprise: null distinct d'un bloc vide : le champ optionnel doit etre None.
+        let json = r#"{"resultats":[{"entreprise":null}]}"#;
+        let resp: OffersResponse =
+            serde_json::from_str(json).expect("entreprise null doit se desérialiser");
+        let offers = resp.resultats.expect("resultats present");
+        assert!(offers[0].entreprise.is_none());
+    }
+
+    #[test]
+    fn offer_avec_champ_de_type_inattendu_echoue_proprement() {
+        // intitule attendu en chaine : un nombre est un type incompatible.
+        // serde doit refuser proprement (Err), jamais paniquer ni tronquer.
+        let json = r#"{"resultats":[{"intitule":42}]}"#;
+        let result: Result<OffersResponse, _> = serde_json::from_str(json);
+        assert!(
+            result.is_err(),
+            "un intitule de type non chaine doit etre rejete par serde, sans panic"
+        );
+    }
+
+    #[test]
+    fn offer_avec_entreprise_de_type_inattendu_echoue_proprement() {
+        // entreprise attendu en objet : une chaine est un type incompatible.
+        let json = r#"{"resultats":[{"entreprise":"ACME"}]}"#;
+        let result: Result<OffersResponse, _> = serde_json::from_str(json);
+        assert!(
+            result.is_err(),
+            "un bloc entreprise de type non objet doit etre rejete par serde, sans panic"
+        );
+    }
+
+    // --- Normalisation des noms (T-07-05) ---
+
+    /// Helper de test : fabrique une offre avec nom et siret optionnels.
+    fn offer_with(nom: Option<&str>, siret: Option<&str>) -> Offer {
+        Offer {
+            intitule: None,
+            description: None,
+            entreprise: Some(OfferEntreprise {
+                nom: nom.map(|s| s.to_string()),
+                siret: siret.map(|s| s.to_string()),
+            }),
+        }
+    }
+
+    #[test]
+    fn normalize_name_ignore_la_forme_juridique_et_la_casse() {
+        // "Lunatech SAS" et "LUNATECH" doivent converger vers la meme valeur.
+        assert_eq!(normalize_name("Lunatech SAS"), normalize_name("LUNATECH"));
+        assert_eq!(normalize_name("Lunatech SAS"), "lunatech");
+    }
+
+    #[test]
+    fn normalize_name_retire_les_accents() {
+        assert_eq!(normalize_name("Crédit Agricole"), "credit agricole");
+    }
+
+    #[test]
+    fn normalize_name_retire_sa_en_mot_entier_sans_amputer_salon() {
+        // "SA" en fin de raison sociale est retiree...
+        assert_eq!(normalize_name("Boulangerie SA"), "boulangerie");
+        // ...mais "Salon" ne doit jamais etre ampute en "lon".
+        assert_eq!(normalize_name("Salon de coiffure"), "salon de coiffure");
+    }
+
+    #[test]
+    fn normalize_name_normalise_les_espaces_et_la_ponctuation() {
+        assert_eq!(normalize_name("  Foo,  Bar.  Baz  "), "foo bar baz");
+    }
+
+    // --- Normalisation : cas adverses (T-07-05, renfort) ---
+
+    #[test]
+    fn normalize_name_forme_juridique_seule_donne_vide() {
+        // Une raison sociale reduite a une seule forme juridique n'a plus aucun
+        // token apres filtrage. Comportement reel acte : chaine vide, sans panic.
+        // Consequence metier a noter : deux entreprises nommees "SAS" et "SA" se
+        // normalisent toutes deux en "" et seraient donc rattachables par nom.
+        assert_eq!(normalize_name("SAS"), "");
+        assert_eq!(normalize_name("SA"), "");
+        assert_eq!(normalize_name("EURL"), "");
+    }
+
+    #[test]
+    fn normalize_name_forme_juridique_au_debut_ou_milieu_est_retiree_comme_token() {
+        // La forme juridique est retiree quelle que soit sa position (token par
+        // token), le reste de la raison sociale est integralement preserve.
+        assert_eq!(
+            normalize_name("SARL Boulangerie Martin"),
+            "boulangerie martin"
+        );
+        assert_eq!(
+            normalize_name("Boulangerie SARL Martin"),
+            "boulangerie martin"
+        );
+        assert_eq!(normalize_name("SAS Lunatech"), "lunatech");
+    }
+
+    #[test]
+    fn normalize_name_chaine_vide_et_ponctuation_pure_donnent_vide() {
+        // Aucun token alphanumerique : resultat vide, jamais de panic.
+        assert_eq!(normalize_name(""), "");
+        assert_eq!(normalize_name("---"), "");
+        assert_eq!(normalize_name("!!!"), "");
+        assert_eq!(normalize_name("   "), "");
+    }
+
+    #[test]
+    fn normalize_name_accents_en_majuscules_sont_geres() {
+        // Les accents en majuscules passent d'abord par to_lowercase (E majuscule
+        // accentue devient minuscule accentue), puis la table d'accents les retire.
+        // Comportement reel observe et acte : "ELECTRICITE" accentue en majuscules
+        // converge vers "electricite" sans accent.
+        assert_eq!(normalize_name("ÉLECTRICITÉ"), "electricite");
+        assert_eq!(normalize_name("CRÉDIT AGRICOLE"), "credit agricole");
+        // Et la convergence majuscule accentue / minuscule sans accent tient.
+        assert_eq!(normalize_name("ÉLECTRICITÉ"), normalize_name("electricite"));
+    }
+
+    #[test]
+    fn normalize_name_forme_juridique_et_casse_convergent() {
+        // Deux raisons sociales ne differant que par la forme juridique et la casse
+        // se normalisent a l'identique, donc deviennent rattachables par nom faible.
+        assert_eq!(
+            normalize_name("Crédit Agricole SA"),
+            normalize_name("credit agricole")
+        );
+        assert_eq!(normalize_name("Crédit Agricole SA"), "credit agricole");
+    }
+
+    // --- Rattachement a l'entreprise (T-07-05) ---
+
+    #[test]
+    fn match_confidence_as_str_rend_les_valeurs_stables() {
+        assert_eq!(MatchConfidence::Siret.as_str(), "siret");
+        assert_eq!(MatchConfidence::Name.as_str(), "name");
+    }
+
+    #[test]
+    fn attach_match_fort_par_siret() {
+        // siret "12345678900012", siren "123456789" -> rattache, confiance Siret.
+        let offers = vec![offer_with(Some("Autre Nom"), Some("12345678900012"))];
+        let (matched, confidence) = attach_to_company(&offers, "123456789", "Lunatech");
+        assert_eq!(matched.len(), 1);
+        assert_eq!(confidence, Some(MatchConfidence::Siret));
+    }
+
+    #[test]
+    fn attach_match_faible_par_nom_si_siret_differe() {
+        // SIRET non concordant mais nom normalise identique -> confiance Name.
+        let offers = vec![offer_with(Some("Lunatech SAS"), Some("99999999900012"))];
+        let (matched, confidence) = attach_to_company(&offers, "123456789", "Lunatech");
+        assert_eq!(matched.len(), 1);
+        assert_eq!(confidence, Some(MatchConfidence::Name));
+    }
+
+    #[test]
+    fn attach_match_faible_par_nom_si_siret_absent() {
+        let offers = vec![offer_with(Some("Lunatech"), None)];
+        let (matched, confidence) = attach_to_company(&offers, "123456789", "Lunatech SAS");
+        assert_eq!(matched.len(), 1);
+        assert_eq!(confidence, Some(MatchConfidence::Name));
+    }
+
+    #[test]
+    fn attach_nom_cible_vide_ne_cree_pas_de_faux_rattachement() {
+        // Nom cible reduit a une forme juridique -> normalise vide. Une offre
+        // dont le nom se normalise aussi en vide ne doit PAS etre rattachee par
+        // nom (pas de SIRET ici), sinon on inventerait un signal.
+        let offers = vec![offer_with(Some("SARL"), None)];
+        let (matched, confidence) = attach_to_company(&offers, "123456789", "SAS");
+        assert!(
+            matched.is_empty(),
+            "un nom cible vide ne doit rattacher aucune offre par nom"
+        );
+        assert_eq!(confidence, None);
+    }
+
+    #[test]
+    fn attach_offre_non_concordante_est_ignoree() {
+        // Ni siret ni nom ne concordent : offre ecartee, aucune confiance.
+        let offers = vec![offer_with(Some("Autre Entreprise"), Some("99999999900012"))];
+        let (matched, confidence) = attach_to_company(&offers, "123456789", "Lunatech");
+        assert!(matched.is_empty());
+        assert_eq!(confidence, None);
+    }
+
+    #[test]
+    fn attach_siret_plus_court_que_neuf_ne_panique_pas() {
+        // get(..9) sur un siret trop court rend None : pas de match fort, pas de panic.
+        let offers = vec![offer_with(Some("Lunatech"), Some("12345"))];
+        let (matched, confidence) = attach_to_company(&offers, "123456789", "Lunatech");
+        // Le match fort echoue mais le nom rattache l'offre en faible.
+        assert_eq!(matched.len(), 1);
+        assert_eq!(confidence, Some(MatchConfidence::Name));
+    }
+
+    #[test]
+    fn attach_entreprise_nom_et_siret_absents_sont_geres() {
+        let offers = vec![
+            Offer {
+                intitule: None,
+                description: None,
+                entreprise: None,
+            },
+            offer_with(None, None),
+        ];
+        let (matched, confidence) = attach_to_company(&offers, "123456789", "Lunatech");
+        assert!(matched.is_empty());
+        assert_eq!(confidence, None);
+    }
+
+    #[test]
+    fn attach_liste_vide_rend_aucun_match() {
+        let offers: Vec<Offer> = Vec::new();
+        let (matched, confidence) = attach_to_company(&offers, "123456789", "Lunatech");
+        assert!(matched.is_empty());
+        assert_eq!(confidence, None);
+    }
+
+    // --- Rattachement : cas adverses sur la borne SIRET (T-07-05, renfort) ---
+
+    #[test]
+    fn attach_siren_off_by_one_n_est_pas_rattache() {
+        // Le siret porte "123456789..." mais on cherche le siren "123456780"
+        // (dernier chiffre du prefixe different). Le prefixe sur 9 caracteres
+        // differe, donc pas de match fort. Le nom differe aussi, donc pas de match
+        // faible. L'offre est ecartee, aucune confiance.
+        let offers = vec![offer_with(Some("Autre Entreprise"), Some("12345678900012"))];
+        let (matched, confidence) = attach_to_company(&offers, "123456780", "Lunatech");
+        assert!(
+            matched.is_empty(),
+            "un siren differant d'un chiffre ne doit pas rattacher l'offre"
+        );
+        assert_eq!(confidence, None);
+    }
+
+    #[test]
+    fn attach_siret_de_neuf_caracteres_egal_au_siren_match_fort() {
+        // Borne exacte de get(..9) : un siret de tout juste 9 caracteres egal au
+        // siren doit produire un match fort (pas d'off-by-one sur la borne haute).
+        let offers = vec![offer_with(Some("Peu importe"), Some("123456789"))];
+        let (matched, confidence) = attach_to_company(&offers, "123456789", "Lunatech");
+        assert_eq!(matched.len(), 1);
+        assert_eq!(confidence, Some(MatchConfidence::Siret));
+    }
+
+    #[test]
+    fn attach_siret_alphanumerique_compare_sur_les_neuf_premiers_caracteres() {
+        // Comportement reel acte : la comparaison porte sur les 9 PREMIERS
+        // caracteres du siret, sans validation numerique. Un siret dont les 9
+        // premiers caracteres egalent le siren matche, meme s'il contient ensuite
+        // des caracteres non numeriques. C'est un point a arbitrer cote produit
+        // (le SIRET reel est purement numerique), documente ici sans correction prod.
+        let offers = vec![offer_with(Some("Peu importe"), Some("123456789AB12"))];
+        let (matched, confidence) = attach_to_company(&offers, "123456789", "Lunatech");
+        assert_eq!(matched.len(), 1);
+        assert_eq!(confidence, Some(MatchConfidence::Siret));
+    }
+
+    #[test]
+    fn attach_melange_siret_nom_et_rien_confiance_globale_siret() {
+        // Trois offres : une matche par SIRET, une par nom, une ne matche pas.
+        // Strategie documentee (plan, "Flux principal") : toutes les offres
+        // rattachees (fort OU faible) sont retenues, la confiance globale est Siret
+        // des qu'au moins un match fort existe. On verifie ce que la fonction
+        // retient reellement : 2 offres retenues, l'intrus ecarte, confiance Siret.
+        let offers = vec![
+            offer_with(Some("Peu importe"), Some("12345678900012")), // SIRET fort
+            offer_with(Some("Lunatech"), Some("99999999900012")),    // nom faible
+            offer_with(Some("Inconnue"), Some("88888888800000")),    // rien
+        ];
+        let (matched, confidence) = attach_to_company(&offers, "123456789", "Lunatech");
+        assert_eq!(
+            matched.len(),
+            2,
+            "les matchs fort et faible sont retenus, l'intrus est ecarte"
+        );
+        assert_eq!(confidence, Some(MatchConfidence::Siret));
+    }
+
+    #[test]
+    fn attach_un_match_fort_prime_sur_les_matchs_faibles() {
+        // Une offre par nom (faible) + une offre par SIRET (fort) : confiance globale Siret.
+        let offers = vec![
+            offer_with(Some("Lunatech"), None),
+            offer_with(Some("Peu importe"), Some("12345678900012")),
+        ];
+        let (matched, confidence) = attach_to_company(&offers, "123456789", "Lunatech");
+        assert_eq!(matched.len(), 2);
+        assert_eq!(confidence, Some(MatchConfidence::Siret));
+    }
+
+    // --- Derivation des signaux (T-07-06) ---
+
+    /// Helper de test : fabrique une offre avec intitule et description optionnels.
+    fn offer_text(intitule: Option<&str>, description: Option<&str>) -> Offer {
+        Offer {
+            intitule: intitule.map(|s| s.to_string()),
+            description: description.map(|s| s.to_string()),
+            entreprise: None,
+        }
+    }
+
+    #[test]
+    fn derive_signals_compte_les_offres_ai_et_le_volume_rattache() {
+        // Trois offres rattachees : deux orientees AI ("data scientist", "machine
+        // learning"/"llm"), une sans aucun mot-cle. matched_offers = taille du jeu.
+        let o1 = offer_text(Some("Data Scientist"), Some("equipe data"));
+        let o2 = offer_text(
+            Some("Ingenieur"),
+            Some("machine learning et llm en production"),
+        );
+        let o3 = offer_text(Some("Comptable"), Some("tenue des comptes"));
+        let matched: Vec<&Offer> = vec![&o1, &o2, &o3];
+
+        let (matched_offers, ai_offers_count, _data, _kw) = derive_signals(&matched);
+
+        assert_eq!(matched_offers, 3);
+        assert_eq!(ai_offers_count, 2);
+    }
+
+    #[test]
+    fn derive_signals_keywords_found_est_deduplique_et_complet() {
+        // Deux offres mentionnant "machine learning" : le mot-cle n'apparait qu'une
+        // fois. Plusieurs mots-cles distincts sont tous listes.
+        let o1 = offer_text(Some("ML"), Some("machine learning avec du nlp"));
+        let o2 = offer_text(Some("ML bis"), Some("encore du machine learning et du llm"));
+        let matched: Vec<&Offer> = vec![&o1, &o2];
+
+        let (_m, _ai, _data, keywords_found) = derive_signals(&matched);
+
+        // Pas de doublon de "machine learning".
+        assert_eq!(
+            keywords_found
+                .iter()
+                .filter(|k| k.as_str() == "machine learning")
+                .count(),
+            1
+        );
+        // Tous les mots-cles distincts sont presents.
+        assert!(keywords_found.contains(&"machine learning".to_string()));
+        assert!(keywords_found.contains(&"nlp".to_string()));
+        assert!(keywords_found.contains(&"llm".to_string()));
+        // Ordre stable : ordre d'apparition dans AI_KEYWORDS (machine learning avant nlp/llm).
+        let pos_ml = keywords_found
+            .iter()
+            .position(|k| k == "machine learning")
+            .unwrap();
+        let pos_nlp = keywords_found.iter().position(|k| k == "nlp").unwrap();
+        assert!(pos_ml < pos_nlp);
+    }
+
+    #[test]
+    fn derive_signals_offre_sans_intitule_ni_description_ne_compte_pas() {
+        // Champs None : texte vide, aucune categorie, aucune panic.
+        let o1 = offer_text(None, None);
+        let matched: Vec<&Offer> = vec![&o1];
+
+        let (matched_offers, ai_offers_count, data_offers_count, keywords_found) =
+            derive_signals(&matched);
+
+        assert_eq!(matched_offers, 1);
+        assert_eq!(ai_offers_count, 0);
+        assert_eq!(data_offers_count, 0);
+        assert!(keywords_found.is_empty());
+    }
+
+    #[test]
+    fn derive_signals_data_et_ai_se_recouvrent_selon_les_mots_cles() {
+        // "data scientist" compte en data ET en AI (mot-cle commun aux deux listes).
+        // "ml engineer" compte en AI mais pas en data (aucun terme data-centrique).
+        let data_sci = offer_text(Some("Data Scientist"), Some("modeles predictifs"));
+        let ml_eng = offer_text(Some("ML Engineer"), Some("mise en production de modeles"));
+        let matched: Vec<&Offer> = vec![&data_sci, &ml_eng];
+
+        let (matched_offers, ai_offers_count, data_offers_count, _kw) = derive_signals(&matched);
+
+        assert_eq!(matched_offers, 2);
+        assert_eq!(ai_offers_count, 2);
+        // Seule l'offre data scientist est data-centrique.
+        assert_eq!(data_offers_count, 1);
+        // Coherence documentee : data_offers_count <= matched_offers.
+        assert!(data_offers_count <= matched_offers);
+    }
+
+    #[test]
+    fn derive_signals_liste_vide_rend_tout_a_zero() {
+        let matched: Vec<&Offer> = Vec::new();
+        let (matched_offers, ai_offers_count, data_offers_count, keywords_found) =
+            derive_signals(&matched);
+
+        assert_eq!(matched_offers, 0);
+        assert_eq!(ai_offers_count, 0);
+        assert_eq!(data_offers_count, 0);
+        assert_eq!(keywords_found, Vec::<String>::new());
+    }
+
+    // --- Derivation des signaux : sous-chaines, casse, accents (T-07-06, renfort) ---
+
+    #[test]
+    fn derive_signals_data_sur_mot_contenant_data_n_est_plus_compte() {
+        // Correctif applique : le matching porte desormais sur des MOTS ENTIERS, donc
+        // "data" ne matche plus en sous-chaine de "mandataire" (man-DATA-ire). Une
+        // offre de mandataire immobilier, sans vrai terme data ni AI, n'est donc plus
+        // comptee data : plus de faux positif (la spec proscrit tout signal invente).
+        let o1 = offer_text(
+            Some("Mandataire immobilier"),
+            Some("Vous gerez un portefeuille de biens, aucune competence technique requise"),
+        );
+        let matched: Vec<&Offer> = vec![&o1];
+
+        let (matched_offers, ai_offers_count, data_offers_count, _kw) = derive_signals(&matched);
+
+        assert_eq!(matched_offers, 1);
+        // Aucun vrai terme AI : pas de faux positif cote AI.
+        assert_eq!(ai_offers_count, 0);
+        // Plus de faux positif : "data" n'est pas un mot entier de "mandataire".
+        assert_eq!(
+            data_offers_count, 0,
+            "'data' en sous-chaine de 'mandataire' ne doit plus compter (matching par mots entiers)"
+        );
+    }
+
+    #[test]
+    fn derive_signals_texte_neutre_sans_sous_chaine_data_n_est_pas_compte() {
+        // Contre-point du test precedent : une offre tout aussi neutre mais dont
+        // AUCUN mot ne contient la sous-chaine "data" n'est PAS comptee en data.
+        // Cela isole la cause du faux positif (la sous-chaine, pas le caractere
+        // "neutre" de l'offre) et garantit que le matching n'est pas globalement casse.
+        let o1 = offer_text(
+            Some("Candidature spontanee comptabilite"),
+            Some("Tenue des comptes, sans aucune mission technique"),
+        );
+        let matched: Vec<&Offer> = vec![&o1];
+
+        let (_m, ai_offers_count, data_offers_count, keywords_found) = derive_signals(&matched);
+
+        assert_eq!(ai_offers_count, 0);
+        assert_eq!(
+            data_offers_count, 0,
+            "aucune sous-chaine data/donnees ici : l'offre ne doit pas etre data"
+        );
+        assert!(keywords_found.is_empty());
+    }
+
+    #[test]
+    fn derive_signals_ai_rag_en_sous_chaine_n_est_plus_compte() {
+        // Correctif applique : "rag" (Retrieval Augmented Generation) n'est plus
+        // matche en sous-chaine de mots FR courants (ga-RAG-e, o-RAG-e, f-RAG-ile).
+        // Une offre de garagiste, sans aucun lien avec l'AI, n'est donc plus comptee
+        // AI et "rag" ne remonte plus dans keywords_found : plus de signal Talent gonfle.
+        let o1 = offer_text(
+            Some("Mecanicien garage automobile"),
+            Some("Entretien de vehicules, travail fragile par temps d orage"),
+        );
+        let matched: Vec<&Offer> = vec![&o1];
+
+        let (matched_offers, ai_offers_count, _data, keywords_found) = derive_signals(&matched);
+
+        assert_eq!(matched_offers, 1);
+        // Plus de faux positif : "rag" n'est un mot entier ni de garage, ni d'orage, ni de fragile.
+        assert_eq!(
+            ai_offers_count, 0,
+            "'rag' en sous-chaine ne doit plus compter AI (matching par mots entiers)"
+        );
+        assert!(
+            !keywords_found.contains(&"rag".to_string()),
+            "le faux positif 'rag' ne doit plus remonter dans keywords_found"
+        );
+        assert!(keywords_found.is_empty());
+    }
+
+    #[test]
+    fn derive_signals_accents_sur_donnees_sont_desormais_comptes() {
+        // Correctif applique : le texte d'analyse est desormais desaccentue (meme
+        // table que normalize_name) avant le matching. Une offre ecrite "données"
+        // avec accent est donc reconnue par le mot-cle "donnees" sans accent, comme
+        // sa variante sans accent : le faux negatif est corrige.
+        let accentue = offer_text(
+            Some("Ingénieur données"),
+            Some("traitement de données métier"),
+        );
+        let sans_accent = offer_text(
+            Some("Ingenieur donnees"),
+            Some("traitement de donnees metier"),
+        );
+
+        let (_m1, _ai1, data_accentue, _kw1) = derive_signals(&[&accentue]);
+        let (_m2, _ai2, data_sans_accent, _kw2) = derive_signals(&[&sans_accent]);
+
+        // L'accent ne fait plus echouer le match : "données" est compte data.
+        assert_eq!(
+            data_accentue, 1,
+            "'données' accentue doit etre reconnu apres desaccentuation du texte d'analyse"
+        );
+        // La variante sans accent reste comptee : les deux convergent desormais.
+        assert_eq!(
+            data_sans_accent, 1,
+            "la variante sans accent reste comptee data, comme la variante accentuee"
+        );
+    }
+
+    #[test]
+    fn derive_signals_garde_fou_mots_entiers_et_accents() {
+        // Garde-fou explicite du correctif T-07-06 (matching par mots entiers +
+        // desaccentuation), regroupant les quatre cas critiques :
+        // - "garage" ne doit pas compter AI (pas de "rag" en sous-chaine),
+        // - "mandataire" ne doit pas compter data (pas de "data" en sous-chaine),
+        // - "Data Scientist" doit bien compter data ET AI (mot entier / sequence),
+        // - "Ingenieur données" accentue doit bien compter data (desaccentuation).
+        let garage = offer_text(Some("Garagiste"), Some("travail au garage"));
+        let mandataire = offer_text(Some("Mandataire"), Some("gestion de mandats"));
+        let data_sci = offer_text(Some("Data Scientist"), None);
+        let donnees = offer_text(Some("Ingénieur données"), None);
+
+        let (_m1, ai_garage, data_garage, kw_garage) = derive_signals(&[&garage]);
+        assert_eq!(ai_garage, 0, "'garage' ne doit pas compter AI");
+        assert_eq!(data_garage, 0);
+        assert!(kw_garage.is_empty());
+
+        let (_m2, ai_mandataire, data_mandataire, _kw2) = derive_signals(&[&mandataire]);
+        assert_eq!(ai_mandataire, 0);
+        assert_eq!(data_mandataire, 0, "'mandataire' ne doit pas compter data");
+
+        let (_m3, ai_data_sci, data_data_sci, kw_data_sci) = derive_signals(&[&data_sci]);
+        assert_eq!(ai_data_sci, 1, "'data scientist' doit compter AI");
+        assert_eq!(data_data_sci, 1, "'data scientist' doit compter data");
+        assert!(kw_data_sci.contains(&"data scientist".to_string()));
+
+        let (_m4, _ai4, data_donnees, _kw4) = derive_signals(&[&donnees]);
+        assert_eq!(
+            data_donnees, 1,
+            "'données' accentue doit compter data apres desaccentuation"
+        );
+    }
+
+    #[test]
+    fn derive_signals_casse_majuscule_dans_intitule_est_comptee() {
+        // Comportement attendu et confirme : le texte passe par to_lowercase avant
+        // match, donc un intitule en casse mixte "Data Scientist" est bien reconnu
+        // (data ET ai), sans dependre de la casse de l'entree.
+        let o1 = offer_text(Some("DATA SCIENTIST H/F"), None);
+        let matched: Vec<&Offer> = vec![&o1];
+
+        let (_m, ai_offers_count, data_offers_count, keywords_found) = derive_signals(&matched);
+
+        assert_eq!(ai_offers_count, 1);
+        assert_eq!(data_offers_count, 1);
+        assert!(keywords_found.contains(&"data scientist".to_string()));
+    }
+
+    #[test]
+    fn derive_signals_mot_cle_uniquement_dans_intitule_compte() {
+        // Le texte d'analyse est intitule + " " + description. Un mot-cle present
+        // uniquement dans l'intitule (description None) doit compter.
+        let o1 = offer_text(Some("Machine Learning Engineer"), None);
+        let matched: Vec<&Offer> = vec![&o1];
+
+        let (_m, ai_offers_count, _data, keywords_found) = derive_signals(&matched);
+
+        assert_eq!(ai_offers_count, 1);
+        assert!(keywords_found.contains(&"machine learning".to_string()));
+    }
+
+    #[test]
+    fn derive_signals_mot_cle_uniquement_dans_description_compte() {
+        // Symetrique : intitule None, mot-cle present uniquement dans la description.
+        let o1 = offer_text(
+            None,
+            Some("Vous travaillerez sur des projets de deep learning"),
+        );
+        let matched: Vec<&Offer> = vec![&o1];
+
+        let (_m, ai_offers_count, _data, keywords_found) = derive_signals(&matched);
+
+        assert_eq!(ai_offers_count, 1);
+        assert!(keywords_found.contains(&"deep learning".to_string()));
+    }
+
+    #[test]
+    fn derive_signals_keywords_found_ordre_stable_quel_que_soit_l_ordre_des_offres() {
+        // Invariant d'ordre : keywords_found suit l'ordre d'AI_KEYWORDS, pas l'ordre
+        // d'apparition dans les offres. On insere volontairement les mots-cles dans
+        // un ordre INVERSE de AI_KEYWORDS a travers deux offres, et on verifie que la
+        // sortie reste triee selon AI_KEYWORDS, sans doublon.
+        // Ordre dans AI_KEYWORDS : machine learning(0) < llm(6) < nlp(10) < computer vision(11).
+        let o1 = offer_text(Some("computer vision et nlp"), None);
+        let o2 = offer_text(Some("llm et machine learning"), None);
+        let matched: Vec<&Offer> = vec![&o1, &o2];
+
+        let (_m, _ai, _data, keywords_found) = derive_signals(&matched);
+
+        // Ordre attendu = ordre d'AI_KEYWORDS, peu importe l'ordre d'insertion.
+        assert_eq!(
+            keywords_found,
+            vec![
+                "machine learning".to_string(),
+                "llm".to_string(),
+                "nlp".to_string(),
+                "computer vision".to_string(),
+            ]
+        );
+        // Determinisme : un second appel sur le meme jeu rend la meme sortie.
+        let (_m2, _ai2, _data2, keywords_found_bis) = derive_signals(&matched);
+        assert_eq!(keywords_found, keywords_found_bis);
     }
 }

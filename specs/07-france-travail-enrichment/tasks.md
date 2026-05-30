@@ -81,7 +81,7 @@ Ordre global : types, puis config et etat partage, puis OAuth, recherche, rattac
 **Critere d'acceptation** : tests unitaires verts sur un jeu d'offres en memoire : comptes AI et data corrects, `keywords_found` deduplique, respect des `AI_KEYWORDS`.
 **Effort estime** : ~40 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
