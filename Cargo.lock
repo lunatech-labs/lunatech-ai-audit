@@ -1880,6 +1880,7 @@ dependencies = [
  "askama_axum",
  "axum",
  "chrono",
+ "comemo",
  "dotenvy",
  "plotters",
  "reqwest",

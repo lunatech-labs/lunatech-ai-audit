@@ -45,7 +45,7 @@ L'ordre ci-dessous est exécutable : chaque tâche ne dépend que de tâches sit
 **Critère d'acceptation** : `cargo build` passe ; un test instancie `LunatechWorld` avec une source Typst minimale (`= Titre`) et vérifie que `library()`, `book()` et `main()` sont résolus sans panic ; un chemin de fichier inconnu retourne une erreur, pas un panic.
 **Effort estimé** : ~60 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

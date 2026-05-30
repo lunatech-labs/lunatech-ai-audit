@@ -137,10 +137,7 @@ mod tests {
                 !family.is_empty(),
                 "la famille de fonte ne doit pas etre vide"
             );
-            assert_eq!(
-                family, "Inter",
-                "famille attendue Inter, obtenu {family}"
-            );
+            assert_eq!(family, "Inter", "famille attendue Inter, obtenu {family}");
         }
     }
 

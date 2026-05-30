@@ -42,6 +42,8 @@ scraper = "0.19"
 # PDF report generation (Typst-based, best quality)
 typst = "0.11"
 typst-pdf = "0.11"
+# Conteneur prehache de Typst, requis pour nommer le type de retour de World::library/book.
+comemo = "0.4"
 
 # Charts in PDF (we will render SVG charts then embed)
 plotters = { version = "0.3", default-features = false, features = ["svg_backend", "line_series", "histogram"] }
