@@ -1,8 +1,7 @@
 // sections/cover.typ
-// Page de couverture (AC 3) : titre "Audit AI-Readiness", nom de societe, siren,
-// date de l'audit, et un emplacement de logo (placeholder en attendant le vrai
-// logo, T-01-12). Si l'audit est partiel, le bandeau y figure. Textes FR, sans
-// em dash ni emoji.
+// Page de couverture (AC 3) : logo Lunatech, titre "Audit AI-Readiness", nom de
+// societe, siren, date de l'audit. Si l'audit est partiel, le bandeau y figure.
+// Textes FR, sans em dash ni emoji.
 
 #import "/theme.typ": *
 #import "/components.typ": *
@@ -10,14 +9,11 @@
 // Couverture. `data` est l'objet decode depuis sys.inputs ; `brand` est la
 // couleur de marque deja convertie en couleur Typst par report.typ.
 #let cover(data, brand) = {
-  // Emplacement de logo : placeholder textuel stylise (le logo reel viendra en
-  // T-01-12 via with_virtual_file). Boite arrondie au nom Lunatech.
-  box(
-    fill: brand,
-    inset: (x: 14pt, y: 8pt),
-    radius: 6pt,
-    text(size: size-h2, weight: "bold", fill: white, data.branding.company_name),
-  )
+  // Logo Lunatech embarque comme fichier virtuel (/assets/lunatech-logo.svg)
+  // par le World (with_report_templates). Aujourd'hui un placeholder sobre, il
+  // sera remplace par le logo officiel sans changer ce chemin. image() lit le
+  // fichier via World::file en Typst 0.11.
+  image("/assets/lunatech-logo.svg", width: 150pt)
 
   v(60pt)
 

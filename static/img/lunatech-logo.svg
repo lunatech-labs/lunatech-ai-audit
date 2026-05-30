@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 64" width="240" height="64" role="img" aria-label="Lunatech">
+  <!-- Placeholder de marque Lunatech (T-01-12). Wordmark sobre aux couleurs
+       Lunatech (primaire #0B5FFF). A remplacer par le logo officiel sans changer
+       le chemin virtuel /assets/lunatech-logo.svg ni le cablage du World. Fond
+       transparent, sans em dash ni emoji. -->
+  <rect x="6" y="14" width="36" height="36" rx="9" fill="#0B5FFF"/>
+  <rect x="18" y="22" width="6" height="20" rx="3" fill="#FFFFFF"/>
+  <rect x="18" y="36" width="18" height="6" rx="3" fill="#FFD43B"/>
+  <text x="56" y="42" font-family="Helvetica, Arial, sans-serif" font-size="30" font-weight="700" fill="#0B5FFF">Lunatech</text>
+</svg>

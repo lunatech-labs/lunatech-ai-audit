@@ -153,7 +153,7 @@ L'ordre ci-dessous est exécutable : chaque tâche ne dépend que de tâches sit
 **Critère d'acceptation** : la page de couverture du PDF affiche le logo Lunatech (ou le placeholder) avec nom d'entreprise, SIREN, date et titre "Audit AI-Readiness" (AC 3).
 **Effort estimé** : ~30 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

@@ -117,6 +117,22 @@ pub const REPORT_TEMPLATE_SOURCES: &[(&str, &str)] = &[
     ),
 ];
 
+/// Fichiers d'assets binaires du rapport (logos, images), embarques via
+/// `include_str!` et indexes par leur chemin virtuel absolu.
+///
+/// Source de verite UNIQUE des chemins virtuels d'assets : `with_report_templates`
+/// les enregistre via `with_virtual_file`, et les templates `.typ` les referencent
+/// via les memes chemins (`image("/assets/lunatech-logo.svg", ...)`). Toute
+/// evolution d'un chemin se fait ici seulement.
+///
+/// Le logo Lunatech est aujourd'hui un placeholder sobre aux couleurs de marque ;
+/// son remplacement par le logo officiel ne changera ni ce chemin virtuel ni le
+/// cablage du World.
+pub const REPORT_ASSET_FILES: &[(&str, &str)] = &[(
+    "/assets/lunatech-logo.svg",
+    include_str!("../../static/img/lunatech-logo.svg"),
+)];
+
 /// World Typst en memoire, totalement sandboxe.
 ///
 /// La source principale est le contenu de `report.typ`, exposee via un
@@ -199,11 +215,15 @@ impl LunatechWorld {
 
     /// Enregistre tous les templates du rapport (theme, composants, 7 sections)
     /// aux chemins virtuels attendus par `report.typ`, depuis la source de
-    /// verite [`REPORT_TEMPLATE_SOURCES`]. A utiliser conjointement avec
-    /// `LunatechWorld::new(REPORT_MAIN_TYP.to_string())` et `with_inputs`.
+    /// verite [`REPORT_TEMPLATE_SOURCES`], ainsi que les assets binaires
+    /// (logo Lunatech) depuis [`REPORT_ASSET_FILES`]. A utiliser conjointement
+    /// avec `LunatechWorld::new(REPORT_MAIN_TYP.to_string())` et `with_inputs`.
     pub fn with_report_templates(mut self) -> Self {
         for (path, content) in REPORT_TEMPLATE_SOURCES {
             self = self.with_virtual_source(path, (*content).to_string());
+        }
+        for (path, content) in REPORT_ASSET_FILES {
+            self = self.with_virtual_file(path, content.as_bytes().to_vec());
         }
         self
     }
@@ -791,6 +811,74 @@ mod tests {
         assert!(
             (8..=12).contains(&pages),
             "le rapport doit faire 8 a 12 pages A4 (AC 2), obtenu {pages}"
+        );
+    }
+
+    // T-01-12 : with_report_templates enregistre le logo Lunatech comme fichier
+    // virtuel au chemin /assets/lunatech-logo.svg, exactement celui que cover.typ
+    // passe a image(). Si le chemin divergeait, image() echouerait en compilation
+    // sur "file not found" ; ce test verrouille la correspondance octet pour octet.
+    #[test]
+    fn le_logo_est_enregistre_au_chemin_attendu_par_la_couverture() {
+        let world = LunatechWorld::new(REPORT_MAIN_TYP.to_string()).with_report_templates();
+        let logo_id = FileId::new(None, VirtualPath::new("/assets/lunatech-logo.svg"));
+        let bytes = world
+            .file(logo_id)
+            .expect("le logo doit etre servi comme fichier virtuel");
+        assert!(!bytes.is_empty(), "le logo embarque ne doit pas etre vide");
+        assert_eq!(
+            bytes.as_ref(),
+            REPORT_ASSET_FILES[0].1.as_bytes(),
+            "les octets servis doivent etre ceux du SVG embarque"
+        );
+        // cover.typ doit referencer ce chemin exact.
+        let cover = include_str!("../../templates/report/sections/cover.typ");
+        assert!(
+            cover.contains("image(\"/assets/lunatech-logo.svg\""),
+            "cover.typ doit inserer le logo au chemin virtuel enregistre"
+        );
+    }
+
+    // T-01-12 : le SVG du logo et cover.typ respectent la regle Lunatech (aucun
+    // em dash U+2014).
+    #[test]
+    fn le_logo_svg_et_la_couverture_sont_sans_em_dash() {
+        let svg = include_str!("../../static/img/lunatech-logo.svg");
+        let cover = include_str!("../../templates/report/sections/cover.typ");
+        assert!(
+            !svg.contains('\u{2014}'),
+            "le logo SVG ne doit pas contenir d'em dash"
+        );
+        assert!(
+            !cover.contains('\u{2014}'),
+            "cover.typ ne doit pas contenir d'em dash"
+        );
+    }
+
+    // T-01-12 : le rapport complet compile toujours avec le logo image en
+    // couverture et le document contient au moins une image de plus que les deux
+    // SVG de la section dimensions (radar + barres + logo = au moins 3 images).
+    #[test]
+    fn le_rapport_complet_integre_le_logo_de_couverture() {
+        let data = ReportData::build(
+            &config_test(),
+            &assessment_complet(),
+            &score_test(),
+            &recs_test(),
+            Some(&dims_test()),
+        )
+        .expect("build ReportData complet");
+
+        let document = compile_document(&data);
+        let pages = document.pages.len();
+        assert!(
+            (8..=12).contains(&pages),
+            "le rapport avec logo doit rester dans 8 a 12 pages (AC 2), obtenu {pages}"
+        );
+        let images = nombre_images(&document);
+        assert!(
+            images >= 3,
+            "avec le logo de couverture, on attend au moins 3 images (radar, barres, logo), obtenu {images}"
         );
     }
 
