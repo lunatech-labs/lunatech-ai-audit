@@ -5,6 +5,7 @@
 
 use crate::{
     error::{AppError, AppResult},
+    models::{assessment::Assessment, company_profile::CompanyProfile},
     AppState,
 };
 use askama::Template;
@@ -23,6 +24,129 @@ pub struct StepTemplate {
     pub progress_pct: u8,
     pub company_name: String,
     pub primary_color: String,
+    /// Profil entreprise consolide, renseigne uniquement a l'etape de
+    /// confirmation (`step == 1`), sinon `None`. Alimente l'encart profil.
+    pub profile: Option<CompanyProfile>,
+    /// Login d'une organisation GitHub publique, signal secondaire de l'encart
+    /// de confirmation. `None` hors confirmation ou si absent de l'enrichment.
+    pub github_org: Option<String>,
+    /// URL d'un site web detecte, signal secondaire de l'encart de
+    /// confirmation. `None` hors confirmation ou si absent de l'enrichment.
+    pub website_url: Option<String>,
+    /// Option de la question de taille (`q1_size`) a pre-selectionner. `None`
+    /// hors confirmation ou si la taille est inconnue (aucune pre-selection).
+    pub prefilled_size: Option<String>,
+}
+
+/// Signaux secondaires propres a l'encart de confirmation, lus depuis le blob
+/// enrichment. Volontairement hors de `CompanyProfile` (contrat partage avec le
+/// rapport, borne aux faits entreprise communs). Faits en lecture seule, jamais
+/// d'I/O.
+struct QuestionnaireSignals {
+    /// Login d'une organisation GitHub publique, `None` si absent.
+    github_org: Option<String>,
+    /// URL d'un site web detecte, `None` si absent.
+    website_url: Option<String>,
+}
+
+/// Lit les deux signaux secondaires du questionnaire depuis le blob enrichment.
+///
+/// Lecture defensive en miroir de `company_profile::derive` : `Value::get` puis
+/// `as_str`, jamais de `unwrap` ni de `from_value`. Cle absente, `null`, chaine
+/// vide (apres trim) ou type inattendu retombe en `None`, sans panic. N'expose
+/// que `github.org_login` et `website.url` : pas de langages, repos ou tech, qui
+/// sont des signaux de scoring et non des faits a confirmer.
+fn read_signals(enrichment: &Value) -> QuestionnaireSignals {
+    QuestionnaireSignals {
+        github_org: read_nested_str(enrichment, "github", "org_login"),
+        website_url: read_nested_str(enrichment, "website", "url"),
+    }
+}
+
+/// Lit une chaine non vide a `enrichment.<section>.<field>`, sinon `None`.
+///
+/// La valeur est nettoyee (`trim`) : une chaine vide apres trim retombe en
+/// `None`. Toute structure inattendue (section scalaire, champ absent, type non
+/// chaine, blob scalaire) retombe en `None` sans panic.
+fn read_nested_str(enrichment: &Value, section: &str, field: &str) -> Option<String> {
+    let raw = enrichment.get(section)?.get(field)?.as_str()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Convertit un code de tranche d'effectif INSEE simplifie en l'option de la
+/// question de taille du formulaire (`q1_size`). `None` si inconnu, absent ou
+/// vide (graceful degradation : aucune option pre-selectionnee).
+///
+/// Note sur l'ETI : la definition INSEE de l'entreprise de taille intermediaire
+/// couvre 250 a 4999 salaries, ce qui chevauche deux options du formulaire
+/// (`250-999` et `1000-4999`). Faute d'effectif precis dans le code de tranche
+/// simplifie, on retient `250-999` comme defaut conservateur ; l'utilisateur
+/// garde la main pour corriger.
+fn size_bucket_to_option(bucket: &str) -> Option<&'static str> {
+    match bucket {
+        "TPE" => Some("<10"),
+        "PE" => Some("10-49"),
+        "ME" => Some("50-249"),
+        // ETI : 250 a 4999 salaries (INSEE), palier bas conservateur.
+        "ETI" => Some("250-999"),
+        "GE" => Some("5000+"),
+        _ => None,
+    }
+}
+
+/// Resout le code de tranche d'effectif brut (TPE/PE/ME/ETI/GE) par la meme
+/// cascade que `company_profile::derive` : colonne `assessment.size_bucket` en
+/// priorite, puis `enrichment.sirene.size_bucket`, puis
+/// `enrichment.company.size_bucket`.
+///
+/// Lecture defensive du blob, retombe en `None` si la taille est absente
+/// partout. Retourne le CODE brut, pas le libelle lisible.
+fn resolve_size_bucket(assessment: &Assessment) -> Option<String> {
+    assessment
+        .size_bucket
+        .clone()
+        .or_else(|| read_nested_str(&assessment.enrichment, "sirene", "size_bucket"))
+        .or_else(|| read_nested_str(&assessment.enrichment, "company", "size_bucket"))
+}
+
+/// Assemble le template de l'ETAPE DE CONFIRMATION (`step == 1`) a partir d'un
+/// `Assessment` deja charge.
+///
+/// Fonction pure et deterministe (aucun I/O, `current_year` injecte) pour rester
+/// testable sans `State` ni horloge. Elle derive le profil entreprise via
+/// [`company_profile::derive`], lit les signaux secondaires via [`read_signals`]
+/// et pre-remplit la taille via [`resolve_size_bucket`] puis
+/// [`size_bucket_to_option`]. Toutes ces lectures sont defensives : un
+/// enrichment partiel ou vide produit un template construisible ou les champs
+/// optionnels valent `None` (graceful degradation).
+fn build_confirm_template(
+    assessment: &Assessment,
+    current_year: u16,
+    primary_color: String,
+) -> StepTemplate {
+    let profile = crate::models::company_profile::derive(assessment, current_year);
+    let signals = read_signals(&assessment.enrichment);
+    let prefilled_size = resolve_size_bucket(assessment)
+        .and_then(|bucket| size_bucket_to_option(&bucket))
+        .map(String::from);
+
+    StepTemplate {
+        audit_id: assessment.id.clone(),
+        step: 1,
+        total_steps: 3,
+        progress_pct: 100 / 3,
+        company_name: assessment.company_name.clone(),
+        primary_color,
+        profile: Some(profile),
+        github_org: signals.github_org,
+        website_url: signals.website_url,
+        prefilled_size,
+    }
 }
 
 pub async fn show_step(
@@ -33,19 +157,36 @@ pub async fn show_step(
         return Err(AppError::NotFound);
     }
 
-    let row: (String,) = sqlx::query_as("SELECT company_name FROM assessment WHERE id = ?")
-        .bind(&id)
-        .fetch_one(&state.db)
+    // Audit introuvable -> NotFound, comme la requete partielle precedente
+    // (Assessment::load propagerait sinon une erreur Database en 500).
+    let assessment = Assessment::load(&state.db, &id)
         .await
         .map_err(|_| AppError::NotFound)?;
 
-    let tpl = StepTemplate {
-        audit_id: id,
-        step: n,
-        total_steps: 3,
-        progress_pct: (n as u32 * 100 / 3) as u8,
-        company_name: row.0,
-        primary_color: state.config.company_primary_color.clone(),
+    let primary_color = state.config.company_primary_color.clone();
+
+    let tpl = if n == 1 {
+        // Annee courante derivee comme dans report/data.rs : year() renvoie un
+        // i32, borne en u16 (derive traite proprement l'annee aberrante).
+        let current_year = {
+            use chrono::Datelike;
+            chrono::Utc::now().year().clamp(0, u16::MAX as i32) as u16
+        };
+        build_confirm_template(&assessment, current_year, primary_color)
+    } else {
+        // Etapes 2 et 3 : pas d'encart profil, champs optionnels a None.
+        StepTemplate {
+            audit_id: assessment.id.clone(),
+            step: n,
+            total_steps: 3,
+            progress_pct: (n as u32 * 100 / 3) as u8,
+            company_name: assessment.company_name.clone(),
+            primary_color,
+            profile: None,
+            github_org: None,
+            website_url: None,
+            prefilled_size: None,
+        }
     };
     Ok(tpl.into_response())
 }
@@ -259,6 +400,327 @@ mod tests {
         // tolere ce cas et compte une case). Verrouille la frontiere mono/multi.
         let v = parse_answers(b"q6_stack=cloud");
         assert_eq!(v.get("q6_stack"), Some(&Value::String("cloud".into())));
+    }
+
+    // --- read_signals : lecture defensive des signaux secondaires ---
+
+    #[test]
+    fn read_signals_expose_les_deux_signaux_presents() {
+        let enrichment = serde_json::json!({
+            "github": { "org_login": "lunatech" },
+            "website": { "url": "https://lunatech.com" }
+        });
+        let signals = read_signals(&enrichment);
+        assert_eq!(signals.github_org, Some("lunatech".to_string()));
+        assert_eq!(
+            signals.website_url,
+            Some("https://lunatech.com".to_string())
+        );
+    }
+
+    #[test]
+    fn read_signals_cles_absentes_donnent_none() {
+        let signals = read_signals(&serde_json::json!({}));
+        assert_eq!(signals.github_org, None);
+        assert_eq!(signals.website_url, None);
+    }
+
+    #[test]
+    fn read_signals_null_donne_none() {
+        let enrichment = serde_json::json!({
+            "github": { "org_login": null },
+            "website": { "url": null }
+        });
+        let signals = read_signals(&enrichment);
+        assert_eq!(signals.github_org, None);
+        assert_eq!(signals.website_url, None);
+    }
+
+    #[test]
+    fn read_signals_chaines_vides_donnent_none() {
+        // Chaines vides, dont une faite uniquement d'espaces (vide apres trim).
+        let enrichment = serde_json::json!({
+            "github": { "org_login": "" },
+            "website": { "url": "   " }
+        });
+        let signals = read_signals(&enrichment);
+        assert_eq!(signals.github_org, None);
+        assert_eq!(signals.website_url, None);
+    }
+
+    #[test]
+    fn read_signals_types_inattendus_donnent_none_sans_panic() {
+        // github est un scalaire (pas un objet), website.url est un nombre.
+        let enrichment = serde_json::json!({
+            "github": 42,
+            "website": { "url": 1234 }
+        });
+        let signals = read_signals(&enrichment);
+        assert_eq!(signals.github_org, None);
+        assert_eq!(signals.website_url, None);
+    }
+
+    #[test]
+    fn read_signals_blob_scalaire_donne_none_sans_panic() {
+        // Le blob entier est une chaine au lieu d'un objet : aucune panic.
+        let signals = read_signals(&serde_json::json!("blob"));
+        assert_eq!(signals.github_org, None);
+        assert_eq!(signals.website_url, None);
+    }
+
+    // --- size_bucket_to_option : table de correspondance taille ---
+
+    #[test]
+    fn size_bucket_to_option_codes_connus() {
+        assert_eq!(size_bucket_to_option("TPE"), Some("<10"));
+        assert_eq!(size_bucket_to_option("PE"), Some("10-49"));
+        assert_eq!(size_bucket_to_option("ME"), Some("50-249"));
+        // ETI couvre 250 a 4999 salaries (INSEE) ; defaut conservateur au palier bas.
+        assert_eq!(size_bucket_to_option("ETI"), Some("250-999"));
+        assert_eq!(size_bucket_to_option("GE"), Some("5000+"));
+    }
+
+    #[test]
+    fn size_bucket_to_option_code_inconnu_ou_vide_donne_none() {
+        assert_eq!(size_bucket_to_option("PME"), None);
+        assert_eq!(size_bucket_to_option(""), None);
+    }
+
+    // --- resolve_size_bucket : cascade colonne puis enrichment ---
+
+    /// Construit un `Assessment` minimal pour les tests de resolution.
+    fn assessment_avec(size_bucket: Option<&str>, enrichment: Value) -> Assessment {
+        Assessment {
+            id: "test-id".to_string(),
+            siren: "123456789".to_string(),
+            company_name: "Acme SARL".to_string(),
+            naf_code: None,
+            size_bucket: size_bucket.map(String::from),
+            answers: serde_json::json!({}),
+            enrichment,
+            email: None,
+            consent_recontact: false,
+        }
+    }
+
+    #[test]
+    fn resolve_size_bucket_colonne_prioritaire_sur_enrichment() {
+        let a = assessment_avec(
+            Some("GE"),
+            serde_json::json!({ "sirene": { "size_bucket": "PE" } }),
+        );
+        assert_eq!(resolve_size_bucket(&a), Some("GE".to_string()));
+    }
+
+    #[test]
+    fn resolve_size_bucket_repli_enrichment_quand_colonne_absente() {
+        // Colonne None : on descend dans sirene, puis dans company.
+        let a = assessment_avec(
+            None,
+            serde_json::json!({ "sirene": { "size_bucket": "ME" } }),
+        );
+        assert_eq!(resolve_size_bucket(&a), Some("ME".to_string()));
+
+        let b = assessment_avec(
+            None,
+            serde_json::json!({ "sirene": {}, "company": { "size_bucket": "ETI" } }),
+        );
+        assert_eq!(resolve_size_bucket(&b), Some("ETI".to_string()));
+    }
+
+    #[test]
+    fn resolve_size_bucket_none_si_absent_partout() {
+        let a = assessment_avec(None, serde_json::json!({}));
+        assert_eq!(resolve_size_bucket(&a), None);
+    }
+
+    // --- build_confirm_template : assemblage de l'etape de confirmation ---
+
+    #[test]
+    fn build_confirm_template_assemble_profil_signaux_et_taille() {
+        let enrichment = serde_json::json!({
+            "sirene": { "size_bucket": "ME", "naf_code": "6201Z" },
+            "github": { "org_login": "lunatech" },
+            "website": { "url": "https://lunatech.com" }
+        });
+        let assessment = assessment_avec(None, enrichment);
+
+        let tpl = build_confirm_template(&assessment, 2026, "#7a1f2b".to_string());
+
+        assert_eq!(tpl.step, 1);
+        assert_eq!(tpl.company_name, "Acme SARL");
+        // Le profil est derive (Some) et porte la taille resolue.
+        let profile = tpl.profile.expect("profil attendu a la confirmation");
+        assert_eq!(profile.size_label.as_deref(), Some("Moyenne entreprise"));
+        // ME -> option 50-249 (table de correspondance).
+        assert_eq!(tpl.prefilled_size.as_deref(), Some("50-249"));
+        assert_eq!(tpl.github_org.as_deref(), Some("lunatech"));
+        assert_eq!(tpl.website_url.as_deref(), Some("https://lunatech.com"));
+    }
+
+    #[test]
+    fn build_confirm_template_colonne_size_bucket_pre_remplit_la_taille() {
+        // La taille vient de la colonne assessment.size_bucket (cascade en tete).
+        let assessment = assessment_avec(Some("GE"), serde_json::json!({}));
+
+        let tpl = build_confirm_template(&assessment, 2026, "#000".to_string());
+
+        assert_eq!(tpl.prefilled_size.as_deref(), Some("5000+"));
+    }
+
+    #[test]
+    fn build_confirm_template_degrade_enrichment_vide() {
+        // Blob vide : profil reduit aux faits obligatoires, signaux et taille None.
+        let assessment = assessment_avec(None, serde_json::json!({}));
+
+        let tpl = build_confirm_template(&assessment, 2026, "#000".to_string());
+
+        let profile = tpl.profile.expect("profil construisible meme degrade");
+        assert_eq!(profile.company_name, "Acme SARL");
+        assert_eq!(profile.siren, "123456789");
+        assert_eq!(profile.size_label, None);
+        assert_eq!(tpl.prefilled_size, None);
+        assert_eq!(tpl.github_org, None);
+        assert_eq!(tpl.website_url, None);
+    }
+
+    // --- T-09-06 : pre-remplissage taille absent (lacune ciblee) ---
+
+    #[test]
+    fn prefilled_size_none_quand_taille_absente_mais_autres_signaux_presents() {
+        // L'enrichment porte des faits (naf, github, site) mais AUCUNE taille,
+        // ni en colonne ni dans sirene/company : la question de taille ne doit
+        // recevoir aucune pre-selection (graceful degradation), independamment
+        // du reste de l'encart qui, lui, reste rempli.
+        let enrichment = serde_json::json!({
+            "sirene": { "naf_code": "6201Z" },
+            "github": { "org_login": "lunatech" },
+            "website": { "url": "https://lunatech.com" }
+        });
+        let assessment = assessment_avec(None, enrichment);
+
+        let tpl = build_confirm_template(&assessment, 2026, "#000".to_string());
+
+        // Cible du test : aucune taille resolue => aucune pre-selection.
+        assert_eq!(tpl.prefilled_size, None);
+        // Le reste de l'encart reste renseigne (preuve que le None taille n'est
+        // pas du a un enrichment globalement vide).
+        let profile = tpl.profile.expect("profil attendu");
+        assert_eq!(profile.size_label, None);
+        assert_eq!(
+            profile.naf_label.as_deref(),
+            Some("Information et communication")
+        );
+        assert_eq!(tpl.github_org.as_deref(), Some("lunatech"));
+    }
+
+    // --- T-09-06 : non regression typage q1_size (spec 05), POINT CRITIQUE ---
+
+    #[test]
+    fn q1_size_reste_chaine_apres_parse_answers_jamais_coercee() {
+        // Verrou de non regression du typage (spec 05) : les valeurs reelles de
+        // la question de taille du formulaire contiennent toutes des caracteres
+        // non numeriques (tiret, `<`, `+`) et ne doivent JAMAIS etre coercees en
+        // entier par parse_answers. Si le pre-remplissage introduisait une
+        // coercition, le pont vers le scoring et l'affichage casseraient.
+        //
+        // Note encodage : en x-www-form-urlencoded, `+` represente un espace, la
+        // valeur litterale `5000+` s'ecrit donc `5000%2B`. On teste les deux
+        // formes pour `5000+` afin de couvrir le corps reel emis par le
+        // navigateur (option value="5000+").
+        let cas: &[(&[u8], &str)] = &[
+            (b"q1_size=50-249", "50-249"),
+            (b"q1_size=%3C10", "<10"),
+            (b"q1_size=10-49", "10-49"),
+            (b"q1_size=250-999", "250-999"),
+            (b"q1_size=5000%2B", "5000+"),
+        ];
+
+        for (body, attendu) in cas {
+            let v = parse_answers(body);
+            let valeur = v.get("q1_size").expect("q1_size present");
+            assert_eq!(
+                valeur,
+                &Value::String((*attendu).to_string()),
+                "q1_size={} doit rester une chaine, obtenu {:?}",
+                attendu,
+                valeur
+            );
+            // Garde explicite : jamais un nombre, meme pas par accident.
+            assert!(
+                !valeur.is_number(),
+                "q1_size={} ne doit jamais etre un Number, obtenu {:?}",
+                attendu,
+                valeur
+            );
+        }
+    }
+
+    #[test]
+    fn q1_size_reste_chaine_dans_une_soumission_complete() {
+        // Soumission realiste de l'etape de confirmation : la taille cohabite
+        // avec un slider (coerce en nombre) et une confirmation. On verrouille
+        // que la coexistence n'altere pas le typage de q1_size, qui reste une
+        // chaine, tandis que le slider devient bien un nombre.
+        let v = parse_answers(b"q1_confirm=oui&q1_size=50-249&q3_stage=4");
+
+        assert_eq!(
+            v.get("q1_size"),
+            Some(&Value::String("50-249".to_string())),
+            "q1_size doit rester chaine meme entoure d'autres champs"
+        );
+        assert_eq!(
+            v.get("q1_confirm"),
+            Some(&Value::String("oui".to_string()))
+        );
+        // Temoin : le slider, lui, est bien coerce en nombre (contrat spec 05).
+        assert_eq!(v.get("q3_stage"), Some(&Value::Number(4.into())));
+    }
+
+    // --- T-09-06 : coherence encart (size_label) et pre-selection (prefilled_size) ---
+
+    #[test]
+    fn encart_et_preselection_derivent_de_la_meme_cascade_de_taille() {
+        // Pour un meme Assessment, le libelle de l'encart (profile.size_label,
+        // derive par company_profile) et la pre-selection de la question
+        // (prefilled_size, derive par resolve_size_bucket + size_bucket_to_option)
+        // doivent rester coherents : tous deux partent du meme code de tranche.
+        // On verifie qu'ils ne divergent pas sur plusieurs codes.
+        let cas = [
+            ("TPE", "Tr\u{e8}s petite entreprise", "<10"),
+            ("PE", "Petite entreprise", "10-49"),
+            ("ME", "Moyenne entreprise", "50-249"),
+            ("ETI", "Entreprise de taille interm\u{e9}diaire", "250-999"),
+            ("GE", "Grande entreprise", "5000+"),
+        ];
+
+        for (bucket, libelle_attendu, option_attendue) in cas {
+            let enrichment = serde_json::json!({ "sirene": { "size_bucket": bucket } });
+            let assessment = assessment_avec(None, enrichment);
+
+            let tpl = build_confirm_template(&assessment, 2026, "#000".to_string());
+
+            let profile = tpl.profile.expect("profil attendu");
+            assert_eq!(
+                profile.size_label.as_deref(),
+                Some(libelle_attendu),
+                "size_label incoherent pour {}",
+                bucket
+            );
+            assert_eq!(
+                tpl.prefilled_size.as_deref(),
+                Some(option_attendue),
+                "prefilled_size incoherent pour {}",
+                bucket
+            );
+            // Les deux doivent etre Some ensemble (jamais l'un sans l'autre pour
+            // un code de tranche connu).
+            assert!(
+                profile.size_label.is_some() && tpl.prefilled_size.is_some(),
+                "encart et pre-selection doivent etre presents ensemble pour {}",
+                bucket
+            );
+        }
     }
 
     // --- Pont parse_answers -> scoring (le coeur du bug, de bout en bout) ---

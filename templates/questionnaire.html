@@ -15,15 +15,61 @@
       <h2>Confirmez les informations sur votre entreprise</h2>
       <p>Nous avons pré-rempli certains champs depuis les données publiques. Ajustez si besoin.</p>
 
+      {% if let Some(profile) = profile %}
+        <div class="card company-profile">
+          <p class="company-profile-intro">Informations trouvées à partir des sources publiques.</p>
+          <dl class="company-profile-list">
+            <div class="company-profile-row">
+              <dt>Raison sociale</dt>
+              <dd>{{ profile.company_name }}</dd>
+            </div>
+            <div class="company-profile-row">
+              <dt>SIREN</dt>
+              <dd>{{ profile.siren }}</dd>
+            </div>
+            {% if let Some(naf_label) = profile.naf_label %}
+              <div class="company-profile-row">
+                <dt>Secteur</dt>
+                <dd>{{ naf_label }}</dd>
+              </div>
+            {% endif %}
+            {% if let Some(size_label) = profile.size_label %}
+              <div class="company-profile-row">
+                <dt>Taille</dt>
+                <dd>{{ size_label }}</dd>
+              </div>
+            {% endif %}
+            {% if let Some(age_context) = profile.age_context %}
+              <div class="company-profile-row">
+                <dt>Ancienneté</dt>
+                <dd>{{ age_context }}</dd>
+              </div>
+            {% endif %}
+            {% if let Some(address) = profile.address %}
+              <div class="company-profile-row">
+                <dt>Adresse</dt>
+                <dd>{{ address }}</dd>
+              </div>
+            {% endif %}
+          </dl>
+          {% if let Some(github_org) = github_org %}
+            <p class="company-profile-note">Organisation GitHub : {{ github_org }}</p>
+          {% endif %}
+          {% if let Some(website_url) = website_url %}
+            <p class="company-profile-note">Site web : {{ website_url }}</p>
+          {% endif %}
+        </div>
+      {% endif %}
+
       <label for="q1_size">Effectif de l'entreprise</label>
       <select id="q1_size" name="q1_size" required>
         <option value="">Sélectionner</option>
-        <option value="<10">moins de 10</option>
-        <option value="10-49">10 à 49</option>
-        <option value="50-249">50 à 249</option>
-        <option value="250-999">250 à 999</option>
-        <option value="1000-4999">1000 à 4999</option>
-        <option value="5000+">5000 et plus</option>
+        <option value="<10" {% if prefilled_size.as_deref() == Some("<10") %}selected{% endif %}>moins de 10</option>
+        <option value="10-49" {% if prefilled_size.as_deref() == Some("10-49") %}selected{% endif %}>10 à 49</option>
+        <option value="50-249" {% if prefilled_size.as_deref() == Some("50-249") %}selected{% endif %}>50 à 249</option>
+        <option value="250-999" {% if prefilled_size.as_deref() == Some("250-999") %}selected{% endif %}>250 à 999</option>
+        <option value="1000-4999" {% if prefilled_size.as_deref() == Some("1000-4999") %}selected{% endif %}>1000 à 4999</option>
+        <option value="5000+" {% if prefilled_size.as_deref() == Some("5000+") %}selected{% endif %}>5000 et plus</option>
       </select>
 
       <label for="q2_role">Votre rôle</label>

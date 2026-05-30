@@ -483,6 +483,50 @@ button:focus-visible,
   margin: var(--space-lg) 0 var(--space-sm);
 }
 
+/* Encart profil entreprise a l'etape de confirmation : carte sobre posee sur
+   l'encre, filet or fin, libelles en gris legende, valeurs en encre courante. */
+.company-profile {
+  margin-bottom: var(--space-lg);
+}
+
+.company-profile-intro {
+  margin: 0 0 var(--space) 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.company-profile-list {
+  margin: 0;
+}
+
+.company-profile-row {
+  display: flex;
+  gap: var(--space);
+  padding: var(--space-sm) 0;
+  border-top: var(--rule-faint);
+}
+
+.company-profile-row:first-child {
+  border-top: none;
+}
+
+.company-profile-row dt {
+  flex: 0 0 9rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.company-profile-row dd {
+  margin: 0;
+  color: var(--text);
+}
+
+.company-profile-note {
+  margin: var(--space-sm) 0 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
 .step-form select,
 .step-form textarea {
   display: block;
