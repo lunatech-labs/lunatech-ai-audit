@@ -160,6 +160,7 @@ footer_suffix = " - Audit AI-Readiness. Document confidentiel."
 [report.provenance]
 title = "Provenance des donnees"
 intro = "Cet audit triangule plusieurs sources publiques pour croiser les signaux declaratifs avec des donnees observables. La liste ci dessous detaille chaque source interrogee et son apport."
+label_website = "Site web"
 status_exploited = "Donnees exploitees"
 status_no_result = "Interrogee sans resultat"
 status_not_queried = "Non interrogee"

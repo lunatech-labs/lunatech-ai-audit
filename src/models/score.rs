@@ -78,7 +78,7 @@ impl MaturityLevel {
     ///
     /// Phrases issues de SCORING.md, sans em dash, utilisées dans la section
     /// score du rapport PDF. La sortie FR reste identique au texte historique.
-    pub fn description(&self, locale: Locale) -> &'static str {
+    pub fn description(&self, locale: Locale) -> String {
         let aicam = &Catalog::global().get(locale).report.aicam;
         let desc = match self {
             Self::AdHoc => &aicam.desc_0,
@@ -87,6 +87,6 @@ impl MaturityLevel {
             Self::Defini => &aicam.desc_3,
             Self::Optimise => &aicam.desc_4,
         };
-        desc.as_str()
+        desc.clone()
     }
 }

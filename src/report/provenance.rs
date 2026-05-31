@@ -243,10 +243,12 @@ fn derive_bodacc(value: Option<&Value>, s: &ProvenanceStrings) -> DataSource {
 /// ou `detected_tech` non vide. Le resume ne recopie aucun extrait de page :
 /// il restitue des constats booleens et des technos deja normalisees.
 fn derive_website(value: Option<&Value>, s: &ProvenanceStrings) -> DataSource {
-    const LABEL: &str = "Site web";
+    // "Site web" / "Website" : nom commun localise (les autres sources sont des
+    // noms propres laisses tels quels).
+    let label = s.label_website.as_str();
     let contrib = &s.desc_website;
     let obj = match presence(value) {
-        None => return DataSource::new(LABEL, contrib, SourceState::NonInterrogee, None, s),
+        None => return DataSource::new(label, contrib, SourceState::NonInterrogee, None, s),
         Some(v) => v,
     };
     let mentions_ai = obj
@@ -269,7 +271,7 @@ fn derive_website(value: Option<&Value>, s: &ProvenanceStrings) -> DataSource {
 
     let porteur = mentions_ai || has_tech_blog || has_careers || !tech.is_empty();
     if !porteur {
-        return DataSource::new(LABEL, contrib, SourceState::SansResultat, None, s);
+        return DataSource::new(label, contrib, SourceState::SansResultat, None, s);
     }
 
     let mut constats: Vec<String> = Vec::new();
@@ -288,7 +290,7 @@ fn derive_website(value: Option<&Value>, s: &ProvenanceStrings) -> DataSource {
     let summary = s
         .summary_website
         .replace("{constats}", &constats.join(", "));
-    DataSource::new(LABEL, contrib, SourceState::Contributive, Some(summary), s)
+    DataSource::new(label, contrib, SourceState::Contributive, Some(summary), s)
 }
 
 /// Lit un entier non signe defensif depuis un sous champ (0 si absent ou type inattendu).
@@ -552,10 +554,13 @@ mod tests {
         let fr = derive(&config_sans_ft(), &enrichment, Locale::Fr);
         let en = derive(&config_sans_ft(), &enrichment, Locale::En);
 
-        // Les noms propres de sources restent identiques d'une locale a l'autre.
+        // Les noms propres de sources restent identiques (INSEE Sirene, France
+        // Travail, GitHub, BODACC) ; seul "Site web" (nom commun) est localise.
         let fr_labels: Vec<&str> = fr.iter().map(|s| s.label.as_str()).collect();
         let en_labels: Vec<&str> = en.iter().map(|s| s.label.as_str()).collect();
-        assert_eq!(fr_labels, en_labels);
+        assert_eq!(&fr_labels[..4], &en_labels[..4]);
+        assert_eq!(fr_labels[4], "Site web");
+        assert_eq!(en_labels[4], "Website");
 
         // Les libelles d'etat sont traduits : EN distinct du FR sur chaque etat.
         let fr_insee = find(&fr, "INSEE Sirene");
@@ -602,7 +607,7 @@ mod tests {
         let bodacc = find(&en, "BODACC").summary.clone().expect("summary");
         assert!(bodacc.contains('3') && bodacc.contains("Capital increase detected."));
 
-        let web = find(&en, "Site web").summary.clone().expect("summary");
+        let web = find(&en, "Website").summary.clone().expect("summary");
         assert!(web.contains("rust") && web.contains("careers page"));
     }
 }

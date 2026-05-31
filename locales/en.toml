@@ -149,6 +149,7 @@ footer_suffix = " - AI-Readiness Audit. Confidential document."
 [report.provenance]
 title = "Data provenance"
 intro = "This audit triangulates several public sources to cross check declarative signals against observable data. The list below details each source queried and its contribution."
+label_website = "Website"
 status_exploited = "Data used"
 status_no_result = "Queried, no result"
 status_not_queried = "Not queried"

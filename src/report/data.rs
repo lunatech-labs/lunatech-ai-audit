@@ -54,8 +54,8 @@ const USE_CASE_ANSWER_KEYS: [&str; 4] = ["q12_usecase", "q13_data", "q14_sponsor
 pub struct ReportData {
     /// Locale du rendu, propagee de bout en bout (spec 03). Selectionne les
     /// chaines du catalogue injectees dans le payload Typst (`strings`/`locale`)
-    /// et les libellés des charts. Rendu epingle FR tant que la prose analytique
-    /// n'est pas traduite (decision tasks.md).
+    /// et les libellés des charts. Le rendu suit la locale demandee (FR ou EN) :
+    /// la prose analytique est traduite dans le catalogue i18n.
     pub locale: Locale,
     /// Numero de reference d'audit `LUNA-YYYYMMDD-XXXXXX` (spec 03, AC 25).
     /// Serialise en chaine simple pour etre lu tel quel par le template Typst
@@ -154,15 +154,6 @@ impl GapZone {
             Self::Coherent
         }
     }
-
-    /// Libellé FR de la zone, affiché dans la section score.
-    fn label(&self) -> &'static str {
-        match self {
-            Self::Surevaluation => "Surévaluation probable",
-            Self::Coherent => "Cohérence raisonnable",
-            Self::SousEvaluation => "Potentiel sous-exploité",
-        }
-    }
 }
 
 /// Bloc score : global, niveau de maturité et gap de perception.
@@ -175,8 +166,6 @@ pub struct ScoreBlock {
     pub level_description: String,
     pub gap_perception: i8,
     pub gap_zone: GapZone,
-    /// Libellé FR de la zone de gap.
-    pub gap_zone_label: String,
 }
 
 /// Bloc d'une dimension : score, médiane et paragraphe explicatif.
@@ -430,10 +419,9 @@ fn build_score_block(score: &Score, locale: crate::i18n::Locale) -> ScoreBlock {
     ScoreBlock {
         global: to_u8(score.global),
         level_label: score.level.label(locale),
-        level_description: score.level.description(locale).to_string(),
+        level_description: score.level.description(locale),
         gap_perception: score.gap_perception.round().clamp(-100.0, 100.0) as i8,
         gap_zone,
-        gap_zone_label: gap_zone.label().to_string(),
     }
 }
 

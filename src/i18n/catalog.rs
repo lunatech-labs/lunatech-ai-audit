@@ -212,6 +212,7 @@ pub struct ReportStrings {
 pub struct ProvenanceStrings {
     pub title: String,
     pub intro: String,
+    pub label_website: String,
     pub status_exploited: String,
     pub status_no_result: String,
     pub status_not_queried: String,
