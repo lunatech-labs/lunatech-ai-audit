@@ -58,7 +58,7 @@ Le logo Lunatech fait partie intégrante du thème. Il signe l'identité de bout
 
 Le logo est une tuile à coins arrondis en dégradé rouge radial, du rouge vif #EA212E au rouge profond #9B0F17 en passant par #AE151E, portant une marque géométrique blanche, un carré ouvert prolongé d'une barre. Il s'accompagne du wordmark "LUNATECH" et de la mention "Est. 1993". Le rouge vif du logo et le bordeaux signature de la mise en page sont deux registres voisins mais distincts : le logo garde son rouge de marque, la mise en page signe au bordeaux. On ne recolore pas le logo pour épouser le bordeaux.
 
-L'asset officiel fourni est le lockup horizontal en variante réversée : tuile rouge, wordmark et baseline en blanc. Cette variante est faite pour un fond sombre. Sur le fond papier clair du thème, le wordmark blanc serait illisible. Il faut donc soit disposer du logo sur un élément sombre, soit obtenir la variante à wordmark sombre pour les fonds clairs. Ce point se tranche en phase plan de la refonte du thème.
+L'asset officiel fourni est le lockup horizontal en variante réversée : tuile rouge, wordmark et baseline en blanc. Cette variante est faite pour un fond sombre. Sur le fond papier clair du thème, le wordmark blanc serait illisible. On dispose donc de deux variantes : l'original `static/img/lunatech-logo.svg` à wordmark blanc pour les fonds sombres (couverture PDF), et `static/img/lunatech-logo-ink.svg` à wordmark encre pour les fonds clairs (barre supérieure web). La variante encre recolore le seul wordmark via un `<style>` interne au SVG (classe `.lb_path`), la tuile gardant son rouge de marque dans les deux cas.
 
 Règles d'emploi :
 
@@ -73,7 +73,8 @@ Deux familles de marque, un contraste fort entre les deux.
 
 - **Titres** : Instrument Serif, la serif éditoriale de la marque Lunatech, avec Newsreader puis Georgia en repli. Porte les titres de page, les grands chiffres mis en scène et les intertitres importants.
 - **Corps** : DM Sans, le sans serif de la marque. Porte le texte courant, les listes, les libellés d'interface, les légendes.
-- **Mono** : JetBrains Mono pour les éléments techniques ponctuels, code, identifiants, valeurs brutes.
+- **Mono** : JetBrains Mono pour les éléments techniques ponctuels, code, identifiants, valeurs brutes, liens tokenisés.
+- **Labels et eyebrows** : Space Grotesk, en capitales avec interlettrage large (letter-spacing 0.16em), pour les kickers, intertitres de section, badges de niveau et entêtes de colonnes. Aligné sur le site Lunatech. Sur le web, Space Grotesk et JetBrains Mono sont chargées via Google Fonts ; Instrument Serif et DM Sans restent self-hosted en woff2.
 
 Échelle indicative, à affiner au plan, exprimée en intentions :
 
@@ -102,11 +103,13 @@ Principes :
 Description en intention. Le rendu reste libre, mais la stack de visualisation est imposée par `CLAUDE.md` et ne se renégocie pas au niveau du design system : côté web, les graphiques s'appuient sur Chart.js chargé en CDN, posé sur HTMX et Alpine.js ; côté PDF, les graphiques sont des SVG générés par Plotters côté Rust puis compilés dans le template Typst. Aucun calcul de visualisation côté Typst, qui ne fait que la mise en page. Le design system fixe l'aspect, ces deux moteurs fixent le support. La cohérence visuelle entre Chart.js et Plotters, palette et sobriété identiques, est une contrainte de rendu, pas une liberté.
 
 - **Logo Lunatech** : voir la section Logo et marque. Posé en barre supérieure web et en haut de couverture PDF, tuile rouge à marque blanche, wordmark en encre. Chemin stable, placeholder hérité à remplacer par le logo officiel.
-- **Barre supérieure** : sur fond papier, sobre, logo Lunatech, filet bordeaux fin en séparation. Discrète, elle ne vole pas la vedette au contenu.
+- **Barre supérieure** : sur fond papier clair, sobre, logo Lunatech en variante encre, filet bordeaux fin en séparation, comme l'entête du site Lunatech. Discrète, elle ne vole pas la vedette au contenu.
+- **Eyebrows et kickers** : courte étiquette en capitales Space Grotesk interlettrées (0.16em), en bordeaux ou gris légende, précédée d'un court filet bordeaux en tête. Pose le contexte au-dessus d'un titre.
 - **Hero (page d'accueil)** : grand titre serif sur fond papier, beaucoup de respiration autour, un accent bordeaux sous forme de filet ou de détail, un appel à l'action clair en bordeaux.
-- **Boutons** : action principale lisible et contrastée, fond bordeaux et texte clair, survol en bordeaux profond. L'état de focus reste visible et distinct.
+- **Boutons** : action principale lisible et contrastée, fond bordeaux et texte papier chaud, survol en bordeaux profond. Action secondaire en style ghost : fond transparent, bordure et texte en encre, survol en voile papier chaud. L'état de focus reste visible et distinct, anneau ou contour bordeaux net.
 - **Cartes et panneaux** : surfaces blanches ou papier chaud posées sur le fond papier, séparées par des filets bordeaux ou pâle fins, intérieur aéré.
 - **Sections sombres** : blocs en nuit pour rythmer la page, texte en papier chaud, accent bordeaux clair, en contrepoint ponctuel.
+- **Pied de page** : bloc en nuit pleine largeur, filet bordeaux fin en séparation haute, texte clair discret, comme le pied de page du site Lunatech.
 - **Jauge de score** : visualisation premium et sobre du score sur 100, cohérente entre web et PDF. Le bordeaux marque la valeur atteinte, le reste reste discret sur le fond clair. Rendue via Chart.js sur le web et via un SVG Plotters embarqué dans le Typst pour le PDF, avec la même palette des deux côtés.
 - **Radar des 6 piliers** : tracé lisible sur fond clair, axes et libellés en encre, surface du profil en accent bordeaux maîtrisé. Cohérent avec la jauge. Même double moteur, Chart.js sur le web et SVG Plotters dans le Typst pour le PDF. Les barres comparatives client contre médiane sectorielle suivent la même règle côté PDF.
 - **Badges (niveau de maturité, percentile, drapeau de gap)** : éléments compacts, lisibles, couleur d'accent choisie selon le sens, bordeaux pour le premium neutre, accent de catégorie pour distinguer, jamais l'information portée par la seule couleur.
@@ -132,11 +135,13 @@ Même identité, deux supports, quelques ajustements assumés.
 ## Références
 
 - `CLAUDE.md` : conventions bilingue FR par défaut, pas d'em dash, pas d'emoji, stack imposée Chart.js web et Plotters / Typst PDF.
-- Site officiel Lunatech : source des jetons de couleur, de la typographie de marque et du logo.
-- `static/img/lunatech-logo.svg` : asset logo, placeholder hérité à remplacer par le logo officiel, tuile rouge à marque blanche.
+- **`https://acceptance.lunatech.com`** : référence vivante de l'UX. Source de vérité des jetons de couleur, de la typographie de marque, des composants (boutons, eyebrows, barre supérieure, pied de page) et du logo. En cas d'écart, le site tranche et ce document est mis à jour. Site derrière authentification HTTP basic, identifiants hors dépôt.
+- `.claude/agents/ux-designer.md` : agent qui audite et aligne l'UI sur cette identité et sur le site, à invoquer pour toute passe UI.
+- `static/img/lunatech-logo.svg` : logo officiel à wordmark blanc, pour fonds sombres (couverture PDF).
+- `static/img/lunatech-logo-ink.svg` : variante à wordmark encre, pour fonds clairs (barre supérieure web).
 - `templates/report/sections/cover.typ` : placement du logo sur la couverture du PDF via le chemin virtuel `/assets/lunatech-logo.svg`.
-- `templates/report/theme.typ` : jetons couleur et échelle typographique appliquant ce design system au PDF. À mettre à jour pour la nouvelle palette et les nouvelles polices.
-- `static/css/styles.css` : application web de cette identité. À mettre à jour pour la nouvelle palette et les nouvelles polices.
+- `templates/report/theme.typ` : jetons couleur et échelle typographique appliquant ce design system au PDF.
+- `static/css/styles.css` : application web de cette identité (palette, polices Space Grotesk et JetBrains Mono, composants).
 - `specs/00-foundations/ARCHITECTURE.md` : structure `static/`, frontend léger, surfaces produit.
 - `specs/00-foundations/SCORING.md` : 6 piliers Cisco, score sur 100, niveaux AI-CAM, gap de perception, éléments visualisés.
 - `specs/04-assets-statiques/spec.md` : application web de cette identité.
