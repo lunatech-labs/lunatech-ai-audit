@@ -390,6 +390,142 @@ pub async fn search_entities(
     Ok(build_entity_search(body, Locale::Fr))
 }
 
+/// Borne d'etablissements remontes dans `matching_etablissements` (max API).
+/// On demande le maximum autorise pour peupler au mieux la liste (cf doc API,
+/// borne dure a 100, impossible d'enumerer exhaustivement une grande entite).
+/// Volontairement typee `&str` : c'est la valeur du parametre de requete, passee
+/// telle quelle a `query(&[...])` sans `to_string()`.
+const MATCHING_LIMIT: &str = "100";
+
+/// Liste les etablissements selectionnables d'une entite (page de selection
+/// d'etablissement), avec degradation gracieuse.
+///
+/// # Pourquoi une re-requete par nom
+///
+/// `matching_etablissements` est VIDE sur une recherche par SIREN pur (un SIREN
+/// ne matche aucun etablissement textuellement, fait verifie cote API). Pour
+/// peupler la liste, on RE-REQUETE par le `nom_complet` de l'entite :
+/// `GET /search?q=<nom_complet>&limite_matching_etablissements=100` (timeout 3 s,
+/// regle d'or projet). Cette recherche par nom peut renvoyer PLUSIEURS entites
+/// homonymes : on selectionne dans `results` celle dont le `siren` correspond a
+/// l'argument, puis on n'exploite QUE son `siege` et SES
+/// `matching_etablissements`. On ne melange jamais les etablissements d'une
+/// autre entite homonyme.
+///
+/// # Construction de la liste
+///
+/// 1. Le `siege` de l'entite EN PREMIER (choix par defaut, `is_siege = true`).
+///    Absent si le siege n'a pas de SIRET.
+/// 2. Puis les `matching_etablissements` filtres sur `etat_administratif == "A"`
+///    (actifs uniquement, les fermes "C" exclus). Selection CONSERVATRICE : un
+///    etablissement sans `etat_administratif` (donnee absente) est EXCLU. C'est
+///    un ecart volontaire avec `to_entity_choice`, qui traite l'absence comme
+///    actif au niveau entite (on ne masque pas une entite faute de donnee). Au
+///    niveau etablissement on prefere ne proposer que des etablissements dont
+///    l'activite est confirmee, le siege restant toujours disponible par defaut.
+/// 3. Deduplication par SIRET : le siege prime, tout matching de meme SIRET que
+///    le siege est exclu pour ne pas le lister deux fois.
+///
+/// # Degradation gracieuse
+///
+/// - Aucune entite de `results` ne porte le `siren` demande (homonyme non
+///   remonte, ou nom trop generique) : on renvoie un `Vec` VIDE, pas une erreur.
+///   L'appelant retombera sur le siege deja connu cote `Company`.
+/// - Apres filtrage il ne reste que le siege (matching vide ou tous fermes) :
+///   on renvoie le siege seul (AC 11).
+/// - Siege sans SIRET et aucun matching actif : `Vec` vide.
+///
+/// Toute indisponibilite de la source (erreur reseau, timeout, statut non 2xx
+/// dont 429, JSON illisible) est journalisee cote serveur puis convertie en
+/// `AppError::CompanyLookupUnavailable`, sans fuiter le detail technique.
+pub async fn search_establishments(
+    http: &reqwest::Client,
+    config: &AppConfig,
+    siren: &str,
+    nom_complet: &str,
+) -> AppResult<Vec<EstablishmentChoice>> {
+    let url = format!("{}/search", config.recherche_entreprises_base);
+    let resp = match http
+        .get(&url)
+        .query(&[
+            ("q", nom_complet),
+            ("limite_matching_etablissements", MATCHING_LIMIT),
+        ])
+        .timeout(RESOLVE_TIMEOUT)
+        .send()
+        .await
+    {
+        Ok(resp) => resp,
+        Err(e) => {
+            // Echec d'envoi ou timeout : on journalise le detail cote serveur
+            // mais on ne le propage pas (la variante n'a pas de payload).
+            tracing::warn!(error = %e, "Recherche d'Entreprises : echec reseau lors de la liste des etablissements");
+            return Err(AppError::CompanyLookupUnavailable);
+        }
+    };
+
+    let status = resp.status();
+    if !status.is_success() {
+        tracing::warn!(%status, "Recherche d'Entreprises : statut non 2xx lors de la liste des etablissements");
+        return Err(AppError::CompanyLookupUnavailable);
+    }
+
+    let body: ApiResponse = match resp.json().await {
+        Ok(body) => body,
+        Err(e) => {
+            tracing::warn!(error = %e, "Recherche d'Entreprises : reponse JSON illisible");
+            return Err(AppError::CompanyLookupUnavailable);
+        }
+    };
+
+    // Selection de l'entite par siren parmi les homonymes. Introuvable n'est PAS
+    // une erreur : degradation, l'appelant garde le siege connu cote Company.
+    let entity = match body.results.iter().find(|r| r.siren == siren) {
+        Some(entity) => entity,
+        None => return Ok(Vec::new()),
+    };
+
+    Ok(build_establishment_list(entity))
+}
+
+/// Assemble la liste d'etablissements d'une entite : siege en premier, puis
+/// matching actifs, dedupliques par SIRET (le siege prime).
+///
+/// Fonction pure extraite pour etre testable sans reseau. Voir
+/// `search_establishments` pour la strategie et la degradation.
+fn build_establishment_list(entity: &ApiResult) -> Vec<EstablishmentChoice> {
+    let mut choices = Vec::new();
+
+    // Le siege (s'il a un SIRET) ouvre la liste comme choix par defaut.
+    let siege_siret = entity.siege.as_ref().and_then(|siege| {
+        siege_to_establishment(siege).map(|choice| {
+            let siret = choice.siret.clone();
+            choices.push(choice);
+            siret
+        })
+    });
+
+    if let Some(matching) = entity.matching_etablissements.as_ref() {
+        for etab in matching {
+            // Actifs uniquement. Selection conservatrice : on exclut les fermes
+            // ("C") ET les etablissements sans etat_administratif (donnee absente),
+            // contrairement au niveau entite qui traite l'absence comme actif.
+            if etab.etat_administratif.as_deref() != Some("A") {
+                continue;
+            }
+            if let Some(choice) = matching_to_establishment(etab) {
+                // Deduplication : on ne reliste pas le siege deja en tete.
+                if siege_siret.as_deref() == Some(choice.siret.as_str()) {
+                    continue;
+                }
+                choices.push(choice);
+            }
+        }
+    }
+
+    choices
+}
+
 /// Construit un `Company` pour une entree SIRET en fixant l'etablissement de
 /// contexte.
 ///
@@ -440,10 +576,46 @@ fn company_for_siret(result: ApiResult, query: &str, siret: &str) -> Company {
 #[cfg(test)]
 mod tests {
     use super::{
-        base_company, build_entity_search, matching_to_establishment, siege_to_establishment,
-        ApiResponse, ApiResult, MatchingEtablissement, Siege,
+        base_company, build_entity_search, build_establishment_list, matching_to_establishment,
+        siege_to_establishment, ApiResponse, ApiResult, MatchingEtablissement, Siege,
     };
     use crate::i18n::Locale;
+
+    /// Fabrique un `Siege` minimal (siret + etat actif) pour les tests de la
+    /// fonction pure `build_establishment_list`.
+    fn siege(siret: Option<&str>) -> Siege {
+        Siege {
+            siret: siret.map(str::to_string),
+            adresse: None,
+            code_postal: None,
+            libelle_commune: None,
+            est_siege: Some(true),
+            etat_administratif: Some("A".to_string()),
+        }
+    }
+
+    /// Fabrique un `MatchingEtablissement` (siret optionnel, etat et est_siege
+    /// parametrables) pour les tests de la fonction pure.
+    fn matching(siret: Option<&str>, etat: &str, est_siege: bool) -> MatchingEtablissement {
+        MatchingEtablissement {
+            siret: siret.map(str::to_string),
+            adresse: None,
+            code_postal: None,
+            libelle_commune: None,
+            est_siege: Some(est_siege),
+            etat_administratif: Some(etat.to_string()),
+        }
+    }
+
+    /// Fabrique un `ApiResult` avec un siege et une liste de matching donnes,
+    /// le reste a None (suffisant pour build_establishment_list).
+    fn entity_with(siege: Option<Siege>, matching: Vec<MatchingEtablissement>) -> ApiResult {
+        ApiResult {
+            siege,
+            matching_etablissements: Some(matching),
+            ..base_result()
+        }
+    }
 
     fn base_result() -> ApiResult {
         ApiResult {
@@ -900,11 +1072,130 @@ mod tests {
         };
         assert!(siege_to_establishment(&siege).is_none());
     }
+
+    // ---------------------------------------------------------------------
+    // build_establishment_list : logique pure de dedup/filtrage/ordre, isolee
+    // du transport. Complemente les tests wiremock de search_establishments.
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn build_establishment_list_siege_en_tete_puis_actifs() {
+        // Siege S0 puis trois matching actifs distincts : ordre = siege puis
+        // les actifs dans l'ordre de la reponse.
+        let entity = entity_with(
+            Some(siege(Some("00000000000000"))),
+            vec![
+                matching(Some("00000000000001"), "A", false),
+                matching(Some("00000000000003"), "A", false),
+                matching(Some("00000000000005"), "A", false),
+            ],
+        );
+        let list = build_establishment_list(&entity);
+        let sirets: Vec<&str> = list.iter().map(|c| c.siret.as_str()).collect();
+        assert_eq!(
+            sirets,
+            vec![
+                "00000000000000",
+                "00000000000001",
+                "00000000000003",
+                "00000000000005"
+            ]
+        );
+        assert!(list[0].is_siege);
+    }
+
+    #[test]
+    fn build_establishment_list_filtre_les_fermes_et_garde_l_ordre_des_actifs() {
+        // Matching melange actifs/fermes : seuls les actifs S1, S3, S5 dans cet
+        // ordre apres le siege ; les fermes intercales sont exclus.
+        let entity = entity_with(
+            Some(siege(Some("00000000000000"))),
+            vec![
+                matching(Some("00000000000001"), "A", false),
+                matching(Some("00000000000002"), "C", false),
+                matching(Some("00000000000003"), "A", false),
+                matching(Some("00000000000004"), "C", false),
+                matching(Some("00000000000005"), "A", false),
+            ],
+        );
+        let list = build_establishment_list(&entity);
+        let sirets: Vec<&str> = list.iter().map(|c| c.siret.as_str()).collect();
+        assert_eq!(
+            sirets,
+            vec![
+                "00000000000000",
+                "00000000000001",
+                "00000000000003",
+                "00000000000005"
+            ]
+        );
+    }
+
+    #[test]
+    fn build_establishment_list_exclut_un_matching_sans_siret() {
+        // Un matching actif SANS siret est exclu (matching_to_establishment None),
+        // l'actif avec siret reste. Aucune entree sans siret ne se glisse.
+        let entity = entity_with(
+            Some(siege(Some("00000000000000"))),
+            vec![
+                matching(None, "A", false),
+                matching(Some("00000000000001"), "A", false),
+            ],
+        );
+        let list = build_establishment_list(&entity);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].siret, "00000000000000");
+        assert_eq!(list[1].siret, "00000000000001");
+    }
+
+    #[test]
+    fn build_establishment_list_dedup_siege_prime_sur_la_version_matching() {
+        // Le siege S0 est aussi present dans matching, actif, mais avec
+        // est_siege=false. Apres dedup, une seule occurrence de S0 et c'est la
+        // version siege (is_siege true), pas la version matching (false).
+        let entity = entity_with(
+            Some(siege(Some("00000000000000"))),
+            vec![
+                matching(Some("00000000000000"), "A", false),
+                matching(Some("00000000000001"), "A", false),
+            ],
+        );
+        let list = build_establishment_list(&entity);
+        assert_eq!(list.len(), 2);
+        let count_s0 = list.iter().filter(|c| c.siret == "00000000000000").count();
+        assert_eq!(count_s0, 1);
+        // C'est bien la version siege qui prime : is_siege force a true.
+        assert_eq!(list[0].siret, "00000000000000");
+        assert!(list[0].is_siege);
+        assert_eq!(list[1].siret, "00000000000001");
+    }
+
+    #[test]
+    fn build_establishment_list_aucun_etablissement_exploitable_donne_vide() {
+        // Siege sans siret ET matching tous fermes : liste vide, pas d'erreur.
+        let entity = entity_with(
+            Some(siege(None)),
+            vec![
+                matching(Some("00000000000002"), "C", false),
+                matching(Some("00000000000004"), "C", false),
+            ],
+        );
+        let list = build_establishment_list(&entity);
+        assert!(list.is_empty());
+    }
+
+    #[test]
+    fn build_establishment_list_siege_sans_siret_et_matching_vide_donne_vide() {
+        // Siege sans siret et aucun matching : liste vide.
+        let entity = entity_with(Some(siege(None)), Vec::new());
+        let list = build_establishment_list(&entity);
+        assert!(list.is_empty());
+    }
 }
 
 #[cfg(test)]
 mod resolve_tests {
-    use super::{resolve_one, search_entities};
+    use super::{resolve_one, search_entities, search_establishments};
     use crate::config::AppConfig;
     use crate::enrichment::input::QueryKind;
     use crate::error::AppError;
@@ -1784,6 +2075,672 @@ mod resolve_tests {
 
         assert_eq!(search.entities.len(), 12);
         assert_eq!(search.total_results, 0);
-        assert!(search.truncated, "13 correspondances capees a 12 doivent marquer tronque");
+        assert!(
+            search.truncated,
+            "13 correspondances capees a 12 doivent marquer tronque"
+        );
+    }
+
+    // ---------------------------------------------------------------------
+    // search_establishments : siege en tete, filtrage actif, dedup, degradation.
+    // ---------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn search_establishments_siege_en_tete_actifs_seuls_et_dedup() {
+        // L'entite (bon siren) a un siege S0 et des matching contenant un actif
+        // S1, un ferme S2 ("C") et un doublon du siege S0. Resultat attendu :
+        // [siege S0 (is_siege true) EN PREMIER, S1] ; S2 exclu (ferme), S0
+        // dedoublonne dans matching.
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "siege": {
+                        "siret": "35600000000048",
+                        "adresse": "9 RUE DU COLONEL PIERRE AVIA 75015 PARIS",
+                        "code_postal": "75015",
+                        "libelle_commune": "PARIS",
+                        "est_siege": true,
+                        "etat_administratif": "A"
+                    },
+                    "matching_etablissements": [
+                        {
+                            "siret": "35600000024221",
+                            "adresse": "12 RUE DU PORT 72300 SABLE-SUR-SARTHE",
+                            "code_postal": "72300",
+                            "libelle_commune": "SABLE-SUR-SARTHE",
+                            "est_siege": false,
+                            "etat_administratif": "A"
+                        },
+                        {
+                            "siret": "35600000024230",
+                            "code_postal": "72120",
+                            "libelle_commune": "SAINT-CALAIS",
+                            "est_siege": false,
+                            "etat_administratif": "C"
+                        },
+                        {
+                            "siret": "35600000000048",
+                            "adresse": "9 RUE DU COLONEL PIERRE AVIA 75015 PARIS",
+                            "est_siege": true,
+                            "etat_administratif": "A"
+                        }
+                    ]
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let list = search_establishments(&http, &config, "356000000", "LA POSTE")
+            .await
+            .expect("doit renvoyer la liste d'etablissements");
+
+        // Siege en premier, is_siege, puis le seul actif non-siege. S2 et le
+        // doublon S0 absents.
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].siret, "35600000000048");
+        assert!(list[0].is_siege);
+        assert_eq!(list[1].siret, "35600000024221");
+        assert!(!list[1].is_siege);
+        // S0 n'apparait qu'une fois (deduplication).
+        let count_s0 = list.iter().filter(|c| c.siret == "35600000000048").count();
+        assert_eq!(count_s0, 1);
+    }
+
+    #[tokio::test]
+    async fn search_establishments_matching_vide_renvoie_le_siege_seul() {
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "siege": {
+                        "siret": "35600000000048",
+                        "adresse": "9 RUE DU COLONEL PIERRE AVIA 75015 PARIS",
+                        "est_siege": true,
+                        "etat_administratif": "A"
+                    },
+                    "matching_etablissements": []
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let list = search_establishments(&http, &config, "356000000", "LA POSTE")
+            .await
+            .expect("matching vide doit degrader sur le siege seul");
+
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].siret, "35600000000048");
+        assert!(list[0].is_siege);
+    }
+
+    #[tokio::test]
+    async fn search_establishments_tous_les_matching_fermes_renvoie_le_siege_seul() {
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "siege": {
+                        "siret": "35600000000048",
+                        "adresse": "9 RUE DU COLONEL PIERRE AVIA 75015 PARIS",
+                        "est_siege": true,
+                        "etat_administratif": "A"
+                    },
+                    "matching_etablissements": [
+                        { "siret": "35600000024230", "est_siege": false, "etat_administratif": "C" },
+                        { "siret": "35600000024249", "est_siege": false, "etat_administratif": "C" }
+                    ]
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let list = search_establishments(&http, &config, "356000000", "LA POSTE")
+            .await
+            .expect("tous fermes doit degrader sur le siege seul");
+
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].siret, "35600000000048");
+    }
+
+    #[tokio::test]
+    async fn search_establishments_selectionne_la_bonne_entite_parmi_les_homonymes() {
+        // Deux entites homonymes de sirens differents, chacune avec ses propres
+        // etablissements. On verifie que seuls ceux du siren demande remontent et
+        // qu'on ne melange pas avec l'autre entite.
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 2,
+                "results": [
+                    {
+                        "siren": "111111111",
+                        "nom_complet": "ACME",
+                        "siege": {
+                            "siret": "11111111100001",
+                            "adresse": "1 RUE A",
+                            "est_siege": true,
+                            "etat_administratif": "A"
+                        },
+                        "matching_etablissements": [
+                            { "siret": "11111111100020", "adresse": "20 RUE A", "est_siege": false, "etat_administratif": "A" }
+                        ]
+                    },
+                    {
+                        "siren": "222222222",
+                        "nom_complet": "ACME",
+                        "siege": {
+                            "siret": "22222222200001",
+                            "adresse": "1 RUE B",
+                            "est_siege": true,
+                            "etat_administratif": "A"
+                        },
+                        "matching_etablissements": [
+                            { "siret": "22222222200030", "adresse": "30 RUE B", "est_siege": false, "etat_administratif": "A" }
+                        ]
+                    }
+                ]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        // On demande la seconde entite : seuls ses etablissements doivent remonter.
+        let list = search_establishments(&http, &config, "222222222", "ACME")
+            .await
+            .expect("doit selectionner l'entite par siren");
+
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].siret, "22222222200001");
+        assert!(list[0].is_siege);
+        assert_eq!(list[1].siret, "22222222200030");
+        // Aucun etablissement de la premiere entite ne doit apparaitre.
+        assert!(list.iter().all(|c| c.siret.starts_with("22222222")));
+    }
+
+    #[tokio::test]
+    async fn search_establishments_siren_duplique_prend_la_premiere_entree() {
+        // Cas theorique (l'API garantit l'unicite du SIREN, mais on verrouille le
+        // comportement de `.find`) : deux entrees `results` portant le MEME siren.
+        // On retient la PREMIERE, conformement a `iter().find`.
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 2,
+                "results": [
+                    {
+                        "siren": "333333333",
+                        "nom_complet": "DOUBLON",
+                        "siege": {
+                            "siret": "33333333300001",
+                            "adresse": "1 RUE PREMIERE",
+                            "est_siege": true,
+                            "etat_administratif": "A"
+                        },
+                        "matching_etablissements": []
+                    },
+                    {
+                        "siren": "333333333",
+                        "nom_complet": "DOUBLON",
+                        "siege": {
+                            "siret": "33333333300099",
+                            "adresse": "99 RUE SECONDE",
+                            "est_siege": true,
+                            "etat_administratif": "A"
+                        },
+                        "matching_etablissements": []
+                    }
+                ]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let list = search_establishments(&http, &config, "333333333", "DOUBLON")
+            .await
+            .expect("doit resoudre la liste");
+
+        // La premiere entree gagne : son siege (SIRET ...00001), pas le second.
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].siret, "33333333300001");
+    }
+
+    #[tokio::test]
+    async fn search_establishments_entite_introuvable_renvoie_vide_sans_erreur() {
+        // Aucun result ne porte le siren demande (homonyme non remonte) :
+        // degradation, Vec vide, pas d'erreur.
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "999999999",
+                    "nom_complet": "AUTRE ENTITE",
+                    "siege": {
+                        "siret": "99999999900001",
+                        "est_siege": true,
+                        "etat_administratif": "A"
+                    }
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let list = search_establishments(&http, &config, "356000000", "INTROUVABLE")
+            .await
+            .expect("entite introuvable n'est pas une erreur");
+
+        assert!(list.is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_establishments_siege_sans_siret_renvoie_les_matching_actifs() {
+        // Siege present mais sans SIRET (non injectable) : la liste est composee
+        // des seuls matching actifs, sans siege en tete.
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "siege": {
+                        "adresse": "9 RUE DU COLONEL PIERRE AVIA 75015 PARIS",
+                        "est_siege": true,
+                        "etat_administratif": "A"
+                    },
+                    "matching_etablissements": [
+                        { "siret": "35600000024221", "adresse": "12 RUE DU PORT", "est_siege": false, "etat_administratif": "A" },
+                        { "siret": "35600000024230", "est_siege": false, "etat_administratif": "C" }
+                    ]
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let list = search_establishments(&http, &config, "356000000", "LA POSTE")
+            .await
+            .expect("siege sans siret doit lister les matching actifs");
+
+        // Pas de siege injectable, seul l'actif S1 remonte (S2 ferme exclu).
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].siret, "35600000024221");
+        assert!(!list[0].is_siege);
+    }
+
+    #[tokio::test]
+    async fn search_establishments_demande_limite_matching_cent() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .and(query_param("limite_matching_etablissements", "100"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "siege": {
+                        "siret": "35600000000048",
+                        "est_siege": true,
+                        "etat_administratif": "A"
+                    }
+                }]
+            })))
+            .mount(&server)
+            .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let list = search_establishments(&http, &config, "356000000", "LA POSTE")
+            .await
+            .expect("la requete doit porter limite_matching_etablissements=100");
+
+        assert_eq!(list.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn search_establishments_statut_503_donne_lookup_unavailable() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let result = search_establishments(&http, &config, "356000000", "LA POSTE").await;
+
+        assert!(matches!(result, Err(AppError::CompanyLookupUnavailable)));
+    }
+
+    #[tokio::test]
+    async fn search_establishments_statut_429_donne_lookup_unavailable() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .respond_with(ResponseTemplate::new(429))
+            .mount(&server)
+            .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let result = search_establishments(&http, &config, "356000000", "LA POSTE").await;
+
+        assert!(matches!(result, Err(AppError::CompanyLookupUnavailable)));
+    }
+
+    #[tokio::test]
+    async fn search_establishments_indisponibilite_reseau_donne_lookup_unavailable() {
+        // Port mort : l'envoi reseau echoue, comme un timeout.
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = "http://127.0.0.1:1".to_string();
+        let http = reqwest::Client::new();
+
+        let result = search_establishments(&http, &config, "356000000", "LA POSTE").await;
+
+        assert!(matches!(result, Err(AppError::CompanyLookupUnavailable)));
+    }
+
+    #[tokio::test]
+    async fn search_establishments_corps_illisible_en_200_donne_lookup_unavailable() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("pas du json"))
+            .mount(&server)
+            .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let result = search_establishments(&http, &config, "356000000", "LA POSTE").await;
+
+        assert!(matches!(result, Err(AppError::CompanyLookupUnavailable)));
+    }
+
+    // ---------------------------------------------------------------------
+    // search_establishments : cas limites complementaires (renfort T-12-07).
+    // matching sans siret, entite en 3e position, aucun etablissement
+    // exploitable, dedup siege vs matching, ordre des actifs preserve.
+    // ---------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn search_establishments_exclut_un_matching_sans_siret() {
+        // Un matching actif SANS siret ne doit pas se glisser dans la liste
+        // (non selectionnable), l'autre actif avec siret reste. Verifie le
+        // chemin complet (transport plus build).
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "siege": {
+                        "siret": "35600000000048",
+                        "est_siege": true,
+                        "etat_administratif": "A"
+                    },
+                    "matching_etablissements": [
+                        { "adresse": "adresse sans siret", "est_siege": false, "etat_administratif": "A" },
+                        { "siret": "35600000024221", "adresse": "12 RUE DU PORT", "est_siege": false, "etat_administratif": "A" }
+                    ]
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let list = search_establishments(&http, &config, "356000000", "LA POSTE")
+            .await
+            .expect("doit renvoyer la liste sans l'element sans siret");
+
+        // Siege plus l'unique matching avec siret : aucun element vide ne passe.
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].siret, "35600000000048");
+        assert_eq!(list[1].siret, "35600000024221");
+        assert!(list.iter().all(|c| !c.siret.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn search_establishments_selectionne_l_entite_en_troisieme_position() {
+        // L'entite cible n'est ni la 1re ni la 2e de results mais la 3e : la
+        // selection par siren la retrouve quand meme et ne prend que SES
+        // etablissements.
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 3,
+                "results": [
+                    {
+                        "siren": "111111111",
+                        "nom_complet": "ACME",
+                        "siege": { "siret": "11111111100001", "est_siege": true, "etat_administratif": "A" },
+                        "matching_etablissements": [
+                            { "siret": "11111111100020", "est_siege": false, "etat_administratif": "A" }
+                        ]
+                    },
+                    {
+                        "siren": "222222222",
+                        "nom_complet": "ACME",
+                        "siege": { "siret": "22222222200001", "est_siege": true, "etat_administratif": "A" },
+                        "matching_etablissements": [
+                            { "siret": "22222222200030", "est_siege": false, "etat_administratif": "A" }
+                        ]
+                    },
+                    {
+                        "siren": "333333333",
+                        "nom_complet": "ACME",
+                        "siege": { "siret": "33333333300001", "est_siege": true, "etat_administratif": "A" },
+                        "matching_etablissements": [
+                            { "siret": "33333333300040", "est_siege": false, "etat_administratif": "A" }
+                        ]
+                    }
+                ]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let list = search_establishments(&http, &config, "333333333", "ACME")
+            .await
+            .expect("doit retrouver l'entite en 3e position");
+
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].siret, "33333333300001");
+        assert!(list[0].is_siege);
+        assert_eq!(list[1].siret, "33333333300040");
+        // Aucun etablissement des deux premieres entites.
+        assert!(list.iter().all(|c| c.siret.starts_with("33333333")));
+    }
+
+    #[tokio::test]
+    async fn search_establishments_entite_trouvee_mais_aucun_etablissement_donne_vide() {
+        // L'entite est bien selectionnee (bon siren) mais siege sans siret ET
+        // matching tous fermes : Ok(vec![]) (liste vide), pas d'erreur.
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "siege": {
+                        "adresse": "9 RUE DU COLONEL PIERRE AVIA 75015 PARIS",
+                        "est_siege": true,
+                        "etat_administratif": "A"
+                    },
+                    "matching_etablissements": [
+                        { "siret": "35600000024230", "est_siege": false, "etat_administratif": "C" },
+                        { "siret": "35600000024249", "est_siege": false, "etat_administratif": "C" }
+                    ]
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let list = search_establishments(&http, &config, "356000000", "LA POSTE")
+            .await
+            .expect("aucun etablissement exploitable n'est pas une erreur");
+
+        assert!(list.is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_establishments_dedup_siege_prime_sur_la_version_matching() {
+        // Le SIRET du siege apparait aussi dans matching, actif, mais avec
+        // est_siege=false. Apres dedup : une seule occurrence du SIRET du siege,
+        // c'est la version siege (is_siege true) qui ouvre la liste, pas la
+        // version matching (qui aurait is_siege false).
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "siege": {
+                        "siret": "35600000000048",
+                        "est_siege": true,
+                        "etat_administratif": "A"
+                    },
+                    "matching_etablissements": [
+                        { "siret": "35600000000048", "est_siege": false, "etat_administratif": "A" },
+                        { "siret": "35600000024221", "est_siege": false, "etat_administratif": "A" }
+                    ]
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let list = search_establishments(&http, &config, "356000000", "LA POSTE")
+            .await
+            .expect("doit dedoublonner le siege");
+
+        assert_eq!(list.len(), 2);
+        let count_siege = list.iter().filter(|c| c.siret == "35600000000048").count();
+        assert_eq!(count_siege, 1);
+        // C'est bien la version siege en tete (is_siege true), pas la version
+        // matching (est_siege false).
+        assert_eq!(list[0].siret, "35600000000048");
+        assert!(list[0].is_siege);
+        assert_eq!(list[1].siret, "35600000024221");
+    }
+
+    #[tokio::test]
+    async fn search_establishments_preserve_l_ordre_des_matching_actifs() {
+        // Plusieurs actifs S1, S3, S5 dans cet ordre dans la reponse : meme ordre
+        // apres le siege, sans tri cote client. Un ferme intercale est exclu sans
+        // perturber l'ordre des actifs.
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "siege": {
+                        "siret": "35600000000048",
+                        "est_siege": true,
+                        "etat_administratif": "A"
+                    },
+                    "matching_etablissements": [
+                        { "siret": "35600000000101", "est_siege": false, "etat_administratif": "A" },
+                        { "siret": "35600000000202", "est_siege": false, "etat_administratif": "C" },
+                        { "siret": "35600000000303", "est_siege": false, "etat_administratif": "A" },
+                        { "siret": "35600000000505", "est_siege": false, "etat_administratif": "A" }
+                    ]
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let list = search_establishments(&http, &config, "356000000", "LA POSTE")
+            .await
+            .expect("doit preserver l'ordre des actifs");
+
+        let sirets: Vec<&str> = list.iter().map(|c| c.siret.as_str()).collect();
+        assert_eq!(
+            sirets,
+            vec![
+                "35600000000048",
+                "35600000000101",
+                "35600000000303",
+                "35600000000505"
+            ]
+        );
     }
 }

@@ -82,6 +82,7 @@ Ordre exécutable, dépendances en premier. Chaque tâche est atomique (moins de
 **Dépend de** : T-12-02, T-12-04
 **Critère d'acceptation** : tests avec mock/fixtures : entité multi-établissements -> liste siège + établissements actifs, fermés exclus, doublon siège dédupliqué ; matching vide -> liste = siège seul (dégradation, AC 11).
 **Effort estimé** : ~45 min
+- [x] Réalisée
 
 ---
 
