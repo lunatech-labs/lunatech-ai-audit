@@ -103,6 +103,15 @@
       <label>Qualité et accessibilité des données (Q5)</label>
       <input type="range" name="q5_data" min="1" max="5" value="3">
 
+      <label>Quels éléments de socle technique avez-vous déjà en place ? (Q6)</label>
+      <div class="checkbox-group">
+        <label><input type="checkbox" name="q6_stack" value="cloud"> Cloud (infrastructure scalable)</label>
+        <label><input type="checkbox" name="q6_stack" value="api"> API et services exposés</label>
+        <label><input type="checkbox" name="q6_stack" value="pipelines"> Pipelines de données (ETL/ELT)</label>
+        <label><input type="checkbox" name="q6_stack" value="ml_env"> Environnement ML ou MLOps</label>
+        <label><input type="checkbox" name="q6_stack" value="monitoring"> Monitoring et observabilité</label>
+      </div>
+
       <label>Gouvernance et documentation de vos données (Q5b) - 1 = inexistant, 5 = mature et généralisé</label>
       <input type="range" name="q5b_data_gov" min="1" max="5" value="3">
 
@@ -111,6 +120,15 @@
 
       <label>Formation et montée en compétences AI (Q7b) - 1 = inexistant, 5 = mature et généralisé</label>
       <input type="range" name="q7b_talent_training" min="1" max="5" value="3">
+
+      <label>Quels dispositifs de gouvernance AI avez-vous ? (Q8)</label>
+      <div class="checkbox-group">
+        <label><input type="checkbox" name="q8_governance" value="charte"> Charte ou politique d'usage de l'AI</label>
+        <label><input type="checkbox" name="q8_governance" value="referent"> Référent ou DPO identifié</label>
+        <label><input type="checkbox" name="q8_governance" value="comite"> Comité de pilotage ou d'éthique AI</label>
+        <label><input type="checkbox" name="q8_governance" value="inventaire"> Inventaire ou registre des modèles et données</label>
+        <label><input type="checkbox" name="q8_governance" value="conformite"> Démarche de conformité (AI Act, NIST AI RMF)</label>
+      </div>
 
       <label>Adoption au quotidien (Q9)</label>
       <input type="range" name="q9_culture" min="1" max="5" value="3">

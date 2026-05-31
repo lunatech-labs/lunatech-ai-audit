@@ -78,20 +78,27 @@ pub struct Recommendations {
     pub ninety_days: Vec<ActionItem>,
 }
 
-/// Construit le plan d'action a partir du score, dans la locale demandée.
+/// Construit le plan d'action a partir des réponses déclarées, dans la locale
+/// demandée.
 ///
-/// Les actions sont déclenchées par les dimensions faibles (seuil < 50, voir
-/// SCORING.md), avec un POC toujours présent a 90 jours. Les titres et
-/// descriptions sont lus dans le catalogue i18n (section `[recommendations]`) ;
-/// les `mapping` (offres Lunatech, outils) restent en dur car ce sont des noms
-/// propres non traduisibles.
-pub fn recommendations(_assessment: &Assessment, score: &Score, locale: Locale) -> Recommendations {
+/// Les actions de dimension sont déclenchées par le score DECLARE (les réponses
+/// au questionnaire, via [`crate::scoring::dimensions::from_answers`]) et non par
+/// le score mixé. Le score mixé est en partie déflaté par l'absence de signal
+/// externe sur certaines dimensions (la Gouvernance n'a aucun signal externe par
+/// exemple), ce qui déclencherait des actions correctives sans rapport avec ce
+/// que l'entreprise a réellement déclaré. Le déclenchement reflète donc
+/// fidèlement l'auto-évaluation. Le seuil reste < 50 (voir SCORING.md), avec un
+/// POC toujours présent a 90 jours. Les titres et descriptions sont lus dans le
+/// catalogue i18n (section `[recommendations]`) ; les `mapping` (offres Lunatech,
+/// outils) restent en dur car ce sont des noms propres non traduisibles.
+pub fn recommendations(assessment: &Assessment, _score: &Score, locale: Locale) -> Recommendations {
     let r = &Catalog::global().get(locale).recommendations;
+    let declared = crate::scoring::dimensions::from_answers(&assessment.answers);
     let mut thirty = Vec::new();
     let mut sixty = Vec::new();
     let mut ninety = Vec::new();
 
-    if score.by_dimension.strategy < 50.0 {
+    if declared.strategy < 50.0 {
         thirty.push(ActionItem::new(
             &r.strategy_title,
             &r.strategy_desc,
@@ -100,7 +107,7 @@ pub fn recommendations(_assessment: &Assessment, score: &Score, locale: Locale) 
             locale,
         ));
     }
-    if score.by_dimension.data < 50.0 {
+    if declared.data < 50.0 {
         thirty.push(ActionItem::new(
             &r.data_title,
             &r.data_desc,
@@ -109,7 +116,7 @@ pub fn recommendations(_assessment: &Assessment, score: &Score, locale: Locale) 
             locale,
         ));
     }
-    if score.by_dimension.talent < 50.0 {
+    if declared.talent < 50.0 {
         sixty.push(ActionItem::new(
             &r.talent_title,
             &r.talent_desc,
@@ -118,7 +125,7 @@ pub fn recommendations(_assessment: &Assessment, score: &Score, locale: Locale) 
             locale,
         ));
     }
-    if score.by_dimension.governance < 50.0 {
+    if declared.governance < 50.0 {
         sixty.push(ActionItem::new(
             &r.governance_title,
             &r.governance_desc,
@@ -127,7 +134,7 @@ pub fn recommendations(_assessment: &Assessment, score: &Score, locale: Locale) 
             locale,
         ));
     }
-    if score.by_dimension.infrastructure < 50.0 {
+    if declared.infrastructure < 50.0 {
         ninety.push(ActionItem::new(
             &r.infrastructure_title,
             &r.infrastructure_desc,
@@ -177,14 +184,17 @@ mod tests {
         }
     }
 
-    fn dummy_assessment() -> Assessment {
+    /// Construit un Assessment portant les `answers` fournies (le reste est
+    /// neutre). Le déclenchement des recommandations lit ces réponses via
+    /// `from_answers`, plus le score mixé.
+    fn assessment_avec_answers(answers: serde_json::Value) -> Assessment {
         Assessment {
             id: "test".to_string(),
             siren: "000000000".to_string(),
             company_name: "Test".to_string(),
             naf_code: None,
             size_bucket: None,
-            answers: serde_json::json!({}),
+            answers,
             enrichment: serde_json::json!({}),
             email: None,
             consent_recontact: false,
@@ -196,9 +206,41 @@ mod tests {
         }
     }
 
+    /// Réponses déclarées BASSES sur les 6 dimensions : sliders au niveau 1
+    /// (score 0) et checkboxes vides (score 0). from_answers renvoie alors
+    /// toutes les dimensions sous le seuil 50, donc toutes les actions de
+    /// dimension se déclenchent.
+    fn assessment_reponses_basses() -> Assessment {
+        assessment_avec_answers(serde_json::json!({
+            "q3_stage": 1,
+            "q4_roadmap": 1,
+            "q5_data": 1,
+            "q7_talents": 1,
+            "q9_culture": 1,
+            "q10_budget": 1,
+            // q6_stack et q8_governance absents : checkbox_score -> 0.
+        }))
+    }
+
+    /// Réponses déclarées HAUTES sur les 6 dimensions : sliders au niveau 5
+    /// (score 100) et checkboxes pleines (5 cases -> 100). Toutes les dimensions
+    /// dépassent le seuil 50 : seule subsiste l'action POC a 90 jours.
+    fn assessment_reponses_hautes() -> Assessment {
+        assessment_avec_answers(serde_json::json!({
+            "q3_stage": 5,
+            "q4_roadmap": 5,
+            "q5_data": 5,
+            "q6_stack": ["cloud", "api", "pipelines", "ml_env", "monitoring"],
+            "q7_talents": 5,
+            "q8_governance": ["charte", "referent", "comite", "inventaire", "conformite"],
+            "q9_culture": 5,
+            "q10_budget": 5,
+        }))
+    }
+
     #[test]
     fn dimensions_faibles_remplissent_les_trois_horizons() {
-        let recs = recommendations(&dummy_assessment(), &low_score(), Locale::Fr);
+        let recs = recommendations(&assessment_reponses_basses(), &low_score(), Locale::Fr);
 
         assert!(!recs.thirty_days.is_empty(), "30 jours vide");
         assert!(!recs.sixty_days.is_empty(), "60 jours vide");
@@ -207,7 +249,7 @@ mod tests {
 
     #[test]
     fn chaque_action_est_complete() {
-        let recs = recommendations(&dummy_assessment(), &low_score(), Locale::Fr);
+        let recs = recommendations(&assessment_reponses_basses(), &low_score(), Locale::Fr);
         let all = recs
             .thirty_days
             .iter()
@@ -223,17 +265,10 @@ mod tests {
 
     #[test]
     fn poc_toujours_present_a_90_jours() {
-        // Toutes dimensions hautes : seul le POC doit subsister a 90 jours.
-        let mut score = low_score();
-        score.by_dimension = DimensionScores {
-            strategy: 80.0,
-            data: 80.0,
-            infrastructure: 80.0,
-            talent: 80.0,
-            governance: 80.0,
-            culture: 80.0,
-        };
-        let recs = recommendations(&dummy_assessment(), &score, Locale::Fr);
+        // Reponses declarees hautes sur les 6 dimensions : seul le POC doit
+        // subsister a 90 jours (le declenchement lit les reponses, pas le score
+        // mixe).
+        let recs = recommendations(&assessment_reponses_hautes(), &high_score(), Locale::Fr);
 
         assert!(recs.thirty_days.is_empty());
         assert!(recs.sixty_days.is_empty());
@@ -243,7 +278,7 @@ mod tests {
 
     #[test]
     fn aucun_em_dash_dans_les_textes() {
-        let recs = recommendations(&dummy_assessment(), &low_score(), Locale::Fr);
+        let recs = recommendations(&assessment_reponses_basses(), &low_score(), Locale::Fr);
         let all = recs
             .thirty_days
             .iter()
@@ -287,7 +322,7 @@ mod tests {
         // Une entreprise mature ne doit jamais planter le rendu : seul le POC
         // subsiste a 90 jours et reste complet (title/description/mapping
         // non vides, sans em dash).
-        let recs = recommendations(&dummy_assessment(), &high_score(), Locale::Fr);
+        let recs = recommendations(&assessment_reponses_hautes(), &high_score(), Locale::Fr);
 
         assert!(recs.thirty_days.is_empty(), "30 jours devrait etre vide");
         assert!(recs.sixty_days.is_empty(), "60 jours devrait etre vide");
@@ -323,7 +358,7 @@ mod tests {
     fn titres_en_different_du_fr_et_sans_mot_francais() {
         // La sortie EN doit etre une vraie traduction : titres distincts du FR
         // et sans mot francais evident comme "stratégie".
-        let assessment = dummy_assessment();
+        let assessment = assessment_reponses_basses();
         let fr = recommendations(&assessment, &low_score(), Locale::Fr);
         let en = recommendations(&assessment, &low_score(), Locale::En);
 
@@ -382,7 +417,7 @@ mod tests {
     fn recommendations_se_serialise_en_json() {
         // Le rapport Typst sérialise la structure complete : on vérifie que
         // les trois horizons sont présents et que chaque effort est une chaine.
-        let recs = recommendations(&dummy_assessment(), &low_score(), Locale::Fr);
+        let recs = recommendations(&assessment_reponses_basses(), &low_score(), Locale::Fr);
         let value = serde_json::to_value(&recs).expect("sérialisation Recommendations");
 
         for horizon in ["thirty_days", "sixty_days", "ninety_days"] {
@@ -402,7 +437,7 @@ mod tests {
     fn chaque_description_compte_deux_a_trois_phrases() {
         // AC 8 : description en 2 a 3 phrases. Test souple : on compte les
         // ponctuations de fin de phrase plutot qu'un nombre exact de mots.
-        let recs = recommendations(&dummy_assessment(), &low_score(), Locale::Fr);
+        let recs = recommendations(&assessment_reponses_basses(), &low_score(), Locale::Fr);
         let all = recs
             .thirty_days
             .iter()

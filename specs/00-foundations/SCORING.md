@@ -33,10 +33,12 @@ Chaque dimension donne un score sur 100, agrégé en moyenne pondérée.
 |---|---|---|---|
 | Stratégie | 20% | Q3, Q4, Q10 | INPI (brevets), BODACC (levées de fonds) |
 | Données | 20% | Q5 | site web scrap (mentions data) |
-| Infrastructure | 15% | Q6 | GitHub langages, site web tech |
+| Infrastructure | 15% | Q6 (q6_stack, cases à cocher) | GitHub langages, site web tech |
 | Talents | 20% | Q7 | France Travail (offres data/AI) |
-| Gouvernance | 10% | Q8 | aucun (purement déclaratif) |
+| Gouvernance | 10% | Q8 (q8_governance, cases à cocher) | aucun (purement déclaratif) |
 | Culture | 15% | Q9 | GitHub activité, site web blog tech |
+
+Les 6 dimensions sont désormais couvertes par au moins une question déclarative. En particulier, Infrastructure (q6_stack) et Gouvernance (q8_governance) sont des questions à cases à cocher (5 options chacune) effectivement posées dans le questionnaire. La Gouvernance n'ayant aucun signal externe, son score repose entièrement sur cette question : sans elle, la dimension valait 0 pour tout le monde.
 
 ## Calcul d'une dimension
 
@@ -97,6 +99,8 @@ Affichage : "Votre score de X est au Yème percentile de votre secteur (Z entrep
 V2 : on remplace progressivement les benchmarks hardcodés par les données agrégées des audits passés.
 
 ## Calcul des recommandations
+
+Le déclenchement des actions du plan 30-60-90 se fait sur le score DECLARE de chaque dimension (les réponses au questionnaire, via `from_answers`), au seuil < 50, et non sur le score mixé. Le score mixé est en partie déflaté par l'absence de signal externe sur certaines dimensions (la Gouvernance n'a aucun signal externe), ce qui ferait apparaître des actions correctives sans rapport avec ce que l'entreprise a réellement déclaré. Se caler sur le score déclaré reflète fidèlement l'auto-évaluation. Le POC à 90 jours reste toujours présent.
 
 Chaque dimension où le score est inférieur à la p50 sectorielle génère 1 à 2 recommandations issues de `data/recommendations.json`. Recommandations triées par :
 1. Score de la dimension (les pires en premier)
