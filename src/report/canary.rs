@@ -5,19 +5,19 @@
 //! les sorties utilisateur, l'absence de typographie interdite par la regle
 //! d'entreprise Lunatech (pas d'em dash, pas d'en dash, pas d'emoji).
 //!
-//! Couverture (cote FR ; le rendu EN du rapport est differe, voir plus bas) :
+//! Couverture :
 //! - (a) les catalogues `locales/fr.toml` ET `locales/en.toml` ne contiennent
 //!   aucun em dash (U+2014) ni en dash (U+2013), lus en brut a la compilation ;
 //! - (c) les corps email FR et EN rendus (html + texte) sont exempts d'em dash,
 //!   d'en dash et d'emoji ;
 //! - (d) aucune valeur du catalogue n'est vide (deja teste cote i18n, on n'y
-//!   ajoute qu'un filet specifique aux sections de la spec 03).
+//!   ajoute qu'un filet specifique aux sections de la spec 03) ;
+//! - (parite) un PDF rendu en EN ne contient aucun mot-declencheur FR et un PDF
+//!   FR aucun mot-declencheur EN (AC 13 / AC 31), via l'extracteur de texte
+//!   /ToUnicode partage `report::pdf::pdf_text::texte_pdf`.
 //!
 //! Le canary "PDF FR rendu" (point b de T-03-26) vit dans le module de tests de
-//! `report::pdf` pour reutiliser l'extracteur de texte /ToUnicode qui y est
-//! defini. Le canary de PARITE des langues dans le PDF (aucun mot FR dans le PDF
-//! EN et reciproquement) est explicitement DIFFERE : il exige un rendu EN du
-//! rapport, indisponible tant que la prose analytique n'est pas traduite.
+//! `report::pdf` pour reutiliser ce meme extracteur.
 
 #[cfg(test)]
 mod tests {
@@ -133,13 +133,171 @@ mod tests {
         }
     }
 
-    // DIFFERE : EN non rendu (rendu epingle FR), cf. tasks.md.
+    // --- Canary de PARITE des langues dans le PDF rendu (AC 13 / AC 31) ---------
     //
-    // Le canary "aucun mot FR dans le PDF EN et aucun mot EN dans le PDF FR" exige
-    // un rendu EN du rapport. Or le rendu reste epingle sur FR tant que la prose
-    // analytique n'est pas traduite (decision de portee, section i18n de
-    // specs/03-rapport-pdf-client/tasks.md). On documente donc ce test sans
-    // l'implementer : il faudra, une fois la prose EN disponible, rendre le PDF en
-    // Locale::En et asserter l'absence de marqueurs lexicaux de l'autre langue
-    // dans chaque rendu.
+    // Le rendu n'est plus epingle FR : un PDF EN doit etre integralement EN et un
+    // PDF FR integralement FR, sans melange. On rend une fixture dans chaque locale,
+    // on extrait le texte visible (via pdf_text::texte_pdf) et on asserte l'absence
+    // des mots-declencheurs de l'AUTRE langue. On exclut volontairement les mots
+    // identiques aux deux langues (noms propres Lunatech/Cisco/NIST, "Infrastructure",
+    // "Culture", "Data" ambigu) pour ne pas produire de faux positifs.
+
+    use crate::config::AppConfig;
+    use crate::models::{Assessment, DimensionScores, MaturityLevel, Score};
+    use crate::report::pdf::pdf_text::texte_pdf;
+    use crate::report::ReportData;
+    use crate::scoring::recommendations;
+
+    // Assessment complet et realiste : declenche les six dimensions, un cas
+    // d'usage et un plan d'action non vide, pour exercer tout le chrome du PDF.
+    fn assessment_complet() -> Assessment {
+        Assessment {
+            id: "canary-1".into(),
+            siren: "123456789".into(),
+            company_name: "Acme".into(),
+            naf_code: Some("62.01Z".into()),
+            size_bucket: Some("PE".into()),
+            answers: serde_json::json!({
+                "q3_stage": "pilote",
+                "q4_roadmap": "oui",
+                "q5_data": "partielles",
+                "q6_stack": "cloud",
+                "q7_talents": "interne",
+                "q8_governance": "charte",
+                "q9_culture": "ouverte",
+                "q10_budget": "alloue",
+                "q12_usecase": "Automatiser le support client.",
+                "q13_data": "a_nettoyer",
+                "q14_sponsor": "comex",
+                "q15_horizon": "3_6"
+            }),
+            enrichment: serde_json::json!({}),
+            email: None,
+            consent_recontact: false,
+            created_at: Some("2026-05-30T12:00:00+00:00".into()),
+            completed_at: Some("2026-05-30T12:00:00+00:00".into()),
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
+        }
+    }
+
+    // Score volontairement bas sur toutes les dimensions : declenche toutes les
+    // recommandations (donc tous les badges d'effort) pour exercer leur libelle.
+    fn score_bas() -> Score {
+        let dims = DimensionScores {
+            strategy: 20.0,
+            data: 25.0,
+            infrastructure: 30.0,
+            talent: 35.0,
+            governance: 15.0,
+            culture: 40.0,
+        };
+        Score {
+            global: 28.0,
+            level: MaturityLevel::from_score(28.0),
+            by_dimension: dims,
+            gap_perception: 8.0,
+            score_self: 36.0,
+            score_external: 28.0,
+            score_usecase: 55.0,
+        }
+    }
+
+    // Rend le PDF d'une fixture dans la locale demandee et en extrait le texte.
+    fn texte_du_pdf(locale: Locale) -> String {
+        let config = AppConfig::for_tests();
+        let assessment = assessment_complet();
+        let score = score_bas();
+        let recs = recommendations(&assessment, &score, locale);
+        let data = ReportData::build(&config, &assessment, &score, &recs, None, locale)
+            .unwrap_or_else(|e| panic!("build ReportData {locale} echoue : {e:?}"));
+        let pdf = crate::report::pdf::build(&data)
+            .unwrap_or_else(|e| panic!("build PDF {locale} echoue : {e:?}"));
+        texte_pdf(&pdf)
+    }
+
+    // Mots FR caracteristiques qui ne doivent JAMAIS apparaitre dans un PDF EN.
+    // On evite les mots identiques aux deux langues (Infrastructure, Culture,
+    // Data ambigu, noms propres). Les accents sont restitues par texte_pdf. Les
+    // tokens courts sont bordes d'espaces pour ne pas matcher un mot EN qui les
+    // contient ("mai" dans "main", "ans" dans "plans").
+    const DECLENCHEURS_FR: &[&str] = &[
+        "Stratégie",
+        "Données",
+        "Méthodologie",
+        "Référence",
+        "Niveau",
+        "Optimisé",
+        "Reproductible",
+        "Défini",
+        "Secteur",
+        "Effectif",
+        "Anciennete",
+        "Siège",
+        "partiel",
+        "faible",
+        "moyen",
+        "élevé",
+        "sur 100",
+        " ans ",
+        " mai ",
+        " juin ",
+        " janvier ",
+        "entreprise",
+    ];
+
+    // Mots EN caracteristiques qui ne doivent JAMAIS apparaitre dans un PDF FR.
+    // On exclut les ambigus identiques au FR : "Reference" (catalogue FR ET EN ont
+    // "Reference" pour footer_reference) et "Strategy" (present dans le nom propre
+    // non traduit "Lunatech AI Strategy Sprint", rendu dans les deux langues).
+    const DECLENCHEURS_EN: &[&str] = &[
+        "Methodology",
+        "Level",
+        "Optimized",
+        "Reproducible",
+        "Defined",
+        "Sector",
+        "Workforce",
+        "Seniority",
+        "partial",
+        " low ",
+        " medium ",
+        " high ",
+        "out of 100",
+        " years",
+    ];
+
+    // AC 13 : un PDF EN ne contient aucun mot-declencheur FR. C'est le critere
+    // d'acceptation du lot (parite des langues, aucun melange).
+    #[test]
+    #[serial_test::serial(typst)]
+    fn pdf_en_sans_mot_francais() {
+        let texte = texte_du_pdf(Locale::En);
+        let restes: Vec<&str> = DECLENCHEURS_FR
+            .iter()
+            .copied()
+            .filter(|mot| texte.contains(mot))
+            .collect();
+        assert!(
+            restes.is_empty(),
+            "mots FR residuels dans le PDF EN : {restes:?}"
+        );
+    }
+
+    // AC 31 : un PDF FR ne contient aucun mot-declencheur EN (symetrie).
+    #[test]
+    #[serial_test::serial(typst)]
+    fn pdf_fr_sans_mot_anglais() {
+        let texte = texte_du_pdf(Locale::Fr);
+        let restes: Vec<&str> = DECLENCHEURS_EN
+            .iter()
+            .copied()
+            .filter(|mot| texte.contains(mot))
+            .collect();
+        assert!(
+            restes.is_empty(),
+            "mots EN residuels dans le PDF FR : {restes:?}"
+        );
+    }
 }

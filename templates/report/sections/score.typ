@@ -1,7 +1,8 @@
 // sections/score.typ
 // Section score (AC 5) : score global sur 100 avec jauge et niveau AI-CAM
 // (libelle + description). Le gap de perception est traite dans sa propre section
-// (sections/perception.typ) pour eviter le doublon. Textes FR, sans em dash.
+// (sections/perception.typ) pour eviter le doublon. Libelles lus dans data.strings
+// (FR ou EN), sans em dash.
 
 #import "/theme.typ": *
 #import "/components.typ": *

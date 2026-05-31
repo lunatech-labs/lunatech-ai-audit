@@ -1,13 +1,15 @@
 // sections/action_plan.typ
 // Section plan d'action (AC 8) : trois horizons 30 / 60 / 90 jours. Chaque action
 // affiche titre, description, effort (badge pill) et mapping. Listes vides gerees
-// proprement. Textes FR, sans em dash ni emoji.
+// proprement. Libelles lus dans data.strings (FR ou EN), sans em dash ni emoji.
 
 #import "/theme.typ": *
 #import "/components.typ": *
 
-// Rend une action : titre, badge d'effort, description, mapping.
-#let action-item(item, brand) = {
+// Rend une action : titre, badge d'effort, description, mapping. `plan` porte les
+// libelles localises (prefixes d'effort et d'accompagnement) ; `item.effort_label`
+// est l'effort deja traduit cote Rust (faible/low...), jamais la variante serde.
+#let action-item(item, plan, brand) = {
   block(
     width: 100%,
     above: 8pt,
@@ -19,35 +21,36 @@
         align: (left + horizon, right + horizon),
         column-gutter: 8pt,
         text(size: size-body, weight: "semibold", fill: ink, item.title),
-        pill("Effort : " + item.effort, color: bordeaux),
+        pill(plan.effort_prefix + item.effort_label, color: bordeaux),
       )
       v(3pt)
       text(size: size-body, fill: ink, item.description)
       v(2pt)
-      caption-text("Accompagnement : " + item.mapping)
+      caption-text(plan.support_prefix + item.mapping)
     },
   )
 }
 
 // Rend un horizon : sous-titre puis les actions, ou un encart si la liste est
 // vide (graceful degradation).
-#let horizon(titre, items, brand) = {
+#let horizon(titre, items, plan, brand) = {
   subsection-title(titre)
   if items.len() == 0 {
-    caption-text("Aucune action a ce stade. Completez votre audit pour enrichir le plan.")
+    caption-text(plan.empty)
   } else {
     for item in items {
-      action-item(item, brand)
+      action-item(item, plan, brand)
     }
   }
 }
 
 #let action-plan(data, brand) = {
+  let plan = data.strings.report.plan
   section-title(data.strings.report.section_plan)
 
-  horizon("Sous 30 jours", data.action_plan.thirty_days, brand)
+  horizon(plan.horizon_30, data.action_plan.thirty_days, plan, brand)
   v(8pt)
-  horizon("Sous 60 jours", data.action_plan.sixty_days, brand)
+  horizon(plan.horizon_60, data.action_plan.sixty_days, plan, brand)
   v(8pt)
-  horizon("Sous 90 jours", data.action_plan.ninety_days, brand)
+  horizon(plan.horizon_90, data.action_plan.ninety_days, plan, brand)
 }

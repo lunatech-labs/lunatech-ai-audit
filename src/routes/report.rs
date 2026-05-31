@@ -116,15 +116,13 @@ pub(crate) struct RenderedReport {
 
 /// Point UNIQUE de selection de la locale de rendu du rapport.
 ///
-/// Le rendu est volontairement epingle sur FR tant que la prose analytique du
-/// rapport (plan 30-60-90, paragraphes de dimensions, resume) n'est pas traduite
-/// en EN : un EN partiel violerait l'invariant "aucun melange de langues"
-/// (decision de portee EN, tasks.md). Toute la charpente i18n est cablee (la
-/// locale demandee est resolue par `LocaleExt`), mais on la neutralise ici. Le
-/// jour ou la prose EN existe, il suffira de renvoyer `_requested` pour activer
-/// EN, sans toucher aux appelants.
-pub(crate) fn render_locale(_requested: crate::i18n::Locale) -> crate::i18n::Locale {
-    crate::i18n::Locale::Fr
+/// La prose analytique (plan 30-60-90, paragraphes de dimensions, resume) et le
+/// chrome des templates sont desormais entierement traduits FR/EN : le rendu
+/// suit donc la locale demandee, resolue en amont par `LocaleExt` (route directe)
+/// ou par `report_token_locale` (route tokenisee). Le canary de parite FR/EN du
+/// PDF (voir `report::canary`) garantit qu'aucun melange de langues ne subsiste.
+pub(crate) fn render_locale(requested: crate::i18n::Locale) -> crate::i18n::Locale {
+    requested
 }
 
 /// Genere et renvoie le PDF de l'audit (`GET /audit/:id/report.pdf`).
@@ -141,9 +139,9 @@ pub(crate) fn render_locale(_requested: crate::i18n::Locale) -> crate::i18n::Loc
 /// (T-03-25), ou un token n'existe que pour un audit finalise.
 ///
 /// La locale demandee est resolue par `LocaleExt` puis passee par `render_locale`
-/// (rendu epingle FR). Le nom de fichier est localise et derive du numero de
-/// reference d'audit (AC 32) ; la reference est nettoyee avant insertion dans
-/// l'en-tete `Content-Disposition`.
+/// (rendu dans la locale demandee). Le nom de fichier est localise et derive du
+/// numero de reference d'audit (AC 32) ; la reference est nettoyee avant insertion
+/// dans l'en-tete `Content-Disposition`.
 pub async fn download_pdf(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -153,8 +151,8 @@ pub async fn download_pdf(
     let score = scoring::compute(&assessment);
     let medians = median_scores_for(&assessment);
 
-    // Locale de rendu epinglee FR (render_locale) tant que la prose EN n'est
-    // pas livree : les recos sont construites dans cette meme locale.
+    // Locale de rendu = locale demandee (render_locale) : les recos sont
+    // construites dans cette meme locale, comme le ReportData et le nom de fichier.
     let locale = render_locale(requested);
     let recs = scoring::recommendations(&assessment, &score, locale);
     let rendered = render_audit_pdf(
@@ -359,8 +357,8 @@ mod integration {
     #[serial_test::serial(typst)]
     async fn route_audit_complet_renvoie_un_pdf_conforme() {
         let state = state_de_test().await;
-        // Session FR (defaut LocaleExt) : le nom de fichier doit etre prefixe
-        // `rapport-`. Le rendu est de toute facon epingle FR (render_locale).
+        // Session FR (defaut LocaleExt) : le rendu suit la locale, donc le nom de
+        // fichier doit etre prefixe `rapport-`.
         let response = download_pdf(
             State(state),
             Path(ID_COMPLET.to_string()),

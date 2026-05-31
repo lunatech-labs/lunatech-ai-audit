@@ -1,10 +1,10 @@
 // sections/cover.typ
 // Page de couverture (AC 3) : bloc nuit en haut de page portant le logo Lunatech
-// (wordmark blanc lisible sur sombre), le titre "Audit AI-Readiness", le nom de
-// societe et le bloc d'identification enrichi (siren, secteur, effectif,
-// anciennete, siege, date) en texte clair. C'est le principal bloc nuit du
-// document, le reste du PDF est clair. Si l'audit est partiel, le bandeau y
-// figure sous le bloc nuit. Textes FR, sans em dash ni emoji.
+// (wordmark blanc lisible sur sombre), le titre du rapport, le nom de societe et
+// le bloc d'identification enrichi (siren, secteur, effectif, anciennete, siege,
+// date) en texte clair. C'est le principal bloc nuit du document, le reste du PDF
+// est clair. Si l'audit est partiel, le bandeau y figure sous le bloc nuit. Tous
+// les libelles sont lus dans data.strings (FR ou EN), sans em dash ni emoji.
 
 #import "/theme.typ": *
 #import "/components.typ": *
@@ -26,6 +26,7 @@
   }
 
   let company = data.company
+  let labels = data.strings.report.cover
 
   // Bloc nuit portant le logo et l'identification, pose en haut de page.
   block(
@@ -41,7 +42,7 @@
 
       v(48pt)
 
-      text(font: serif-family, size: size-cover-title, fill: paper-warm, "Audit AI-Readiness")
+      text(font: serif-family, size: size-cover-title, fill: paper-warm, data.strings.report.title)
 
       v(8pt)
       rule-accent()
@@ -56,45 +57,45 @@
 
       v(24pt)
 
-      field("SIREN", company.siren)
+      field(labels.field_siren, company.siren)
       if company.naf_label != none {
         v(4pt)
-        field("Secteur", company.naf_label)
+        field(labels.field_sector, company.naf_label)
       }
       if company.size_label != none {
         v(4pt)
-        field("Effectif", company.size_label)
+        field(labels.field_workforce, company.size_label)
       }
       // Anciennete : si l'age est connu, on l'affiche en annees et on complete
       // avec l'annee de creation si elle est disponible ; sinon repli sur
-      // age_context.
+      // age_context. Les gabarits localises interpolent {years} et {created}.
       if company.age_years != none {
         v(4pt)
         let anciennete = if company.created_year != none {
-          [#company.age_years ans, creee en #company.created_year]
+          labels.seniority_with_year.replace("{years}", str(company.age_years)).replace("{created}", str(company.created_year))
         } else {
-          [#company.age_years ans]
+          labels.seniority_years.replace("{years}", str(company.age_years))
         }
-        field("Anciennete", anciennete)
+        field(labels.field_seniority, anciennete)
       } else if company.age_context != none {
         v(4pt)
-        field("Anciennete", company.age_context)
+        field(labels.field_seniority, company.age_context)
       }
       // Siege : adresse deja bornee en longueur cote Rust (troncature sur les
       // caracteres, cf. CompanyProfile::address). On affiche telle quelle, aucun
       // slice ni len cote Typst (qui opereraient sur des octets et paniqueraient).
       if company.address != none {
         v(4pt)
-        field("Siege", company.address)
+        field(labels.field_hq, company.address)
       }
       v(4pt)
-      field("Date de l'audit", data.meta.audit_date)
+      field(labels.field_date, data.meta.audit_date)
     },
   )
 
   // Bandeau d'audit partiel pose sur fond clair, sous le bloc nuit.
   if data.partial {
     v(20pt)
-    partial-banner()
+    partial-banner(data.strings.report.partial.title, data.strings.report.partial.body)
   }
 }

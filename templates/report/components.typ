@@ -2,14 +2,15 @@
 // Composants reutilisables du rapport PDF, "Editorial ivoire et bordeaux" :
 // en-tete, pied de page, jauge de score et bandeau d'audit partiel, habilles pour
 // le fond papier clair (filets bordeaux fins, texte encre). Importe le theme pour
-// les couleurs et les tailles. Tous les textes utilisateur sont en francais, sans
-// em dash ni emoji.
+// les couleurs et les tailles. Tous les textes utilisateur sont localises (passes
+// par data.strings depuis les sections), sans em dash ni emoji.
 
 #import "/theme.typ": *
 
 // En-tete de page : titre du document a gauche, nom de la societe a droite,
-// separes par un filet bordeaux fin. A passer a `set page(header: ...)`.
-#let header(company-name) = {
+// separes par un filet bordeaux fin. Le titre est localise (passe par report.typ
+// depuis data.strings). A passer a `set page(header: ...)`.
+#let header(title, company-name) = {
   block(
     width: 100%,
     stroke: (bottom: 0.5pt + bordeaux),
@@ -17,7 +18,7 @@
     grid(
       columns: (1fr, auto),
       align: (left, right),
-      caption-text("Audit AI-Readiness"),
+      caption-text(title),
       caption-text(company-name),
     ),
   )
@@ -81,8 +82,9 @@
 
 // Bandeau visible signalant un audit partiel, lisible sur fond clair : fond papier
 // contraste, filet gauche bordeaux, texte encre. Le libelle texte porte
-// l'information, jamais la seule couleur. Sans em dash ni emoji.
-#let partial-banner() = {
+// l'information, jamais la seule couleur. `title` (amorce en gras) et `body`
+// (invitation) sont localises (data.strings.report.partial). Sans em dash ni emoji.
+#let partial-banner(title, body) = {
   block(
     width: 100%,
     fill: paper-pale,
@@ -97,14 +99,14 @@
         size: size-body,
         weight: "semibold",
         fill: ink,
-        "Audit partiel.",
+        title,
       )
       h(6pt)
       text(
         font: font-family,
         size: size-body,
         fill: ink,
-        "Completez votre questionnaire pour debloquer toutes les sections.",
+        body,
       )
     },
   )

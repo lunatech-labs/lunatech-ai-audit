@@ -60,16 +60,24 @@ pub struct ActionItem {
     pub title: String,
     pub description: String,
     pub effort: Effort,
+    /// Libelle d'effort deja localise dans la locale du plan (`faible`/`low`...),
+    /// lu tel quel par le template Typst. Resoud le rendu multilingue de l'effort
+    /// sans exposer la variante serde FR au template (spec 03).
+    pub effort_label: String,
     pub mapping: String,
 }
 
 impl ActionItem {
     /// Raccourci de construction interne (chaines littérales en français).
-    fn new(title: &str, description: &str, effort: Effort, mapping: &str) -> Self {
+    ///
+    /// `effort_label` est rempli depuis le catalogue dans la `locale` donnee, de
+    /// sorte que le template n'a pas a deviner la traduction de l'effort.
+    fn new(title: &str, description: &str, effort: Effort, mapping: &str, locale: Locale) -> Self {
         Self {
             title: title.to_string(),
             description: description.to_string(),
             effort,
+            effort_label: effort.label_for(locale).to_string(),
             mapping: mapping.to_string(),
         }
     }
@@ -102,6 +110,7 @@ pub fn recommendations(_assessment: &Assessment, score: &Score, locale: Locale) 
             &r.strategy_desc,
             Effort::Moyen,
             "Lunatech AI Strategy Sprint",
+            locale,
         ));
     }
     if score.by_dimension.data < 50.0 {
@@ -110,6 +119,7 @@ pub fn recommendations(_assessment: &Assessment, score: &Score, locale: Locale) 
             &r.data_desc,
             Effort::Faible,
             "OpenMetadata",
+            locale,
         ));
     }
     if score.by_dimension.talent < 50.0 {
@@ -118,6 +128,7 @@ pub fn recommendations(_assessment: &Assessment, score: &Score, locale: Locale) 
             &r.talent_desc,
             Effort::Moyen,
             "Lunatech AI Foundations",
+            locale,
         ));
     }
     if score.by_dimension.governance < 50.0 {
@@ -126,6 +137,7 @@ pub fn recommendations(_assessment: &Assessment, score: &Score, locale: Locale) 
             &r.governance_desc,
             Effort::Moyen,
             "NIST AI RMF",
+            locale,
         ));
     }
     if score.by_dimension.infrastructure < 50.0 {
@@ -134,6 +146,7 @@ pub fn recommendations(_assessment: &Assessment, score: &Score, locale: Locale) 
             &r.infrastructure_desc,
             Effort::Eleve,
             "Hugging Face, MLflow, GitHub Actions",
+            locale,
         ));
     }
     ninety.push(ActionItem::new(
@@ -141,6 +154,7 @@ pub fn recommendations(_assessment: &Assessment, score: &Score, locale: Locale) 
         &r.poc_desc,
         Effort::Eleve,
         "Lunatech AI Strategy Sprint",
+        locale,
     ));
 
     Recommendations {
@@ -372,6 +386,7 @@ mod tests {
             "Description de test. Deuxieme phrase.",
             Effort::Moyen,
             "Lunatech AI Strategy Sprint",
+            Locale::Fr,
         );
         let value = serde_json::to_value(&item).expect("sérialisation ActionItem");
 

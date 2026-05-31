@@ -567,7 +567,7 @@ mod tests {
             "{PREAMBULE}\
              = Test\n\
              #score-gauge(72, color: bordeaux)\n\
-             #partial-banner()\n"
+             #partial-banner(\"Audit partiel.\", \"Completez votre questionnaire.\")\n"
         );
         let resultat = compile_source(&main);
         assert!(
@@ -608,7 +608,7 @@ mod tests {
         let main = format!(
             "{PREAMBULE}\
              #set page(\n\
-                 header: header(\"ACME SA\"),\n\
+                 header: header(\"Audit AI-Readiness\", \"ACME SA\"),\n\
                  footer: footer(\"Lunatech AI Audit\"),\n\
              )\n\
              #section-title(\"Titre de section\")\n\
@@ -706,6 +706,7 @@ mod tests {
             title: t.into(),
             description: "Mettez en place les conditions de succes de cette action.".into(),
             effort: Effort::Moyen,
+            effort_label: "moyen".into(),
             mapping: "Lunatech AI Strategy Sprint".into(),
         };
         Recommendations {
@@ -945,6 +946,7 @@ mod tests {
                 periode."
                 .into(),
             effort: Effort::Moyen,
+            effort_label: "moyen".into(),
             mapping: "Lunatech AI Strategy Sprint".into(),
         };
         Recommendations {

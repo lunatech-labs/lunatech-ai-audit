@@ -1,6 +1,7 @@
 // sections/summary.typ
 // Resume executif (AC 4, une page) : score global sur 100, niveau AI-CAM, et les
-// 3 messages cles (force, ecart, action). Textes FR, sans em dash ni emoji.
+// 3 messages cles (force, ecart, action). Libelles lus dans data.strings (FR ou
+// EN), sans em dash ni emoji.
 
 #import "/theme.typ": *
 #import "/components.typ": *
@@ -42,7 +43,8 @@
 
   v(16pt)
 
-  message("Point fort", data.summary.force, bordeaux)
-  message("Principal ecart", data.summary.ecart, muted)
-  message("Action prioritaire", data.summary.action, bordeaux)
+  let s = data.strings.report.summary
+  message(s.label_strength, data.summary.force, bordeaux)
+  message(s.label_gap, data.summary.ecart, muted)
+  message(s.label_action, data.summary.action, bordeaux)
 }

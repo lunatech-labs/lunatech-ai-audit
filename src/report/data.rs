@@ -183,7 +183,12 @@ pub struct ScoreBlock {
 #[derive(Debug, Clone, Serialize)]
 pub struct DimensionBlock {
     pub key: &'static str,
+    /// Libelle FR canonique de la dimension, verrouille par les tests et
+    /// conserve pour la stabilite du contrat. N'est plus rendu par le template
+    /// (qui lit `label`), pour eviter un libelle FR dans un PDF EN.
     pub label_fr: String,
+    /// Libelle localise dans la locale du rendu, lu par le template Typst.
+    pub label: String,
     pub score: u8,
     /// Médiane sectorielle p50, `None` si pas de benchmark.
     pub median: Option<u8>,
@@ -358,6 +363,7 @@ fn build_dimensions(
             DimensionBlock {
                 key,
                 label_fr: (*label).to_string(),
+                label: localized_label.to_string(),
                 score: value,
                 median: median_value,
                 paragraph: dimension_paragraph(localized_label, value, median_value, locale),
@@ -653,6 +659,7 @@ mod tests {
                 title: "Cadrer la stratégie AI".into(),
                 description: "Réunissez un comité de pilotage AI.".into(),
                 effort: Effort::Moyen,
+                effort_label: "moyen".into(),
                 mapping: "Lunatech AI Strategy Sprint".into(),
             }],
             sixty_days: vec![],

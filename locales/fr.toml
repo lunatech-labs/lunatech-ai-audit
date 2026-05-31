@@ -18,10 +18,58 @@ section_gaps = "Ecarts a combler"
 section_plan = "Plan d'action 30 - 60 - 90 jours"
 section_cta = "Prochaines etapes avec Lunatech"
 section_methodology = "Methodologie et sources"
+section_methodology_intro = "Cet audit s'appuie sur le referentiel des six piliers du Cisco AI Readiness Index et sur le cadre de gestion des risques NIST AI RMF. Les niveaux de maturite derivent du modele AI-CAM. Le score combine signaux externes, declaratif et faisabilite du cas d'usage."
 section_methodology_references = "References"
 footer_reference = "Reference"
 footer_page = "Page"
 filename_prefix = "rapport"
+
+# Bloc d'identification de la couverture (sections/cover.typ), aligne au
+# caractere pres sur les libelles FR actuels. {years} = nombre d'annees,
+# {created} = annee de creation.
+[report.cover]
+field_siren = "SIREN"
+field_sector = "Secteur"
+field_workforce = "Effectif"
+field_seniority = "Anciennete"
+field_hq = "Siege"
+field_date = "Date de l'audit"
+seniority_years = "{years} ans"
+seniority_with_year = "{years} ans, creee en {created}"
+
+# Bandeau d'audit partiel (components.typ), aligne au caractere pres.
+[report.partial]
+title = "Audit partiel."
+body = "Completez votre questionnaire pour debloquer toutes les sections."
+
+# Section dimensions (sections/dimensions.typ), alignee au caractere pres.
+# {median} = mediane sectorielle.
+[report.radar]
+intro = "Votre maturite est evaluee sur les six piliers du referentiel Cisco AI Readiness Index."
+radar_subtitle = "Profil global (radar)"
+radar_alt = "Description : le radar represente votre score sur 100 pour chacune des six dimensions (Strategie, Donnees, Infrastructure, Talents, Gouvernance, Culture)."
+comparison_subtitle = "Comparaison a la mediane sectorielle"
+comparison_alt = "Description : les barres comparent votre score par dimension a la mediane de votre secteur lorsque celle-ci est disponible."
+detail_subtitle = "Lecture detaillee"
+median_inline = " (mediane {median} sur 100)"
+
+# Section plan d'action (sections/action_plan.typ), alignee au caractere pres.
+[report.plan]
+horizon_30 = "Sous 30 jours"
+horizon_60 = "Sous 60 jours"
+horizon_90 = "Sous 90 jours"
+effort_prefix = "Effort : "
+support_prefix = "Accompagnement : "
+empty = "Aucune action a ce stade. Completez votre audit pour enrichir le plan."
+
+# Section cas d'usage (sections/usecase.typ), alignee au caractere pres.
+[report.usecase]
+section_title = "Cas d'usage prioritaire"
+absent_title = "Cas d'usage non renseigne."
+absent_body = "Completez le questionnaire pour faire evaluer la faisabilite d'un cas d'usage concret."
+subtitle_description = "Description"
+subtitle_feasibility = "Faisabilite"
+subtitle_conditions = "Conditions a lever"
 
 # Libellés accentués, alignes au caractere pres sur le texte rendu actuel des
 # charts et des paragraphes de dimension (preservation de la sortie FR, spec 03).
@@ -63,6 +111,8 @@ method = "Le calcul est la difference entre le score declaratif et le score issu
 interpret_overrating = "Votre auto-evaluation depasse les signaux objectifs de plus de 15 points. Cet ecart est frequent et invite simplement a confronter les perceptions internes aux indicateurs mesurables."
 interpret_coherence = "Votre auto-evaluation et les signaux objectifs sont alignes a moins de 15 points pres. Cette coherence est un bon point d'appui pour prioriser les actions."
 interpret_underrating = "Votre auto-evaluation est en retrait de plus de 15 points par rapport aux signaux objectifs. Vous disposez probablement d'atouts sous-estimes sur lesquels capitaliser."
+gap_line = "Ecart de perception : {sign}{gap} points entre votre auto-evaluation et les signaux objectifs."
+sources_subtitle = "Sources"
 
 # Paragraphe explicatif d'une dimension (src/report/data.rs), aligne au
 # caractere pres sur le texte FR actuel. {label} = nom de la dimension,
@@ -85,6 +135,9 @@ gap = "Votre principal écart concerne la dimension {label} (score {score} sur 1
 gap_pending = "Votre principal écart sera identifié une fois l'audit complété."
 action = "Action prioritaire a 30 jours : {action}."
 action_pending = "Action prioritaire : complétez votre audit pour débloquer le plan d'action."
+label_strength = "Point fort"
+label_gap = "Principal ecart"
+label_action = "Action prioritaire"
 
 # Bloc cas d'usage (src/report/data.rs).
 [report.use_case]

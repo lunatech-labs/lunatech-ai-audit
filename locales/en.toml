@@ -15,10 +15,56 @@ section_gaps = "Gaps to close"
 section_plan = "30 - 60 - 90 day action plan"
 section_cta = "Next steps with Lunatech"
 section_methodology = "Methodology and sources"
+section_methodology_intro = "This audit builds on the six pillars of the Cisco AI Readiness Index and on the NIST AI RMF risk management framework. The maturity levels derive from the AI-CAM model. The score combines external signals, self assessment and use case feasibility."
 section_methodology_references = "References"
 footer_reference = "Reference"
 footer_page = "Page"
 filename_prefix = "report"
+
+# Cover identification block (sections/cover.typ). {years} = number of years,
+# {created} = year of incorporation.
+[report.cover]
+field_siren = "SIREN"
+field_sector = "Sector"
+field_workforce = "Workforce"
+field_seniority = "Seniority"
+field_hq = "Head office"
+field_date = "Audit date"
+seniority_years = "{years} years"
+seniority_with_year = "{years} years, founded in {created}"
+
+# Partial audit banner (components.typ).
+[report.partial]
+title = "Partial audit."
+body = "Complete your questionnaire to unlock all sections."
+
+# Dimensions section (sections/dimensions.typ). {median} = sector median.
+[report.radar]
+intro = "Your maturity is assessed across the six pillars of the Cisco AI Readiness Index framework."
+radar_subtitle = "Overall profile (radar)"
+radar_alt = "Description: the radar shows your score out of 100 for each of the six dimensions (Strategy, Data, Infrastructure, Talent, Governance, Culture)."
+comparison_subtitle = "Comparison with the sector median"
+comparison_alt = "Description: the bars compare your score per dimension with your sector median when it is available."
+detail_subtitle = "Detailed reading"
+median_inline = " (median {median} out of 100)"
+
+# Action plan section (sections/action_plan.typ).
+[report.plan]
+horizon_30 = "Within 30 days"
+horizon_60 = "Within 60 days"
+horizon_90 = "Within 90 days"
+effort_prefix = "Effort: "
+support_prefix = "Support: "
+empty = "No action at this stage. Complete your audit to enrich the plan."
+
+# Use case section (sections/usecase.typ).
+[report.usecase]
+section_title = "Priority use case"
+absent_title = "Use case not provided."
+absent_body = "Complete the questionnaire to have the feasibility of a concrete use case assessed."
+subtitle_description = "Description"
+subtitle_feasibility = "Feasibility"
+subtitle_conditions = "Conditions to address"
 
 [report.dimensions]
 strategy = "Strategy"
@@ -55,6 +101,8 @@ method = "The calculation is the difference between the self reported score and 
 interpret_overrating = "Your self assessment exceeds the objective signals by more than 15 points. This gap is common and simply invites you to compare internal perceptions with measurable indicators."
 interpret_coherence = "Your self assessment and the objective signals are aligned within 15 points. This coherence is a solid basis for prioritizing actions."
 interpret_underrating = "Your self assessment trails the objective signals by more than 15 points. You likely hold underestimated strengths to build on."
+gap_line = "Perception gap: {sign}{gap} points between your self assessment and the objective signals."
+sources_subtitle = "Sources"
 
 # Dimension explanation paragraph (src/report/data.rs). {label} = dimension name,
 # {median} = sector median. The median_* suffixes are appended after the base
@@ -76,6 +124,9 @@ gap = "Your main gap concerns the {label} dimension (score {score} out of 100)."
 gap_pending = "Your main gap will be identified once the audit is complete."
 action = "Priority action within 30 days: {action}."
 action_pending = "Priority action: complete your audit to unlock the action plan."
+label_strength = "Strength"
+label_gap = "Main gap"
+label_action = "Priority action"
 
 # Use case block (src/report/data.rs).
 [report.use_case]

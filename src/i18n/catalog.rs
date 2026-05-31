@@ -89,6 +89,74 @@ pub struct CompanyStrings {
     pub age_many: String,
 }
 
+/// Libelles du bloc d'identification de la couverture (template
+/// `sections/cover.typ`) : intitule de chaque champ du dossier entreprise.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoverStrings {
+    pub field_siren: String,
+    pub field_sector: String,
+    pub field_workforce: String,
+    pub field_seniority: String,
+    pub field_hq: String,
+    pub field_date: String,
+    /// Suffixe d'anciennete "{years} ans", `created` interpole l'annee de
+    /// creation. `seniority_with_year` compose les deux. Sans em dash.
+    pub seniority_years: String,
+    pub seniority_with_year: String,
+}
+
+/// Libelles du bandeau d'audit partiel (template `components.typ`). `title` est
+/// l'amorce en gras, `body` l'invitation a completer le questionnaire.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartialStrings {
+    pub title: String,
+    pub body: String,
+}
+
+/// Libelles de la section dimensions (template `sections/dimensions.typ`) :
+/// phrase d'intro, sous-titres et alt-text des deux graphiques, sous-titre de la
+/// lecture detaillee et fragment "(mediane {median} sur 100)" inline.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RadarStrings {
+    pub intro: String,
+    pub radar_subtitle: String,
+    pub radar_alt: String,
+    pub comparison_subtitle: String,
+    pub comparison_alt: String,
+    pub detail_subtitle: String,
+    pub median_inline: String,
+}
+
+/// Libelles de la section plan d'action (template `sections/action_plan.typ`) :
+/// trois sous-titres d'horizon, prefixes d'effort et d'accompagnement, encart
+/// d'horizon vide.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanStrings {
+    pub horizon_30: String,
+    pub horizon_60: String,
+    pub horizon_90: String,
+    pub effort_prefix: String,
+    pub support_prefix: String,
+    pub empty: String,
+}
+
+/// Libelles de la section cas d'usage (template `sections/usecase.typ`) : titre
+/// de section, encart d'absence et sous-titres internes.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UsecaseSectionStrings {
+    pub section_title: String,
+    pub absent_title: String,
+    pub absent_body: String,
+    pub subtitle_description: String,
+    pub subtitle_feasibility: String,
+    pub subtitle_conditions: String,
+}
+
 /// Chaines de la section `[report]` et de ses sous-sections.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -106,10 +174,16 @@ pub struct ReportStrings {
     pub section_plan: String,
     pub section_cta: String,
     pub section_methodology: String,
+    pub section_methodology_intro: String,
     pub section_methodology_references: String,
     pub footer_reference: String,
     pub footer_page: String,
     pub filename_prefix: String,
+    pub cover: CoverStrings,
+    pub partial: PartialStrings,
+    pub radar: RadarStrings,
+    pub plan: PlanStrings,
+    pub usecase: UsecaseSectionStrings,
     pub dimensions: DimensionStrings,
     pub aicam: AicamStrings,
     pub effort: EffortStrings,
@@ -189,6 +263,10 @@ pub struct SummaryStrings {
     pub gap_pending: String,
     pub action: String,
     pub action_pending: String,
+    /// Libelles d'accent des trois encarts de message (template `summary.typ`).
+    pub label_strength: String,
+    pub label_gap: String,
+    pub label_action: String,
 }
 
 /// Libelle du bloc cas d'usage : description par defaut quand la reponse Q12 est
@@ -272,6 +350,11 @@ pub struct PerceptionStrings {
     pub interpret_overrating: String,
     pub interpret_coherence: String,
     pub interpret_underrating: String,
+    /// Phrase d'en-tete a cote du pill de zone. `{sign}` = "+"/"" , `{gap}` =
+    /// valeur signee de l'ecart en points. Interpole cote template.
+    pub gap_line: String,
+    /// Sous-titre de la liste des sources academiques.
+    pub sources_subtitle: String,
 }
 
 /// Chaines de l'email de fin d'audit. `subject` interpole `{reference}`,

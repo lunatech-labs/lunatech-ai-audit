@@ -31,7 +31,7 @@
 
 // Metadonnees document, posees au niveau racine avant tout contenu (T-01-08).
 #set document(
-  title: "Audit AI-Readiness - " + data.meta.company_name,
+  title: data.strings.report.title + " - " + data.meta.company_name,
   author: "Lunatech",
   keywords: ("AI readiness", "audit", "Lunatech", data.meta.siren),
 )
@@ -43,13 +43,13 @@
   paper: "a4",
   margin: (x: 2.2cm, y: 2.4cm),
   fill: page-fill,
-  header: header(data.meta.company_name),
+  header: header(data.strings.report.title, data.meta.company_name),
   footer: footer(data.branding.footer, reference: data.reference),
 )
 
 // Corps en DM Sans, encre sur fond papier. Les titres passent en serif via les
 // helpers du theme (section-title, subsection-title).
-#set text(font: font-family, size: size-body, fill: body-fill, lang: "fr")
+#set text(font: font-family, size: size-body, fill: body-fill, lang: data.locale)
 #set par(justify: true, leading: 0.65em)
 
 // Section 1 : couverture (pas d'en-tete sur la couverture serait ideal, on garde

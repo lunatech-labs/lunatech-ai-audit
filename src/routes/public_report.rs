@@ -9,11 +9,9 @@
 //!
 //! Internationalisation (AC 33) : la locale du lien est figee dans
 //! `report_token_locale` au moment de l'envoi de l'email et lue ici (et non la
-//! locale de session). La charpente i18n est donc cablee de bout en bout. Le
-//! rendu reste cependant epingle FR via [`crate::routes::report::render_locale`]
-//! tant que la prose analytique EN n'existe pas (decision de portee EN,
-//! tasks.md) : la locale du token est lue mais neutralisee comme partout
-//! ailleurs.
+//! locale de session). Le rendu suit cette locale via
+//! [`crate::routes::report::render_locale`] : un lien EN sert un PDF EN, un lien
+//! FR un PDF FR (parite garantie par le canary `report::canary`).
 
 use crate::error::{AppError, AppResult};
 use crate::i18n::Locale;
@@ -86,8 +84,7 @@ fn page_response(status: StatusCode, body: Result<String, askama::Error>) -> Res
 
 /// Resout la locale figee dans le token (`report_token_locale`) vers une
 /// [`Locale`], avec repli FR si la colonne est nulle ou invalide. C'est cette
-/// locale qui pilote la charpente (AC 33) ; le rendu reel passe ensuite par
-/// `render_locale` (epingle FR).
+/// locale qui pilote le rendu (AC 33), propagee telle quelle par `render_locale`.
 fn token_locale(assessment: &Assessment) -> Locale {
     assessment
         .report_token_locale
@@ -126,10 +123,10 @@ fn parse_iso(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 /// 3. Expiration (`report_token_expires_at`) : page 410 localisee si depassee (AC 19).
 /// 4. Completude (`completed_at`) : 409 si l'audit n'est pas finalise.
 ///
-/// La locale du token est lue pour la charpente (AC 33) mais le PDF est rendu en
-/// FR via `render_locale` (rendu epingle, decision de portee EN). La reponse 200
-/// porte `Content-Type: application/pdf`, un `Content-Disposition: inline` au
-/// nom de fichier derive de la reference d'audit, et `Cache-Control: no-store`.
+/// La locale du token est lue puis propagee au rendu par `render_locale` (AC 33) :
+/// le PDF est dans la langue du lien. La reponse 200 porte
+/// `Content-Type: application/pdf`, un `Content-Disposition: inline` au nom de
+/// fichier derive de la reference d'audit, et `Cache-Control: no-store`.
 pub async fn serve_pdf_by_token(
     State(state): State<AppState>,
     Path(token): Path<String>,
@@ -165,9 +162,8 @@ pub async fn serve_pdf_by_token(
     let score = scoring::compute(&assessment);
     let medians = median_scores_for(&assessment);
 
-    // Charpente AC 33 : la locale du token est resolue, mais `render_locale`
-    // l'epingle sur FR tant que la prose EN n'existe pas. Les recos suivent
-    // cette meme locale de rendu.
+    // AC 33 : la locale du token est resolue puis propagee au rendu par
+    // `render_locale`. Les recos suivent cette meme locale de rendu.
     let locale = render_locale(token_locale);
     let recs = scoring::recommendations(&assessment, &score, locale);
     let rendered = render_audit_pdf(
@@ -422,11 +418,11 @@ mod integration {
         );
     }
 
-    // TOKEN EN + SESSION ignoree : meme avec report_token_locale='en', le rendu
-    // est epingle FR (decision de portee EN) : nom de fichier prefixe rapport-.
+    // TOKEN EN : report_token_locale='en' pilote le rendu (AC 33). Le PDF est
+    // rendu en EN, donc le nom de fichier est prefixe report- (et non rapport-).
     #[tokio::test]
     #[serial_test::serial(typst)]
-    async fn token_locale_en_rend_quand_meme_fr() {
+    async fn token_locale_en_rend_en() {
         let db = db_de_test().await;
         inserer_audit(
             &db,
@@ -445,8 +441,8 @@ mod integration {
         assert_eq!(response.status(), StatusCode::OK);
         let disposition = header_str(&response, header::CONTENT_DISPOSITION).to_string();
         assert!(
-            disposition.contains("rapport-LUNA-"),
-            "le rendu reste FR meme pour un token EN (rendu epingle), obtenu {disposition:?}"
+            disposition.contains("report-LUNA-"),
+            "un token EN doit rendre en EN (nom de fichier report-), obtenu {disposition:?}"
         );
     }
 
