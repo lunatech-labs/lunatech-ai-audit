@@ -250,6 +250,12 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 
 - [ ] Réalisée
 
+> **DIFFÉRÉ (décision FR seul)** : ne pas exposer le sélecteur tant que le rendu PDF
+> est épinglé FR. Un sélecteur visible qui ne change pas la langue du rapport (rendu
+> FR quoi qu'il arrive) serait trompeur. Le mécanisme sous-jacent existe déjà : route
+> `POST /preferences/locale` (T-03-16) + extracteur `LocaleExt` (T-03-06). Activer le
+> sélecteur = retirer l'épinglage `render_locale` une fois la prose analytique traduite.
+
 ---
 
 ## Page CTA "Prochaines étapes avec Lunatech" (AC 28)
@@ -362,7 +368,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : la suite canary passe ; l'ajout volontaire d'un mot de l'autre langue ou d'un em dash dans un TOML fait échouer un test.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -374,7 +380,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : la référence METR RCT 2025 et son URL arXiv apparaissent dans le fichier, sans em dash.
 **Effort estimé** : ~15 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

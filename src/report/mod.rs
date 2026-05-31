@@ -1,5 +1,6 @@
 //! Génération du rapport PDF final.
 
+pub mod canary;
 pub mod charts;
 pub mod data;
 pub mod filename;

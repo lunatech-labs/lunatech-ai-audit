@@ -260,6 +260,94 @@ mod tests {
         assert_eq!(locale.0.as_deref(), Some("en"));
     }
 
+    // T-03-23 : miroir FR de send_report_link_capture_message_et_persiste_locale.
+    // Le chrome de l'email est entierement bilingue (pas de prose analytique),
+    // donc le rendu FR est valide meme sous le ship FR. On verifie le sujet FR,
+    // un marqueur de corps propre au FR (absent du jeu EN), et la locale 'fr'
+    // persistee sur le token.
+    #[tokio::test]
+    async fn send_report_link_fr_sujet_corps_et_locale_persistee() {
+        let stub = StubProvider::new();
+        let state = state_de_test(stub.clone()).await;
+
+        send_report_link(&state, "audit-email-1", Locale::Fr)
+            .await
+            .expect("envoi FR reussi");
+
+        let captures = stub.sent();
+        assert_eq!(captures.len(), 1, "un seul message attendu");
+        let msg = &captures[0];
+        assert_eq!(msg.to, "client@example.test");
+        // Sujet FR (catalogue locales/fr.toml : "Votre rapport AI Readiness ...").
+        assert!(
+            msg.subject.starts_with("Votre rapport AI Readiness"),
+            "sujet FR attendu, obtenu : {}",
+            msg.subject
+        );
+        // Marqueur de corps distinctif FR, present dans le jeu fr et absent du
+        // jeu en (la salutation "Bonjour" n'apparait pas cote EN).
+        assert!(
+            msg.html_body.contains("Bonjour") && msg.text_body.contains("Bonjour"),
+            "le corps FR doit contenir la salutation 'Bonjour'"
+        );
+        assert!(
+            !msg.html_body.contains("clicking the button below"),
+            "le corps FR ne doit pas contenir de marqueur EN"
+        );
+
+        let locale: (Option<String>,) =
+            sqlx::query_as("SELECT report_token_locale FROM assessment WHERE id = ?")
+                .bind("audit-email-1")
+                .fetch_one(&state.db)
+                .await
+                .expect("lecture locale");
+        assert_eq!(locale.0.as_deref(), Some("fr"));
+    }
+
+    // T-03-23 : miroir EN explicite. Sujet EN, corps issu des templates
+    // templates/email/en/ (marqueur EN distinctif present en EN mais pas FR), et
+    // locale 'en' persistee. Complete le test FR ci-dessus pour prouver que le
+    // basculement de locale change reellement sujet + corps + locale stockee.
+    #[tokio::test]
+    async fn send_report_link_en_sujet_corps_et_locale_persistee() {
+        let stub = StubProvider::new();
+        let state = state_de_test(stub.clone()).await;
+
+        send_report_link(&state, "audit-email-1", Locale::En)
+            .await
+            .expect("envoi EN reussi");
+
+        let captures = stub.sent();
+        assert_eq!(captures.len(), 1, "un seul message attendu");
+        let msg = &captures[0];
+        assert!(
+            msg.subject.starts_with("Your AI Readiness report"),
+            "sujet EN attendu, obtenu : {}",
+            msg.subject
+        );
+        // Marqueur de corps distinctif EN, present en EN et absent du jeu FR.
+        assert!(
+            msg.html_body.contains("clicking the button below"),
+            "le corps HTML EN doit contenir le marqueur EN distinctif"
+        );
+        assert!(
+            msg.text_body.contains("at the following address"),
+            "le corps texte EN doit contenir le marqueur EN distinctif"
+        );
+        assert!(
+            !msg.html_body.contains("Bonjour"),
+            "le corps EN ne doit pas contenir la salutation FR 'Bonjour'"
+        );
+
+        let locale: (Option<String>,) =
+            sqlx::query_as("SELECT report_token_locale FROM assessment WHERE id = ?")
+                .bind("audit-email-1")
+                .fetch_one(&state.db)
+                .await
+                .expect("lecture locale");
+        assert_eq!(locale.0.as_deref(), Some("en"));
+    }
+
     #[tokio::test]
     async fn send_report_link_sans_email_est_noop() {
         let stub = StubProvider::new();

@@ -1044,4 +1044,124 @@ mod tests {
             "l'email client ne doit apparaitre nulle part dans les octets du PDF (AC 27)"
         );
     }
+
+    // --- Section CTA "Prochaines etapes avec Lunatech" (spec 03, T-03-18, AC 28) ---
+
+    // AC 28 : la section CTA doit reellement atteindre le PDF compile. On rend un
+    // PDF complet, on extrait le texte et on verifie la presence de tous les
+    // elements porteurs de la section : le titre (valeur exacte du catalogue FR
+    // [cta].title), les libelles des trois modalites, l'email de contact
+    // (config.lunatech_contact_email, ai-audit@lunatech.com par defaut), la
+    // mention legale "offert et sans engagement", et le prefixe de reference
+    // LUNA-. On lit les valeurs exactes depuis le catalogue plutot que de les
+    // coder en dur, pour rester aligne avec locales/fr.toml.
+    //
+    // Canary de sobriete (AC 28, rapport sobre, pas de discours commercial) :
+    // aucun superlatif marketing dans le texte rendu de tout le PDF.
+    #[test]
+    #[serial_test::serial(typst)]
+    fn ac28_section_cta_atteint_le_pdf_avec_contact_et_sans_superlatif() {
+        let config = config_test();
+        let data = report_data_complet();
+        let texte = texte_pdf(&build(&data).expect("build PDF complet"));
+
+        let cta = &crate::i18n::Catalog::global()
+            .get(crate::i18n::Locale::Fr)
+            .cta;
+
+        // Titre de la section (valeur exacte du catalogue FR).
+        assert!(
+            texte.contains(&cta.title),
+            "le titre de la section CTA {:?} doit apparaitre dans le PDF.\nTexte extrait : {texte}",
+            cta.title
+        );
+
+        // Libelles des trois modalites d'accompagnement.
+        for label in [
+            &cta.modality1_label,
+            &cta.modality2_label,
+            &cta.modality3_label,
+        ] {
+            assert!(
+                texte.contains(label),
+                "le libelle de modalite {label:?} doit apparaitre dans le PDF"
+            );
+        }
+
+        // Email de contact Lunatech, injecte depuis la config (jamais l'email du
+        // client). Defaut ai-audit@lunatech.com en config de test.
+        assert_eq!(
+            config.lunatech_contact_email, "ai-audit@lunatech.com",
+            "pre-condition : l'email de contact de test est celui par defaut"
+        );
+        assert!(
+            texte.contains(&config.lunatech_contact_email),
+            "l'email de contact {:?} doit apparaitre dans le PDF (AC 28)",
+            config.lunatech_contact_email
+        );
+
+        // Mention legale "offert et sans engagement" (valeur exacte du catalogue).
+        assert!(
+            texte.contains(&cta.legal_note),
+            "la mention legale {:?} doit apparaitre dans le PDF",
+            cta.legal_note
+        );
+        // Garde explicite sur la formulation attendue par la spec.
+        assert!(
+            texte.contains("offert et sans engagement"),
+            "la mention 'offert et sans engagement' doit apparaitre litteralement"
+        );
+
+        // Numero de reference present dans la section (rappel LUNA-).
+        assert!(
+            texte.contains("LUNA-"),
+            "la reference LUNA- doit apparaitre dans le PDF (rappel CTA)"
+        );
+
+        // Canary de sobriete : aucun superlatif commercial dans tout le PDF.
+        // On compare en minuscules pour attraper les variantes de casse.
+        let texte_min = texte.to_lowercase();
+        for superlatif in ["exceptionnel", "incontournable", "leader", "revolutionnaire"] {
+            assert!(
+                !texte_min.contains(superlatif),
+                "superlatif commercial interdit dans le PDF : {superlatif:?}"
+            );
+        }
+    }
+
+    // --- T-03-26 (b) : canary em dash / en dash / emoji sur le PDF FR rendu ----
+
+    // Indique si un caractere est un emoji a interdire dans la sortie utilisateur.
+    // Plages couvertes (cf. T-03-26) : symboles supplementaires et pictogrammes
+    // U+1F300..=U+1FAFF, et symboles divers / dingbats U+2600..=U+27BF. Le signe
+    // moins typographique U+2212 (rendu par Typst pour les nombres negatifs) n'est
+    // PAS un emoji et n'est PAS dans ces plages : il reste autorise.
+    fn est_emoji(c: char) -> bool {
+        let u = c as u32;
+        (0x1_F300..=0x1_FAFF).contains(&u) || (0x2600..=0x27BF).contains(&u)
+    }
+
+    // T-03-26 (b) : le PDF FR rendu ne doit contenir AUCUN em dash (U+2014), en
+    // dash (U+2013) ni emoji. Le signe moins typographique U+2212, lui, reste
+    // autorise (Typst l'emet pour les nombres negatifs, ex le gap -25). On rend un
+    // PDF complet, on extrait le texte via l'extracteur /ToUnicode et on scanne.
+    #[test]
+    #[serial_test::serial(typst)]
+    fn t0326_pdf_fr_sans_em_dash_en_dash_ni_emoji() {
+        let texte = texte_pdf(&build(&report_data_complet()).expect("build PDF complet"));
+
+        assert!(
+            !texte.contains('\u{2014}'),
+            "em dash (U+2014) interdit dans le PDF rendu"
+        );
+        assert!(
+            !texte.contains('\u{2013}'),
+            "en dash (U+2013) interdit dans le PDF rendu"
+        );
+        let emoji: Vec<char> = texte.chars().filter(|c| est_emoji(*c)).collect();
+        assert!(
+            emoji.is_empty(),
+            "emoji(s) interdit(s) dans le PDF rendu : {emoji:?}"
+        );
+    }
 }

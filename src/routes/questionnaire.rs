@@ -839,6 +839,88 @@ mod tests {
         row.0
     }
 
+    // --- T-03-24 / AC 21 : graceful degradation sur echec d'envoi email -------
+
+    /// Provider email qui echoue systematiquement, pour exercer la degradation
+    /// gracieuse (AC 21) : tout envoi renvoie une `AppError::EmailSend`.
+    #[derive(Clone, Default)]
+    struct FailingProvider;
+
+    #[axum::async_trait]
+    impl crate::email::EmailProvider for FailingProvider {
+        async fn send(&self, _msg: &crate::email::OutgoingEmail) -> AppResult<()> {
+            Err(AppError::EmailSend("provider de test en echec".to_string()))
+        }
+    }
+
+    /// `AppState` de test base sur la meme SQLite memoire que `state_finalize`,
+    /// mais cable sur un provider email donne (ici `FailingProvider`). L'audit
+    /// insere porte une adresse email, condition pour que `send_report_link`
+    /// tente reellement un envoi (et donc echoue avec le provider en echec).
+    async fn state_finalize_avec_provider(
+        provider: std::sync::Arc<dyn crate::email::EmailProvider>,
+    ) -> AppState {
+        let base = state_finalize().await;
+        // L'audit doit porter une adresse pour que l'envoi soit tente.
+        sqlx::query("UPDATE assessment SET email = 'client@example.test' WHERE id = 'fin-1'")
+            .execute(&base.db)
+            .await
+            .expect("ajout email sur l'audit");
+        AppState {
+            email: provider,
+            ..base
+        }
+    }
+
+    // AC 21 : meme si l'envoi du lien echoue cote provider, send_report_link doit
+    // remonter une AppError::EmailSend PROPRE (pas une panique), de sorte que la
+    // tache fire and forget de finalize_audit puisse la tracer sans casser le
+    // parcours. On verifie ici le contrat de l'etape atteignable directement.
+    #[tokio::test]
+    async fn send_report_link_remonte_une_erreur_propre_si_le_provider_echoue() {
+        let state = state_finalize_avec_provider(std::sync::Arc::new(FailingProvider)).await;
+
+        let resultat =
+            crate::email::send_report_link(&state, "fin-1", crate::i18n::Locale::Fr).await;
+
+        match resultat {
+            Err(AppError::EmailSend(_)) => {}
+            autre => panic!("EmailSend attendue sur provider en echec, obtenu {autre:?}"),
+        }
+    }
+
+    // AC 21 : finalize_audit ne doit JAMAIS echouer a cause de l'envoi email.
+    // L'envoi est fire and forget (tokio::spawn) : meme avec un provider qui
+    // echoue systematiquement, finalize_audit retourne Ok ET pose completed_at.
+    // Le parcours utilisateur n'est pas interrompu (graceful degradation).
+    #[tokio::test]
+    async fn finalize_audit_reste_ok_si_le_provider_email_echoue() {
+        let state = state_finalize_avec_provider(std::sync::Arc::new(FailingProvider)).await;
+        assert!(
+            completed_at(&state).await.is_none(),
+            "completed_at nul au depart"
+        );
+
+        // La finalisation doit reussir independamment de l'echec d'envoi.
+        finalize_audit(&state, "fin-1")
+            .await
+            .expect("finalize_audit doit rester Ok malgre l'echec d'envoi (AC 21)");
+
+        // completed_at est bien pose : le parcours est mene a son terme.
+        let posed = completed_at(&state)
+            .await
+            .expect("completed_at doit etre pose meme si l'email echoue");
+        assert!(
+            chrono::DateTime::parse_from_rfc3339(&posed).is_ok(),
+            "completed_at doit etre une date RFC 3339, obtenu {posed:?}"
+        );
+
+        // La tache d'envoi est spawnee (fire and forget) : on lui laisse une
+        // occasion de s'executer pour que l'echec soit reellement declenche,
+        // sans dependre d'un delai (yield cooperatif, pas de sleep).
+        tokio::task::yield_now().await;
+    }
+
     #[tokio::test]
     async fn finalize_audit_pose_completed_at() {
         let state = state_finalize().await;
