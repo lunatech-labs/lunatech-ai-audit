@@ -195,16 +195,17 @@ strong {
 /* --------------------------------------------------------------------------
    4. Layout : topbar, container, footer
    -------------------------------------------------------------------------- */
-/* Barre superieure sombre : fond nuit pour que le logo SVG blanc soit lisible,
-   filet bordeaux fin en separation. */
+/* Barre superieure claire, comme l'en-tete du site Lunatech : fond papier,
+   filet bordeaux fin en separation. Le logo utilise la variante encre
+   (lunatech-logo-ink.svg), dont le mot-mark est lisible sur fond clair. */
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space);
   padding: var(--space) var(--space-lg);
-  background: var(--night);
-  border-bottom: 1px solid var(--bordeaux); /* filet bordeaux fin */
+  background: var(--paper);
+  border-bottom: var(--rule); /* filet bordeaux fin */
 }
 
 .brand {
@@ -214,7 +215,8 @@ strong {
 }
 
 /* Logo officiel Lunatech, dimensionne par la hauteur pour un alignement propre.
-   On ne recolore pas le logo, l'asset reverse reste lisible sur le fond nuit. */
+   Variante encre : la tuile garde son rouge de marque, le mot-mark passe en
+   encre pour rester lisible sur le fond papier clair. */
 .brand img {
   display: block;
   height: 30px;
@@ -223,11 +225,11 @@ strong {
 
 .nav-link {
   font-size: 0.95rem;
-  color: var(--paper-warm); /* lisible sur le fond nuit */
+  color: var(--ink-soft); /* lisible sur le fond papier */
 }
 
 .nav-link:hover {
-  color: var(--bordeaux-light);
+  color: var(--bordeaux);
 }
 
 .container {
