@@ -110,17 +110,16 @@ L'action unique à 90 jours est conditionnée au stade d'adoption AI déclaré, 
 
 Conséquence : le plan reflète la situation réelle de l'entreprise et peut être plus court pour une entreprise mature qui ne déclenche que peu ou pas d'actions correctives. Cela assouplit volontairement l'AC "2 à 4 actions par horizon" des specs 01 et 03 : on privilégie la pertinence des actions sur le remplissage des horizons. Une seule action figure désormais à 90 jours (POC ou passage à l'échelle), à laquelle peut s'ajouter l'action Infrastructure si cette dimension est sous le seuil.
 
-Chaque dimension où le score est inférieur à la p50 sectorielle génère 1 à 2 recommandations issues de `data/recommendations.json`. Recommandations triées par :
-1. Score de la dimension (les pires en premier)
-2. Impact estimé sur le score global
-3. Effort estimé (on privilégie quick wins en premier)
+Implémentation V1 (`src/scoring/recommendations.rs`) : une bibliothèque fixe d'actions, une par dimension, déclenchée quand le score DECLARE de la dimension est sous le seuil < 50 (et non sur la p50 sectorielle). Répartition par horizon : Stratégie et Données à 30 jours, Talents et Gouvernance à 60 jours, Infrastructure à 90 jours, plus l'action de stade à 90 jours (POC ou passage à l'échelle, cf. ci-dessus). Les six dimensions sont toutes couvertes par au moins une question du questionnaire (Stratégie q3/q4/q10, Données q5/q5b, Infrastructure q6, Talents q7/q7b, Gouvernance q8, Culture q9/q9b).
 
 Chaque recommandation a :
 - Un titre
-- Une description en 2 à 3 phrases
+- Une description en 2 à 3 phrases (qui explicite le jargon technique, par exemple MLOps)
 - Un horizon (30, 60 ou 90 jours)
 - Un effort estimé (faible, moyen, élevé)
 - Un mapping vers une offre Lunatech ou un outil open source
+
+V2 envisagée : catalogue enrichi (`data/recommendations.json`), seuil relatif à la p50 sectorielle, tri par impact/effort, et plusieurs actions par dimension. Non implémenté en V1.
 
 ## Pseudo-code de référence (Rust)
 
