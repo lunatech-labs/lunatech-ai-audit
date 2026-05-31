@@ -1,0 +1,10 @@
+Hello {{ company_name }},
+
+Your AI Readiness audit is ready. You can view your full report at the following address:
+
+{{ link }}
+
+Reference: {{ reference }}
+Link valid for 30 days, until {{ expires_on }}.
+
+The Lunatech AI Audit team

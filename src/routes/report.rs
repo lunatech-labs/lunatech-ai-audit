@@ -338,6 +338,7 @@ mod integration {
             db,
             http: reqwest::Client::new(),
             token_cache: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
+            email: std::sync::Arc::new(crate::email::StubProvider::new()),
         }
     }
 

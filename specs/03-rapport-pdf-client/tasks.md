@@ -300,7 +300,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : test : `StubProvider::send` enregistre le message en mémoire ; un `FailingProvider` de test renvoie `EmailError`. Compilation OK, pas de SDK Resend ajouté.
 **Effort estimé** : ~45 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -312,7 +312,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : test : rendu HTML et texte FR et EN contiennent le lien complet avec token, la référence `LUNA-...`, la mention 30 jours ; sujet FR commence par `Votre rapport`, sujet EN par `Your AI Readiness report` ; aucun em dash ni emoji.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -324,7 +324,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : test d'intégration avec `StubProvider` : `send_report_link(_, _, En)` -> le stub reçoit 1 message au sujet EN, corps issu de `templates/email/en/`, et `report_token_locale = 'en'` persisté ; test miroir FR.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

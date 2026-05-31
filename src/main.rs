@@ -16,6 +16,7 @@ use tower_http::trace::TraceLayer;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod config;
+mod email;
 mod enrichment;
 mod error;
 // API i18n introduite par la spec 03, consommee par les taches suivantes
@@ -38,6 +39,8 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// Cache partage du jeton OAuth France Travail, mutualise entre requetes.
     pub token_cache: SharedTokenCache,
+    /// Provider d'envoi email, selectionne selon `config.email_provider`.
+    pub email: std::sync::Arc<dyn email::EmailProvider>,
 }
 
 #[tokio::main]
@@ -52,11 +55,14 @@ async fn main() -> Result<()> {
         .timeout(std::time::Duration::from_secs(5))
         .build()?;
 
+    let email = email::from_config(&config);
+
     let state = AppState {
         config: config.clone(),
         db,
         http,
         token_cache: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
+        email,
     };
 
     let app = Router::new()
