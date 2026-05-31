@@ -11,6 +11,7 @@ use tower_sessions::{MemoryStore, SessionManagerLayer};
 
 mod enrich;
 mod home;
+mod preferences;
 mod questionnaire;
 mod report;
 
@@ -31,6 +32,8 @@ pub fn router(state: AppState) -> Router {
         // Résultats
         .route("/audit/:id/result", get(report::show_result))
         .route("/audit/:id/report.pdf", get(report::download_pdf))
+        // Preference de langue (spec 03)
+        .route("/preferences/locale", post(preferences::set_locale))
         // API health
         .route("/health", get(|| async { "ok" }))
         .layer(session_layer)

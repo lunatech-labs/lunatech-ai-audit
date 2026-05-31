@@ -14,7 +14,6 @@ use askama_axum::IntoResponse;
 use axum::extract::{Path, State};
 use axum::http::header;
 use axum::response::Response;
-use chrono::Utc;
 
 #[derive(Template)]
 #[template(path = "results.html")]
@@ -63,25 +62,6 @@ pub async fn show_result(
     })
 }
 
-/// Compose le nom de fichier du PDF au format `audit-ai-<siren>-<YYYYMMDD>.pdf`
-/// (AC 13). Le SIREN est nettoye pour ne garder que ses chiffres ASCII, ce qui
-/// neutralise toute injection d'en-tete (guillemets, CR, LF, caracteres de
-/// controle). Si le SIREN nettoye est vide, un repli neutre est utilise pour ne
-/// jamais produire de segment vide entre les tirets.
-///
-/// ```text
-/// pdf_filename("123456789", "20260530") == "audit-ai-123456789-20260530.pdf"
-/// ```
-pub fn pdf_filename(siren: &str, date_yyyymmdd: &str) -> String {
-    let cleaned: String = siren.chars().filter(|c| c.is_ascii_digit()).collect();
-    let siren_safe = if cleaned.is_empty() {
-        "inconnu"
-    } else {
-        cleaned.as_str()
-    };
-    format!("audit-ai-{}-{}.pdf", siren_safe, date_yyyymmdd)
-}
-
 /// Construit le `ReportData` puis rend le PDF de l'audit, en renvoyant les
 /// octets et l'indicateur `partial` (audit incomplet -> bandeau, AC 14).
 ///
@@ -98,7 +78,7 @@ async fn render_audit_pdf(
     recs: Recommendations,
     medians: Option<DimensionScores>,
     locale: crate::i18n::Locale,
-) -> AppResult<(Vec<u8>, bool)> {
+) -> AppResult<RenderedReport> {
     let data = tokio::task::spawn_blocking(move || -> AppResult<ReportData> {
         ReportData::build(
             &config,
@@ -113,8 +93,37 @@ async fn render_audit_pdf(
     .map_err(|e| AppError::Internal(anyhow::anyhow!("echec du join spawn_blocking : {e}")))??;
 
     let partial = data.partial;
+    // Reference deja derivee par ReportData::build de completed_at.or(created_at),
+    // donc identique a celle imprimee dans le PDF et dans l'email (AC 25/26).
+    let reference = data.reference.clone();
     let bytes = pdf::render_pdf(data).await?;
-    Ok((bytes, partial))
+    Ok(RenderedReport {
+        bytes,
+        partial,
+        reference,
+    })
+}
+
+/// Sortie du pipeline de rendu : octets du PDF, indicateur d'audit partiel et
+/// numero de reference d'audit (pour nommer le fichier de maniere coherente avec
+/// le contenu du PDF, AC 25/26).
+struct RenderedReport {
+    bytes: Vec<u8>,
+    partial: bool,
+    reference: String,
+}
+
+/// Point UNIQUE de selection de la locale de rendu du rapport.
+///
+/// Le rendu est volontairement epingle sur FR tant que la prose analytique du
+/// rapport (plan 30-60-90, paragraphes de dimensions, resume) n'est pas traduite
+/// en EN : un EN partiel violerait l'invariant "aucun melange de langues"
+/// (decision de portee EN, tasks.md). Toute la charpente i18n est cablee (la
+/// locale demandee est resolue par `LocaleExt`), mais on la neutralise ici. Le
+/// jour ou la prose EN existe, il suffira de renvoyer `_requested` pour activer
+/// EN, sans toucher aux appelants.
+fn render_locale(_requested: crate::i18n::Locale) -> crate::i18n::Locale {
+    crate::i18n::Locale::Fr
 }
 
 /// Genere et renvoie le PDF de l'audit (`GET /audit/:id/report.pdf`).
@@ -122,40 +131,44 @@ async fn render_audit_pdf(
 /// Le travail CPU-bound (generation des SVG via plotters dans `ReportData::build`
 /// puis compilation Typst dans `pdf::render_pdf`) est isole dans `spawn_blocking`
 /// pour ne pas affamer le runtime async (decision (c) du plan), avec un timeout
-/// global et une purge du cache comemo (AC 16). Un audit partiel produit toujours
-/// un PDF marque d'un bandeau, jamais un 404 (decision (a), AC 14). Le nom de
-/// fichier est date et le SIREN est sanitize avant insertion dans l'en-tete
-/// (AC 13).
+/// global et une purge du cache comemo (AC 16).
+///
+/// Note de portee (AC 17 supersede pour cette route) : on NE refuse PAS un audit
+/// incomplet ici. Le telechargement direct sert volontairement les audits
+/// partiels avec un bandeau (decision produit, specs 04+, decision (a) AC 14). Le
+/// controle de completude (409) s'appliquera uniquement a la route tokenisee
+/// (T-03-25), ou un token n'existe que pour un audit finalise.
+///
+/// La locale demandee est resolue par `LocaleExt` puis passee par `render_locale`
+/// (rendu epingle FR). Le nom de fichier est localise et derive du numero de
+/// reference d'audit (AC 32) ; la reference est nettoyee avant insertion dans
+/// l'en-tete `Content-Disposition`.
 pub async fn download_pdf(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    crate::i18n::LocaleExt(requested): crate::i18n::LocaleExt,
 ) -> AppResult<Response> {
     let assessment = Assessment::load(&state.db, &id).await?;
     let score = scoring::compute(&assessment);
     let recs = scoring::recommendations(&assessment, &score);
     let medians = median_scores_for(&assessment);
 
-    // Recupere avant le move : le SIREN sert a nommer le fichier dans le handler.
-    let siren = assessment.siren.clone();
-
-    // Rendu epingle FR tant que la prose analytique n'est pas traduite (decision
-    // tasks.md). LocaleExt cablera la locale en T-03-15.
-    let (pdf_bytes, partial) = render_audit_pdf(
+    let locale = render_locale(requested);
+    let rendered = render_audit_pdf(
         state.config.clone(),
         assessment,
         score,
         recs,
         medians,
-        crate::i18n::Locale::Fr,
+        locale,
     )
     .await?;
 
-    if partial {
+    if rendered.partial {
         tracing::info!(audit_id = %id, "rapport PDF genere pour un audit partiel");
     }
 
-    let today = Utc::now().format("%Y%m%d").to_string();
-    let filename = pdf_filename(&siren, &today);
+    let filename = crate::report::filename_from_reference_str(&rendered.reference, locale);
 
     Ok((
         [
@@ -166,48 +179,9 @@ pub async fn download_pdf(
             ),
             (header::CACHE_CONTROL, "no-store".to_string()),
         ],
-        pdf_bytes,
+        rendered.bytes,
     )
         .into_response())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::pdf_filename;
-
-    #[test]
-    fn pdf_filename_nominal() {
-        assert_eq!(
-            pdf_filename("123456789", "20260530"),
-            "audit-ai-123456789-20260530.pdf"
-        );
-    }
-
-    #[test]
-    fn pdf_filename_sanitize_siren() {
-        let out = pdf_filename("123 456\"789\r\n", "20260530");
-        assert_eq!(out, "audit-ai-123456789-20260530.pdf");
-        assert!(!out.contains('"'));
-        assert!(!out.contains('\r'));
-        assert!(!out.contains('\n'));
-        assert!(!out.contains(' '));
-    }
-
-    #[test]
-    fn pdf_filename_siren_non_numerique_repli_neutre() {
-        let out = pdf_filename("abc-xyz", "20260530");
-        assert_eq!(out, "audit-ai-inconnu-20260530.pdf");
-        // Aucun segment vide entre les tirets.
-        assert!(!out.contains("--"));
-    }
-
-    #[test]
-    fn pdf_filename_sans_caracteres_dangereux() {
-        let out = pdf_filename("9\"9\r\n9", "20260530");
-        assert!(!out.contains('"'));
-        assert!(!out.contains('\r'));
-        assert!(!out.contains('\n'));
-    }
 }
 
 // ----- T-01-13 : tests d'integration de la route PDF (validite, comptage de
@@ -227,6 +201,7 @@ mod tests {
 mod integration {
     use super::download_pdf;
     use crate::config::AppConfig;
+    use crate::i18n::{Locale, LocaleExt};
     use crate::AppState;
     use axum::extract::{Path, State};
     use axum::http::{header, StatusCode};
@@ -380,9 +355,15 @@ mod integration {
     #[tokio::test]
     async fn route_audit_complet_renvoie_un_pdf_conforme() {
         let state = state_de_test().await;
-        let response = download_pdf(State(state), Path(ID_COMPLET.to_string()))
-            .await
-            .expect("la route doit reussir sur un audit complet");
+        // Session FR (defaut LocaleExt) : le nom de fichier doit etre prefixe
+        // `rapport-`. Le rendu est de toute facon epingle FR (render_locale).
+        let response = download_pdf(
+            State(state),
+            Path(ID_COMPLET.to_string()),
+            LocaleExt(Locale::Fr),
+        )
+        .await
+        .expect("la route doit reussir sur un audit complet");
 
         // Statut 200.
         assert_eq!(
@@ -398,29 +379,25 @@ mod integration {
             "le Content-Type doit etre application/pdf"
         );
 
-        // Content-Disposition : format exact attendu (AC 13).
+        // Content-Disposition : nom de fichier localise FR derive de la reference
+        // LUNA (AC 32). Forme `attachment; filename="rapport-LUNA-YYYYMMDD-XXXXXX.pdf"`.
         let disposition = header_str(&response, header::CONTENT_DISPOSITION).to_string();
-        let today = chrono::Utc::now().format("%Y%m%d").to_string();
-        let attendu = format!("attachment; filename=\"audit-ai-{SIREN_COMPLET}-{today}.pdf\"");
-        assert_eq!(
-            disposition, attendu,
-            "le Content-Disposition doit suivre exactement le format AC 13"
-        );
-
-        // Decomposition explicite pour ne pas dependre uniquement de l'egalite.
-        let prefixe = format!("attachment; filename=\"audit-ai-{SIREN_COMPLET}-");
+        let prefixe = "attachment; filename=\"rapport-LUNA-".to_string();
         assert!(
             disposition.starts_with(&prefixe),
-            "le nom de fichier doit commencer par audit-ai-<siren>-"
+            "le nom de fichier FR doit commencer par rapport-LUNA-, obtenu {disposition:?}"
         );
         assert!(
             disposition.ends_with(".pdf\""),
             "le nom de fichier doit se terminer par .pdf"
         );
-        // Exactement 8 chiffres de date entre le SIREN et .pdf.
-        let date_segment = disposition
+        // Coeur de la reference : YYYYMMDD-XXXXXX (8 chiffres, tiret, 6 symboles).
+        let coeur = disposition
             .trim_start_matches(&prefixe)
             .trim_end_matches(".pdf\"");
+        let (date_segment, suffixe) = coeur
+            .split_once('-')
+            .expect("la reference doit contenir un tiret entre date et suffixe");
         assert_eq!(
             date_segment.len(),
             8,
@@ -430,12 +407,15 @@ mod integration {
             date_segment.chars().all(|c| c.is_ascii_digit()),
             "le segment de date doit etre uniquement numerique, obtenu {date_segment:?}"
         );
+        assert_eq!(
+            suffixe.len(),
+            6,
+            "le suffixe de reference doit faire 6 symboles, obtenu {suffixe:?}"
+        );
         // Pas de caractere parasite injecte dans l'en-tete.
         assert!(
-            !date_segment.contains('"')
-                && !disposition.contains('\r')
-                && !disposition.contains('\n'),
-            "le Content-Disposition ne doit contenir aucun guillemet ou saut de ligne parasite"
+            !disposition.contains('\r') && !disposition.contains('\n'),
+            "le Content-Disposition ne doit contenir aucun saut de ligne parasite"
         );
 
         // Corps : PDF valide non tronque.
@@ -461,20 +441,24 @@ mod integration {
         );
     }
 
-    // AUDIT PARTIEL (AC 14) : sur un audit non complete, la route renvoie 200 (PAS
-    // 404) avec un PDF valide. Le SIREN partiel doit bien apparaitre dans le nom
-    // de fichier.
+    // AUDIT PARTIEL (AC 14, AC 17 supersede ici) : sur un audit non complete, la
+    // route renvoie 200 (PAS 404, PAS 409) avec un PDF valide marque d'un bandeau.
+    // Le controle de completude est reserve a la route tokenisee (T-03-25).
     #[tokio::test]
     async fn route_audit_partiel_renvoie_200_et_pdf_valide() {
         let state = state_de_test().await;
-        let response = download_pdf(State(state), Path(ID_PARTIEL.to_string()))
-            .await
-            .expect("un audit partiel ne doit pas faire echouer la route (AC 14)");
+        let response = download_pdf(
+            State(state),
+            Path(ID_PARTIEL.to_string()),
+            LocaleExt(Locale::Fr),
+        )
+        .await
+        .expect("un audit partiel ne doit pas faire echouer la route (AC 14)");
 
         assert_eq!(
             response.status(),
             StatusCode::OK,
-            "un audit partiel doit renvoyer 200, jamais 404 (AC 14)"
+            "un audit partiel doit renvoyer 200, jamais 404 ni 409 (AC 14)"
         );
         assert_eq!(
             header_str(&response, header::CONTENT_TYPE),
@@ -483,8 +467,8 @@ mod integration {
         );
         let disposition = header_str(&response, header::CONTENT_DISPOSITION).to_string();
         assert!(
-            disposition.contains(&format!("audit-ai-{SIREN_PARTIEL}-")),
-            "le nom de fichier doit porter le SIREN de l'audit partiel"
+            disposition.contains("rapport-LUNA-"),
+            "le nom de fichier d'un audit partiel reste un rapport-LUNA-, obtenu {disposition:?}"
         );
 
         let pdf = corps_octets(response).await;
@@ -506,7 +490,12 @@ mod integration {
     #[tokio::test]
     async fn route_id_inconnu_ne_renvoie_pas_un_pdf() {
         let state = state_de_test().await;
-        let res = download_pdf(State(state), Path("id-inexistant".to_string())).await;
+        let res = download_pdf(
+            State(state),
+            Path("id-inexistant".to_string()),
+            LocaleExt(Locale::Fr),
+        )
+        .await;
         let err = res
             .err()
             .expect("un id d'audit inconnu doit produire une erreur, pas un PDF");

@@ -246,19 +246,25 @@ impl ReportData {
         let use_case = build_use_case(assessment, score);
         let partial = is_partial(assessment);
 
+        // Date d'audit stable (spec 03, AC 25/26) : finalisation si connue, sinon
+        // creation, sinon l'instant courant. Cette MEME date alimente la portion
+        // YYYYMMDD de la reference LUNA et le libelle `meta.audit_date`, pour que
+        // la reference imprimee dans l'email (a la finalisation) et celle d'un
+        // telechargement ulterieur soient identiques.
+        let audit_instant = resolve_audit_instant(assessment);
+
         let meta = ReportMeta {
             company_name: assessment.company_name.clone(),
             siren: assessment.siren.clone(),
             naf_label: assessment.naf_code.as_deref().map(naf_label),
             size_label: assessment.size_bucket.as_deref().map(size_label),
-            audit_date: today_fr(),
+            audit_date: format_date_fr(audit_instant),
         };
 
-        // Numero de reference LUNA (spec 03, AC 25). Le modele Assessment ne
-        // porte pas (encore) de date de finalisation : on derive la portion date
-        // de la meme source que meta.audit_date, soit l'instant courant en UTC.
-        // La partie XXXXXX reste deterministe sur assessment.id.
-        let reference = audit_reference(&assessment.id, chrono::Utc::now())
+        // Numero de reference LUNA (spec 03, AC 25). La portion date est derivee
+        // de `audit_instant` ; la partie XXXXXX reste deterministe sur
+        // assessment.id.
+        let reference = audit_reference(&assessment.id, audit_instant)
             .as_str()
             .to_string();
 
@@ -500,10 +506,34 @@ fn is_partial(assessment: &Assessment) -> bool {
     present * 2 < DIMENSION_ANSWER_KEYS.len()
 }
 
-/// Date du jour au format FR "JJ mois AAAA" (ex "30 mai 2026").
-fn today_fr() -> String {
+/// Resout l'instant d'audit servant a la fois a la portion date de la reference
+/// LUNA et au libelle `meta.audit_date` (spec 03, AC 25/26).
+///
+/// Cascade : `completed_at` (finalisation) si parsable, sinon `created_at`, sinon
+/// l'instant courant. Le parsing ISO est tolerant : un champ illisible retombe
+/// sur la source suivante sans paniquer (pas d'`unwrap`).
+fn resolve_audit_instant(assessment: &Assessment) -> chrono::DateTime<chrono::Utc> {
+    assessment
+        .completed_at
+        .as_deref()
+        .and_then(parse_iso)
+        .or_else(|| assessment.created_at.as_deref().and_then(parse_iso))
+        .unwrap_or_else(chrono::Utc::now)
+}
+
+/// Parse une date ISO 8601 (RFC 3339) stockee en TEXT vers `DateTime<Utc>`.
+///
+/// Tolerante : renvoie `None` (jamais de panic) si la chaine n'est pas une date
+/// RFC 3339 valide, ce qui permet le repli sur la source suivante.
+fn parse_iso(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .map(|d| d.with_timezone(&chrono::Utc))
+        .ok()
+}
+
+/// Formate une date au format FR "JJ mois AAAA" (ex "30 mai 2026").
+fn format_date_fr(now: chrono::DateTime<chrono::Utc>) -> String {
     use chrono::Datelike;
-    let now = chrono::Utc::now();
     let mois = match now.month() {
         1 => "janvier",
         2 => "février",
@@ -663,6 +693,50 @@ mod tests {
             report_token_expires_at: None,
             report_token_locale: None,
         }
+    }
+
+    #[test]
+    fn reference_et_date_derivent_de_completed_at() {
+        // completed_at fixe -> portion date LUNA et libelle audit_date stables et
+        // identiques d'un build a l'autre (AC 25/26 : reference reproductible).
+        let mut a = complete_assessment();
+        a.completed_at = Some("2026-05-30T12:00:00+00:00".to_string());
+        a.created_at = Some("2026-01-01T00:00:00+00:00".to_string());
+
+        let d1 = ReportData::build(&config(), &a, &score_with(0.0), &recs(), None, Locale::Fr)
+            .expect("build 1");
+        let d2 = ReportData::build(&config(), &a, &score_with(0.0), &recs(), None, Locale::Fr)
+            .expect("build 2");
+
+        // completed_at prime sur created_at : portion date du 30 mai 2026.
+        assert!(
+            d1.reference.starts_with("LUNA-20260530-"),
+            "reference attendue sur le 30 mai 2026, obtenu {}",
+            d1.reference
+        );
+        assert_eq!(d1.meta.audit_date, "30 mai 2026");
+        // Determinisme : deux builds donnent exactement la meme reference.
+        assert_eq!(d1.reference, d2.reference);
+    }
+
+    #[test]
+    fn date_repli_sur_created_at_puis_now() {
+        // completed_at absent : on retombe sur created_at.
+        let mut a = complete_assessment();
+        a.completed_at = None;
+        a.created_at = Some("2026-01-15T00:00:00+00:00".to_string());
+        let d = ReportData::build(&config(), &a, &score_with(0.0), &recs(), None, Locale::Fr)
+            .expect("build repli created_at");
+        assert!(d.reference.starts_with("LUNA-20260115-"));
+        assert_eq!(d.meta.audit_date, "15 janvier 2026");
+
+        // Les deux absents : la fonction reste construisible (repli sur now), sans
+        // assertion de valeur (now n'est pas deterministe).
+        let mut b = complete_assessment();
+        b.completed_at = None;
+        b.created_at = None;
+        let _ = ReportData::build(&config(), &b, &score_with(0.0), &recs(), None, Locale::Fr)
+            .expect("build repli now");
     }
 
     #[test]

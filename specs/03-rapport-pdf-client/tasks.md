@@ -224,7 +224,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : test handler : audit terminé -> 200 + headers attendus ; audit incomplet -> 409 + corps FR ; session FR -> `filename="rapport-LUNA-...pdf"`, session EN -> `filename="report-LUNA-...pdf"`.
 **Effort estimé** : ~45 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -236,7 +236,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : test d'intégration : `locale=en` + `redirect_to=/audit/abc/result` -> 303 vers la cible + session mise à jour ; `locale=de` -> 400 ; sans `redirect_to` -> 303 vers `/`.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -336,7 +336,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : test de graceful degradation : avec un `FailingProvider`, la fin d'audit renvoie une réponse OK, le téléchargement direct reste possible, et un log `error!` est émis (capture via `tracing-test`).
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

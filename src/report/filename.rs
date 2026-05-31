@@ -18,6 +18,28 @@ pub fn report_filename(reference: &AuditReference, locale: Locale) -> String {
     format!("{}-{}.pdf", prefix, reference.as_str())
 }
 
+/// Variante a partir de la reference deja calculee sous forme de chaine.
+///
+/// Sert le handler de telechargement, qui dispose de `ReportData::reference`
+/// (une `String` derivee de la meme source que la reference imprimee dans le
+/// PDF et l'email, AC 25/26). La chaine est nettoyee pour ne garder que les
+/// caracteres surs en en-tete HTTP (`A-Z`, `0-9`, `-`), ce qui neutralise toute
+/// injection de `Content-Disposition` (guillemets, CR, LF) ; un repli neutre
+/// evite un segment vide si la chaine est entierement filtree.
+pub fn filename_from_reference_str(reference: &str, locale: Locale) -> String {
+    let cleaned: String = reference
+        .chars()
+        .filter(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '-')
+        .collect();
+    let safe = if cleaned.is_empty() {
+        "LUNA-INCONNU"
+    } else {
+        cleaned.as_str()
+    };
+    let prefix = &Catalog::global().get(locale).report.filename_prefix;
+    format!("{}-{}.pdf", prefix, safe)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,5 +71,35 @@ mod tests {
         assert_eq!(nom, format!("report-{}.pdf", reference.as_str()));
         assert!(nom.starts_with("report-LUNA-"));
         assert!(nom.ends_with(".pdf"));
+    }
+
+    #[test]
+    fn filename_from_reference_str_fr_et_en() {
+        let r = "LUNA-20260530-7K2QF3";
+        assert_eq!(
+            filename_from_reference_str(r, Locale::Fr),
+            "rapport-LUNA-20260530-7K2QF3.pdf"
+        );
+        assert_eq!(
+            filename_from_reference_str(r, Locale::En),
+            "report-LUNA-20260530-7K2QF3.pdf"
+        );
+    }
+
+    #[test]
+    fn filename_from_reference_str_neutralise_l_injection() {
+        // Guillemets, CR, LF et minuscules retires : aucune injection d'en-tete.
+        let out = filename_from_reference_str("LUNA-2026\"\r\n-abcDEF", Locale::Fr);
+        assert!(!out.contains('"'));
+        assert!(!out.contains('\r'));
+        assert!(!out.contains('\n'));
+        assert_eq!(out, "rapport-LUNA-2026-DEF.pdf");
+    }
+
+    #[test]
+    fn filename_from_reference_str_repli_si_vide() {
+        let out = filename_from_reference_str("???", Locale::Fr);
+        assert_eq!(out, "rapport-LUNA-INCONNU.pdf");
+        assert!(!out.contains("--"));
     }
 }

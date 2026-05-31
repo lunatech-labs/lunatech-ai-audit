@@ -12,5 +12,11 @@ pub mod token;
 pub mod typst_env;
 
 pub use data::ReportData;
-pub use filename::report_filename;
+// report_filename est consomme par la future route tokenisee (T-03-25) ; le
+// handler de telechargement direct utilise filename_from_reference_str.
+#[allow(unused_imports)]
+pub use filename::{filename_from_reference_str, report_filename};
+// audit_reference n'est consomme que par son chemin complet (reference::) et par
+// les tests via le chemin court ; on conserve le re-export pour l'API publique.
+#[allow(unused_imports)]
 pub use reference::{audit_reference, AuditReference};
