@@ -138,7 +138,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : table de cas `zone_from_gap` (+16 -> Surevaluation, +15 -> Coherence, 0 -> Coherence, -15 -> Coherence, -16 -> Sousevaluation, +/-100) ; test libellés : non vides, sans em dash ni emoji, contiennent `calcul`, `+15`, `-15`, formulation neutre (absence de `erreur`, `faux`, `biais`), au moins deux sources listées.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -150,7 +150,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : trois fixtures (une par zone) rendues ; extraction texte `lopdf` contient le titre de section, la valeur numérique du gap, le libellé de zone attendu et la mention d'au moins deux sources.
 **Effort estimé** : ~45 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

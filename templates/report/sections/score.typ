@@ -1,6 +1,7 @@
 // sections/score.typ
-// Section score (AC 5) : score global sur 100 avec jauge, niveau AI-CAM (libelle
-// + description), et gap de perception avec sa zone. Textes FR, sans em dash.
+// Section score (AC 5) : score global sur 100 avec jauge et niveau AI-CAM
+// (libelle + description). Le gap de perception est traite dans sa propre section
+// (sections/perception.typ) pour eviter le doublon. Textes FR, sans em dash.
 
 #import "/theme.typ": *
 #import "/components.typ": *
@@ -17,25 +18,4 @@
   text(size: size-body, weight: "semibold", fill: ink, data.score.level_label)
   v(3pt)
   text(size: size-body, fill: ink, data.score.level_description)
-
-  v(14pt)
-
-  subsection-title("Coherence de l'auto-evaluation")
-
-  // Le gap de perception est un entier signe : on l'affiche avec son signe et
-  // sa zone d'interpretation (SCORING.md).
-  let gap = data.score.gap_perception
-  let signe = if gap > 0 { "+" } else { "" }
-
-  grid(
-    columns: (auto, 1fr),
-    column-gutter: 12pt,
-    align: (horizon, horizon),
-    pill(data.score.gap_zone_label, color: bordeaux),
-    text(
-      size: size-body,
-      fill: ink,
-      [Ecart de perception : #signe#gap points entre votre auto-evaluation et les signaux objectifs.],
-    ),
-  )
 }

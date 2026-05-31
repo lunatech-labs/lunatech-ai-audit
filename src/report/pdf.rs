@@ -438,8 +438,10 @@ mod tests {
             let fonts = doc
                 .get_page_fonts(page_id)
                 .expect("polices de la page lisibles");
-            let mut cmaps: std::collections::HashMap<Vec<u8>, std::collections::HashMap<u16, String>> =
-                std::collections::HashMap::new();
+            let mut cmaps: std::collections::HashMap<
+                Vec<u8>,
+                std::collections::HashMap<u16, String>,
+            > = std::collections::HashMap::new();
             for (nom, font) in fonts {
                 if let Some(map) = to_unicode_cmap(&doc, font) {
                     cmaps.insert(nom, map);
@@ -581,7 +583,11 @@ mod tests {
             let hex = &apres[..fin];
             // On ne garde que les 4 premiers chiffres hex (2 octets) : suffisant
             // pour le BMP, les destinations plus longues sont rares et hors tests.
-            let tronque: String = hex.chars().filter(|c| c.is_ascii_hexdigit()).take(4).collect();
+            let tronque: String = hex
+                .chars()
+                .filter(|c| c.is_ascii_hexdigit())
+                .take(4)
+                .collect();
             if !tronque.is_empty() {
                 if let Ok(v) = u16::from_str_radix(&tronque, 16) {
                     out.push(v);
@@ -718,6 +724,139 @@ mod tests {
         );
     }
 
+    // --- Section "Gap de perception" rendue dans le PDF (spec 03, T-03-10) ------
+
+    // Construit un score de fixture en ne faisant varier QUE le gap de perception.
+    // Le reste (global, dimensions, sous-scores) reste celui de score_test() :
+    // seul gap_perception pilote la zone et la valeur affichee dans la section.
+    fn score_with_gap(gap: f32) -> Score {
+        Score {
+            gap_perception: gap,
+            ..score_test()
+        }
+    }
+
+    // Construit le ReportData complet pour un gap donne (assessment + recos +
+    // medianes de fixture), tel qu'il sera serialise puis compile en PDF.
+    fn report_data_avec_gap(gap: f32) -> ReportData {
+        ReportData::build(
+            &config_test(),
+            &assessment_complet(),
+            &score_with_gap(gap),
+            &recs_test(),
+            Some(&dims_test()),
+        )
+        .expect("build ReportData avec gap")
+    }
+
+    // AC 22 + AC 23 : pour chacune des trois zones (surevaluation +25, coherence 0,
+    // sous-evaluation -25), le PDF rendu doit porter, dans son TEXTE extrait :
+    //   - la valeur du gap avec son signe tel que Typst le typographie (le moins
+    //     d'un nombre negatif est le signe mathematique U+2212, pas le tiret ASCII ;
+    //     le plus est l'ASCII U+002B ; zero n'a pas de signe) ;
+    //   - le libelle exact de la zone effective (zone_overrating / coherence /
+    //     underrating du catalogue FR, cf. locales/fr.toml) ;
+    //   - le paragraphe pedagogique : presence du mot "calcul" et des bornes "+15"
+    //     et "-15" (texte litteral de la methode, donc tirets ASCII).
+    // On prouve ainsi que le bloc atteint reellement le PDF compile, pas seulement
+    // la struct serialisee.
+    #[test]
+    fn perception_les_trois_zones_atteignent_le_pdf() {
+        // (gap, valeur signee attendue dans le texte, libelle de zone attendu).
+        // Le moins de -25 est U+2212 (minus sign typographique de Typst).
+        let cas: &[(f32, &str, &str)] = &[
+            (25.0, "+25 points", "surevaluation"),
+            (0.0, "0 points", "coherence"),
+            (-25.0, "\u{2212}25 points", "sous-evaluation"),
+        ];
+
+        for &(gap, valeur_attendue, zone_attendue) in cas {
+            let pdf = build(&report_data_avec_gap(gap)).expect("build PDF");
+            let texte = texte_pdf(&pdf);
+
+            // Le titre de la section est present (la section est bien rendue).
+            assert!(
+                texte.contains("Gap de perception"),
+                "gap {gap} : titre de section absent du PDF"
+            );
+
+            // AC 22 : la valeur signee du gap apparait telle que rendue par Typst.
+            assert!(
+                texte.contains(valeur_attendue),
+                "gap {gap} : valeur signee {valeur_attendue:?} absente du PDF rendu.\n\
+                 Texte extrait : {texte}"
+            );
+
+            // AC 22 : le libelle de la zone effective apparait.
+            assert!(
+                texte.contains(zone_attendue),
+                "gap {gap} : libelle de zone {zone_attendue:?} absent du PDF rendu.\n\
+                 Texte extrait : {texte}"
+            );
+
+            // AC 23 : paragraphe pedagogique present (mot calcul + bornes +/- 15).
+            // Les bornes sont du texte litteral i18n, donc en tirets ASCII.
+            assert!(
+                texte.contains("calcul"),
+                "gap {gap} : le paragraphe pedagogique (mot 'calcul') est absent du PDF"
+            );
+            assert!(
+                texte.contains("+15"),
+                "gap {gap} : la borne +15 du paragraphe pedagogique est absente du PDF"
+            );
+            assert!(
+                texte.contains("-15"),
+                "gap {gap} : la borne -15 du paragraphe pedagogique est absente du PDF"
+            );
+        }
+    }
+
+    // AC 23, garde-fou anti-confusion de zone : le PDF d'un gap donne ne doit PAS
+    // afficher le libelle d'une AUTRE zone. Sans ce controle negatif, un template
+    // qui afficherait les trois libelles passerait le test de presence ci-dessus.
+    // Note : "surevaluation" est sous-chaine d'aucune autre, "sous-evaluation"
+    // contient "evaluation" mais pas "surevaluation" ; on compare donc les trois
+    // libelles entiers.
+    #[test]
+    fn perception_zone_effective_exclut_les_autres_libelles() {
+        let pdf = build(&report_data_avec_gap(25.0)).expect("build PDF surevaluation");
+        let texte = texte_pdf(&pdf);
+        assert!(texte.contains("surevaluation"), "zone surevaluation attendue");
+        assert!(
+            !texte.contains("sous-evaluation"),
+            "le PDF d'une surevaluation ne doit pas afficher 'sous-evaluation'"
+        );
+
+        let pdf = build(&report_data_avec_gap(-25.0)).expect("build PDF sous-evaluation");
+        let texte = texte_pdf(&pdf);
+        assert!(
+            texte.contains("sous-evaluation"),
+            "zone sous-evaluation attendue"
+        );
+        // "surevaluation" n'est pas sous-chaine de "sous-evaluation".
+        assert!(
+            !texte.contains("surevaluation"),
+            "le PDF d'une sous-evaluation ne doit pas afficher 'surevaluation'"
+        );
+    }
+
+    // AC 24 : la section gap de perception cite ses sources academiques, et le PDF
+    // rendu mentionne au moins DEUX des trois sources attendues (libelles exacts
+    // de perception_sources()). On verifie sur la fixture de coherence.
+    #[test]
+    fn perception_sources_academiques_dans_le_pdf() {
+        let pdf = build(&report_data_avec_gap(0.0)).expect("build PDF");
+        let texte = texte_pdf(&pdf);
+
+        let attendues = ["Sopra Steria", "METR", "arXiv 2502.15870"];
+        let presentes = attendues.iter().filter(|s| texte.contains(**s)).count();
+        assert!(
+            presentes >= 2,
+            "au moins deux des sources {attendues:?} doivent apparaitre dans le PDF, \
+             trouve {presentes}.\nTexte extrait : {texte}"
+        );
+    }
+
     // AC 27 : l'email du client ne doit JAMAIS apparaitre dans le PDF, ni dans le
     // texte rendu (couverture, corps, pied de page), ni dans les metadonnees du
     // document (/Info : Title, Author, Subject, Keywords, ...). On injecte un
@@ -758,8 +897,7 @@ mod tests {
         // bruts. L'email canary est de l'ASCII, donc detectable tel quel dans le
         // buffer si jamais il y figurait en clair.
         assert!(
-            !pdf.windows(CANARY.len())
-                .any(|w| w == CANARY.as_bytes()),
+            !pdf.windows(CANARY.len()).any(|w| w == CANARY.as_bytes()),
             "l'email client ne doit apparaitre nulle part dans les octets du PDF (AC 27)"
         );
     }

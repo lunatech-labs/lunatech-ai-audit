@@ -70,6 +70,9 @@ pub struct ReportData {
     pub summary: ExecutiveSummary,
     /// Score global, niveau AI-CAM et zone de gap.
     pub score: ScoreBlock,
+    /// Section "Gap de perception" : intro, methode, interpretation de la zone
+    /// effective et sources academiques (spec 03, AC 22 a 24).
+    pub perception: crate::report::perception::PerceptionBlock,
     /// Les 6 dimensions : score, médiane sectorielle, paragraphe.
     pub dimensions: Vec<DimensionBlock>,
     /// Radar des 6 dimensions (SVG plotters).
@@ -123,10 +126,15 @@ pub enum GapZone {
 
 impl GapZone {
     /// Détermine la zone a partir du gap de perception (SCORING.md).
-    fn from_gap(gap: f32) -> Self {
-        if gap > 15.0 {
+    ///
+    /// Le seuil +/- 15 n'est PAS duplique ici : il provient de
+    /// [`crate::report::perception::PERCEPTION_THRESHOLD`], source de verite
+    /// unique, compare en f32 sur le gap interne.
+    pub fn from_gap(gap: f32) -> Self {
+        let threshold = crate::report::perception::PERCEPTION_THRESHOLD as f32;
+        if gap > threshold {
             Self::Surevaluation
-        } else if gap < -15.0 {
+        } else if gap < -threshold {
             Self::SousEvaluation
         } else {
             Self::Coherent
@@ -217,6 +225,14 @@ impl ReportData {
 
         let dimensions = build_dimensions(&score.by_dimension, medians);
         let score_block = build_score_block(score);
+
+        // Bloc gap de perception (spec 03, AC 22 a 24). La locale n'est pas encore
+        // propagee jusqu'ici : on lit le catalogue FR par defaut.
+        // TODO T-03-12 : remplacer Locale::Fr par la locale propagee.
+        let perception = crate::report::perception::build_perception_block(
+            score,
+            crate::i18n::Catalog::global().get(crate::i18n::Locale::Fr),
+        );
         let summary = build_summary(&dimensions, medians, recs);
         let use_case = build_use_case(assessment, score);
         let partial = is_partial(assessment);
@@ -267,6 +283,7 @@ impl ReportData {
             partial,
             summary,
             score: score_block,
+            perception,
             dimensions,
             radar_svg: radar,
             comparison_svg: comparison,
@@ -1246,14 +1263,8 @@ mod tests {
             let mut assessment = complete_assessment();
             assessment.email = Some(email.clone());
 
-            let data = ReportData::build(
-                &config(),
-                &assessment,
-                &score_with(0.0),
-                &recs(),
-                None,
-            )
-            .expect("build ReportData avec email");
+            let data = ReportData::build(&config(), &assessment, &score_with(0.0), &recs(), None)
+                .expect("build ReportData avec email");
 
             let json = serde_json::to_string(&data).expect("serialisation JSON du ReportData");
             assert!(

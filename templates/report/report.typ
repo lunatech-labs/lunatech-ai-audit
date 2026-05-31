@@ -14,6 +14,7 @@
 #import "/sections/cover.typ": cover
 #import "/sections/summary.typ": summary
 #import "/sections/score.typ": score
+#import "/sections/perception.typ": perception
 #import "/sections/dimensions.typ": dimensions
 #import "/sections/usecase.typ": usecase
 #import "/sections/action_plan.typ": action-plan
@@ -63,7 +64,12 @@
 #score(data, brand)
 #pagebreak()
 
-// Section 4 : analyse par dimension (radar, barres, paragraphes). Dense, peut
+// Section 4 : gap de perception (AC 22 a 24). Placee juste apres le score : le
+// gap d'auto-evaluation prolonge naturellement la lecture du score.
+#perception(data, brand)
+#pagebreak()
+
+// Section 5 : analyse par dimension (radar, barres, paragraphes). Dense, peut
 // s'etaler sur deux pages.
 #dimensions(data, brand)
 #pagebreak()
