@@ -190,10 +190,19 @@ signature = "L'equipe Lunatech AI Audit"
 
 [results_page]
 title = "Vos resultats"
+score_heading = "Votre score AI-Readiness"
+gap_label = "Écart perception vs signaux objectifs :"
+gap_suffix = " points."
+dimensions_heading = "Détail par dimension"
+plan_heading = "Plan d'action 30-60-90 jours"
+horizon_30 = "30 jours"
+horizon_60 = "60 jours"
+horizon_90 = "90 jours"
+effort_prefix = "Effort : "
 language_selector_label = "Langue du rapport"
 language_option_fr = "Francais"
 language_option_en = "English"
-download_button = "Telecharger le rapport"
+download_button = "Télécharger le rapport PDF"
 
 [cta]
 title = "Prochaines etapes avec Lunatech"

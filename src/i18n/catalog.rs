@@ -370,11 +370,28 @@ pub struct EmailStrings {
     pub signature: String,
 }
 
-/// Chaines de la page de resultats et de son selecteur de langue.
+/// Chaines de la page de resultats HTML et de son selecteur de langue.
+///
+/// `title` sert au `<title>` de l'onglet ; `score_heading` est le titre H1 de
+/// l'en-tete. `gap_label`/`gap_suffix` encadrent la valeur signee de l'ecart de
+/// perception. `dimensions_heading` et `plan_heading` sont les deux titres de
+/// section. `horizon_30`/`horizon_60`/`horizon_90` sont les sous-titres du plan
+/// tels qu'affiches dans la page (forme courte, distincte des sous-titres du
+/// PDF). `effort_prefix` prefixe le libelle d'effort de chaque action.
+/// `download_button` est le libelle du bouton de telechargement du PDF.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResultsPageStrings {
     pub title: String,
+    pub score_heading: String,
+    pub gap_label: String,
+    pub gap_suffix: String,
+    pub dimensions_heading: String,
+    pub plan_heading: String,
+    pub horizon_30: String,
+    pub horizon_60: String,
+    pub horizon_90: String,
+    pub effort_prefix: String,
     pub language_selector_label: String,
     pub language_option_fr: String,
     pub language_option_en: String,

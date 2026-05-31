@@ -179,10 +179,19 @@ signature = "The Lunatech AI Audit team"
 
 [results_page]
 title = "Your results"
+score_heading = "Your AI-Readiness score"
+gap_label = "Perception vs objective signals gap:"
+gap_suffix = " points."
+dimensions_heading = "Breakdown by dimension"
+plan_heading = "30-60-90 day action plan"
+horizon_30 = "30 days"
+horizon_60 = "60 days"
+horizon_90 = "90 days"
+effort_prefix = "Effort: "
 language_selector_label = "Report language"
 language_option_fr = "Francais"
 language_option_en = "English"
-download_button = "Download the report"
+download_button = "Download the PDF report"
 
 [cta]
 title = "Next steps with Lunatech"

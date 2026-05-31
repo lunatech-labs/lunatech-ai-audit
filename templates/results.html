@@ -1,29 +1,37 @@
 {% extends "base.html" %}
 
-{% block title %}Résultats - {{ company_name }}{% endblock %}
+{% block title %}{{ company_name }}{% endblock %}
 
 {% block content %}
-<section class="results">
+<section class="results" lang="{{ locale_code }}">
   <header class="results-header">
     <p class="kicker">{{ company_name }}</p>
-    <h1>Votre score AI-Readiness</h1>
+    <h1>{{ label_score_heading }}</h1>
     <div class="score-big" style="color: {{ primary_color }}">{{ score_global }}<span>/100</span></div>
     <p class="level">{{ level_label }}</p>
     <p class="gap">
-      Écart perception vs signaux objectifs :
-      <strong>{% if gap_perception > 0 %}+{% endif %}{{ gap_perception }}</strong> points.
+      {{ label_gap }}
+      <strong>{% if gap_perception > 0 %}+{% endif %}{{ gap_perception }}</strong>{{ label_gap_suffix }}
     </p>
+
+    <form class="language-selector" method="post" action="/preferences/locale"
+          hx-post="/preferences/locale" hx-target="body" hx-push-url="true">
+      <span class="language-selector-label">{{ label_language_selector }}</span>
+      <input type="hidden" name="redirect_to" value="/audit/{{ audit_id }}/result">
+      <button type="submit" name="locale" value="fr" aria-pressed="{{ locale_is_fr }}">{{ label_language_fr }}</button>
+      <button type="submit" name="locale" value="en" aria-pressed="{{ locale_is_en }}">{{ label_language_en }}</button>
+    </form>
   </header>
 
   <section class="dimensions">
-    <h2>Détail par dimension</h2>
+    <h2>{{ label_dimensions_heading }}</h2>
     <ul class="dim-list">
-      <li><span>Stratégie</span><span>{{ dim_strategy }}/100</span></li>
-      <li><span>Données</span><span>{{ dim_data }}/100</span></li>
-      <li><span>Infrastructure</span><span>{{ dim_infra }}/100</span></li>
-      <li><span>Talents</span><span>{{ dim_talent }}/100</span></li>
-      <li><span>Gouvernance</span><span>{{ dim_governance }}/100</span></li>
-      <li><span>Culture</span><span>{{ dim_culture }}/100</span></li>
+      <li><span>{{ label_dim_strategy }}</span><span>{{ dim_strategy }}/100</span></li>
+      <li><span>{{ label_dim_data }}</span><span>{{ dim_data }}/100</span></li>
+      <li><span>{{ label_dim_infrastructure }}</span><span>{{ dim_infra }}/100</span></li>
+      <li><span>{{ label_dim_talent }}</span><span>{{ dim_talent }}/100</span></li>
+      <li><span>{{ label_dim_governance }}</span><span>{{ dim_governance }}/100</span></li>
+      <li><span>{{ label_dim_culture }}</span><span>{{ dim_culture }}/100</span></li>
     </ul>
     <canvas id="radar" width="400" height="400"
             data-scores='[{{ dim_strategy }},{{ dim_data }},{{ dim_infra }},{{ dim_talent }},{{ dim_governance }},{{ dim_culture }}]'>
@@ -31,15 +39,15 @@
   </section>
 
   <section class="plan">
-    <h2>Plan d'action 30-60-90 jours</h2>
+    <h2>{{ label_plan_heading }}</h2>
 
-    <h3>30 jours</h3>
+    <h3>{{ label_horizon_30 }}</h3>
     <ul class="action-list">
       {% for r in recommendations_30 %}
       <li class="action-item">
         <div class="action-head">
           <span class="action-title">{{ r.title }}</span>
-          <span class="action-effort">Effort : {{ r.effort.label() }}</span>
+          <span class="action-effort">{{ label_effort_prefix }}{{ r.effort_label }}</span>
         </div>
         <p class="action-desc">{{ r.description }}</p>
         <p class="action-mapping">{{ r.mapping }}</p>
@@ -47,13 +55,13 @@
       {% endfor %}
     </ul>
 
-    <h3>60 jours</h3>
+    <h3>{{ label_horizon_60 }}</h3>
     <ul class="action-list">
       {% for r in recommendations_60 %}
       <li class="action-item">
         <div class="action-head">
           <span class="action-title">{{ r.title }}</span>
-          <span class="action-effort">Effort : {{ r.effort.label() }}</span>
+          <span class="action-effort">{{ label_effort_prefix }}{{ r.effort_label }}</span>
         </div>
         <p class="action-desc">{{ r.description }}</p>
         <p class="action-mapping">{{ r.mapping }}</p>
@@ -61,13 +69,13 @@
       {% endfor %}
     </ul>
 
-    <h3>90 jours</h3>
+    <h3>{{ label_horizon_90 }}</h3>
     <ul class="action-list">
       {% for r in recommendations_90 %}
       <li class="action-item">
         <div class="action-head">
           <span class="action-title">{{ r.title }}</span>
-          <span class="action-effort">Effort : {{ r.effort.label() }}</span>
+          <span class="action-effort">{{ label_effort_prefix }}{{ r.effort_label }}</span>
         </div>
         <p class="action-desc">{{ r.description }}</p>
         <p class="action-mapping">{{ r.mapping }}</p>
@@ -78,7 +86,7 @@
 
   <section class="cta">
     <a class="btn-pdf" href="/audit/{{ audit_id }}/report.pdf" style="background: {{ primary_color }}">
-      Télécharger le rapport PDF
+      {{ label_download }}
     </a>
   </section>
 </section>

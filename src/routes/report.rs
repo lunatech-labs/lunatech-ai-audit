@@ -15,6 +15,12 @@ use axum::extract::{Path, State};
 use axum::http::header;
 use axum::response::Response;
 
+/// Page de resultats HTML.
+///
+/// Tous les libelles sont resolus depuis le `Catalog` dans la `locale` courante
+/// (resolue par `LocaleExt`). `locale_*` portent l'etat actif du selecteur de
+/// langue ; les recommandations portent deja leur `effort_label` localise (lot
+/// 4b), affiche par le template via `r.effort_label`.
 #[derive(Template)]
 #[template(path = "results.html")]
 pub struct ResultsTemplate {
@@ -33,22 +39,52 @@ pub struct ResultsTemplate {
     pub recommendations_60: Vec<ActionItem>,
     pub recommendations_90: Vec<ActionItem>,
     pub primary_color: String,
+    // Code ISO de la locale courante ("fr"/"en") pour l'attribut lang et l'etat
+    // actif du selecteur.
+    pub locale_code: String,
+    pub locale_is_fr: bool,
+    pub locale_is_en: bool,
+    // Libelles localises de la page (resolus depuis le Catalog).
+    pub label_score_heading: String,
+    pub label_gap: String,
+    pub label_gap_suffix: String,
+    pub label_dimensions_heading: String,
+    pub label_plan_heading: String,
+    pub label_horizon_30: String,
+    pub label_horizon_60: String,
+    pub label_horizon_90: String,
+    pub label_effort_prefix: String,
+    pub label_download: String,
+    pub label_language_selector: String,
+    pub label_language_fr: String,
+    pub label_language_en: String,
+    // Noms localises des 6 dimensions.
+    pub label_dim_strategy: String,
+    pub label_dim_data: String,
+    pub label_dim_infrastructure: String,
+    pub label_dim_talent: String,
+    pub label_dim_governance: String,
+    pub label_dim_culture: String,
 }
 
 pub async fn show_result(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    crate::i18n::LocaleExt(locale): crate::i18n::LocaleExt,
 ) -> AppResult<impl IntoResponse> {
     let assessment = Assessment::load(&state.db, &id).await?;
     let score = scoring::compute(&assessment);
-    // Page HTML : reste en francais dans ce lot (decision tasks.md).
-    let recs = scoring::recommendations(&assessment, &score, crate::i18n::Locale::Fr);
+    let recs = scoring::recommendations(&assessment, &score, locale);
+
+    let strings = crate::i18n::Catalog::global().get(locale);
+    let page = &strings.results_page;
+    let dims = &strings.report.dimensions;
 
     Ok(ResultsTemplate {
         audit_id: id,
         company_name: assessment.company_name,
         score_global: score.global as u8,
-        level_label: score.level.label(crate::i18n::Locale::Fr),
+        level_label: score.level.label(locale),
         gap_perception: score.gap_perception as i8,
         dim_strategy: score.by_dimension.strategy as u8,
         dim_data: score.by_dimension.data as u8,
@@ -60,6 +96,28 @@ pub async fn show_result(
         recommendations_60: recs.sixty_days,
         recommendations_90: recs.ninety_days,
         primary_color: state.config.company_primary_color,
+        locale_code: locale.as_str().to_string(),
+        locale_is_fr: locale == crate::i18n::Locale::Fr,
+        locale_is_en: locale == crate::i18n::Locale::En,
+        label_score_heading: page.score_heading.clone(),
+        label_gap: page.gap_label.clone(),
+        label_gap_suffix: page.gap_suffix.clone(),
+        label_dimensions_heading: page.dimensions_heading.clone(),
+        label_plan_heading: page.plan_heading.clone(),
+        label_horizon_30: page.horizon_30.clone(),
+        label_horizon_60: page.horizon_60.clone(),
+        label_horizon_90: page.horizon_90.clone(),
+        label_effort_prefix: page.effort_prefix.clone(),
+        label_download: page.download_button.clone(),
+        label_language_selector: page.language_selector_label.clone(),
+        label_language_fr: page.language_option_fr.clone(),
+        label_language_en: page.language_option_en.clone(),
+        label_dim_strategy: dims.strategy.clone(),
+        label_dim_data: dims.data.clone(),
+        label_dim_infrastructure: dims.infrastructure.clone(),
+        label_dim_talent: dims.talent.clone(),
+        label_dim_governance: dims.governance.clone(),
+        label_dim_culture: dims.culture.clone(),
     })
 }
 
@@ -507,6 +565,83 @@ mod integration {
             axum::response::IntoResponse::into_response(err).status(),
             StatusCode::INTERNAL_SERVER_ERROR,
             "un id inconnu doit retomber en 500 generique"
+        );
+    }
+
+    // PAGE DE RESULTATS HTML (T-03-17) : show_result rend la page dans la locale
+    // resolue par LocaleExt. On rend le template en chaine et on verifie que les
+    // libelles suivent la locale (FR par defaut, EN sur session/Accept-Language EN).
+    // Rend la page de resultats dans la locale donnee et renvoie le HTML.
+    async fn rendre_page_resultats(locale: Locale) -> String {
+        use super::show_result;
+        use askama_axum::IntoResponse;
+        use axum::extract::{Path, State};
+
+        let state = state_de_test().await;
+        let response = show_result(
+            State(state),
+            Path(ID_COMPLET.to_string()),
+            LocaleExt(locale),
+        )
+        .await
+        .expect("show_result doit reussir sur un audit complet")
+        .into_response();
+        let bytes = corps_octets(response).await;
+        String::from_utf8(bytes).expect("la page de resultats doit etre de l'UTF-8 valide")
+    }
+
+    #[tokio::test]
+    async fn show_result_rend_en_francais_par_defaut() {
+        let html = rendre_page_resultats(Locale::Fr).await;
+
+        assert!(
+            html.contains("Votre score AI-Readiness"),
+            "le titre de score FR doit etre present"
+        );
+        assert!(
+            html.contains("Détail par dimension"),
+            "le titre de section dimensions FR doit etre present"
+        );
+        assert!(
+            html.contains("<span>Stratégie</span>"),
+            "le nom de dimension FR Stratégie doit etre present"
+        );
+        // Etat actif du selecteur : FR pressed.
+        assert!(
+            html.contains("value=\"fr\" aria-pressed=\"true\""),
+            "le bouton FR doit etre marque aria-pressed=true en locale FR"
+        );
+    }
+
+    #[tokio::test]
+    async fn show_result_rend_en_anglais_en_locale_en() {
+        let html = rendre_page_resultats(Locale::En).await;
+
+        assert!(
+            html.contains("Your AI-Readiness score"),
+            "le titre de score EN doit etre present"
+        );
+        assert!(
+            html.contains("Breakdown by dimension"),
+            "le titre de section dimensions EN doit etre present"
+        );
+        assert!(
+            html.contains("<span>Strategy</span>"),
+            "le nom de dimension EN Strategy doit etre present"
+        );
+        // Les libelles FR ne doivent plus apparaitre en locale EN.
+        assert!(
+            !html.contains("Détail par dimension"),
+            "aucun libelle FR ne doit subsister en locale EN"
+        );
+        // Etat actif du selecteur : EN pressed, FR non.
+        assert!(
+            html.contains("value=\"en\" aria-pressed=\"true\""),
+            "le bouton EN doit etre marque aria-pressed=true en locale EN"
+        );
+        assert!(
+            html.contains("value=\"fr\" aria-pressed=\"false\""),
+            "le bouton FR doit etre marque aria-pressed=false en locale EN"
         );
     }
 

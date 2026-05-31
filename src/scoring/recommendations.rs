@@ -26,23 +26,10 @@ pub enum Effort {
 }
 
 impl Effort {
-    /// Libellé français de l'effort, utilisé dans la page web (template Askama).
-    ///
-    /// Conservé sans argument car la page de résultats HTML reste en français
-    /// dans ce lot. La sortie PDF n'utilise pas cette méthode : l'effort y est
-    /// sérialisé via le `rename` serde de la variante.
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::Faible => "Faible",
-            Self::Moyen => "Moyen",
-            Self::Eleve => "Eleve",
-        }
-    }
-
     /// Libellé localisé de l'effort, lu dans le catalogue (`[report.effort]`).
     ///
-    /// Réservé aux sorties localisées a venir. La sortie FR reste alignée sur
-    /// les valeurs du catalogue (faible/moyen/eleve).
+    /// Source unique du libellé d'effort pour le PDF, l'email et la page de
+    /// résultats HTML, qui rendent tous dans la locale courante (spec 03).
     pub fn label_for(&self, locale: Locale) -> &'static str {
         let effort = &Catalog::global().get(locale).report.effort;
         match self {
@@ -323,13 +310,6 @@ mod tests {
             !poc.mapping.contains('\u{2014}'),
             "em dash dans mapping POC"
         );
-    }
-
-    #[test]
-    fn effort_label_renvoie_le_libelle_francais() {
-        assert_eq!(Effort::Faible.label(), "Faible");
-        assert_eq!(Effort::Moyen.label(), "Moyen");
-        assert_eq!(Effort::Eleve.label(), "Eleve");
     }
 
     #[test]
