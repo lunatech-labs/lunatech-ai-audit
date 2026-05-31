@@ -8,9 +8,10 @@
     <p class="kicker">{{ company_name }}</p>
     <h1>Inviter vos collegues</h1>
   </header>
-  <p>
-    Saisissez votre adresse puis de 3 a 8 collegues avec leur profil. Chacun
-    recevra un lien anonyme vers un court questionnaire.
+  <p class="lead-sm">
+    Saisissez votre adresse, puis de 3 a 8 collegues avec leur profil. Chacun
+    recevra un lien anonyme vers un questionnaire de 3 minutes. Les 3 premieres
+    lignes sont obligatoires, les suivantes optionnelles.
   </p>
 
   {% if let Some(error) = error %}
@@ -19,15 +20,22 @@
 
   <form method="post" action="/audit/{{ audit_id }}/extend" class="compose-form">
     <label class="field">
-      <span>Votre adresse email (commanditaire)</span>
-      <input type="email" name="commissioner_email" required>
+      <span class="field-label">Votre adresse email (commanditaire)</span>
+      <input type="email" name="commissioner_email" placeholder="vous@entreprise.com" required>
+      <span class="field-hint">Le rapport etendu vous sera envoye a cette adresse.</span>
     </label>
 
     <fieldset class="invites">
-      <legend>Invites (3 a 8)</legend>
+      <legend>Collegues a inviter</legend>
+      <div class="invite-head">
+        <span>Adresse email</span>
+        <span>Profil</span>
+      </div>
       {% for row in rows %}
       <div class="invite-row">
-        <input type="email" name="email_{{ row.index }}" placeholder="email du collegue"
+        <span class="invite-num">{{ row.index + 1 }}</span>
+        <input type="email" name="email_{{ row.index }}"
+               placeholder="{% if row.required %}prenom.nom@entreprise.com{% else %}optionnel{% endif %}"
                {% if row.required %}required{% endif %}>
         <select name="role_{{ row.index }}">
           <option value="decideur">Decideur</option>
@@ -39,9 +47,11 @@
       {% endfor %}
     </fieldset>
 
-    <button type="submit" class="btn-primary" style="background: {{ primary_color }}">
-      Envoyer les invitations
-    </button>
+    <div class="form-actions">
+      <button type="submit" class="btn-primary" style="background: {{ primary_color }}">
+        Envoyer les invitations
+      </button>
+    </div>
   </form>
 </section>
 {% endblock %}

@@ -527,6 +527,42 @@ button:focus-visible,
   width: 100%;
 }
 
+/* Groupe de cases a cocher (socle technique Q6, gouvernance Q8) : carte sobre a
+   filet hairline, chaque option sur une ligne. On neutralise le libelle bloc du
+   step-form pour les libelles internes (poids normal, marge nulle, cible >= 40px). */
+.checkbox-group {
+  margin-top: var(--space-sm);
+  border: var(--rule-faint);
+  border-radius: var(--radius);
+  padding: 0.4rem var(--space);
+}
+
+.checkbox-group label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0.5rem 0;
+  min-height: 40px; /* cible tactile confortable */
+  font-weight: 400;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.checkbox-group label + label {
+  border-top: var(--rule-faint); /* filet fin de separation entre options */
+}
+
+/* Case a cocher accent bordeaux, alignee sur la ligne de texte. */
+.checkbox-group input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 1.05rem;
+  height: 1.05rem;
+  margin: 0;
+  accent-color: var(--bordeaux);
+  cursor: pointer;
+}
+
 .step-form p {
   color: var(--muted);
 }
@@ -754,6 +790,392 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* --------------------------------------------------------------------------
+   5 bis. Boutons secondaires et liens-boutons
+   `.btn-primary` reprend le bouton d'action (les templates posent parfois le
+   fond de marque en inline). `.btn-secondary` est la variante a filet, sans
+   aplat, pour les actions non principales.
+   -------------------------------------------------------------------------- */
+.btn-primary {
+  display: inline-block;
+  font-family: var(--font-body);
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--paper-warm);
+  background: var(--brand);
+  border: 1px solid var(--bordeaux-deep);
+  border-radius: var(--radius);
+  padding: 0.7rem 1.4rem;
+  cursor: pointer;
+  transition: background var(--transition), box-shadow var(--transition);
+}
+
+.btn-primary:hover {
+  background: var(--bordeaux-deep);
+  color: var(--paper-warm);
+}
+
+.btn-primary:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--bordeaux-soft);
+}
+
+.btn-secondary {
+  display: inline-block;
+  font-family: var(--font-body);
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--bordeaux);
+  background: transparent;
+  border: var(--rule);
+  border-radius: var(--radius);
+  padding: 0.7rem 1.4rem;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
+}
+
+.btn-secondary:hover {
+  background: var(--bordeaux-soft);
+  color: var(--bordeaux-deep);
+}
+
+.btn-secondary:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--bordeaux-soft);
+}
+
+/* --------------------------------------------------------------------------
+   5 ter. Audit etendu : encart d'appel sur les resultats
+   Encart encadre, pose haut dans la page de resultats, voile bordeaux discret
+   et filet, pour rendre l'audit etendu present sans casser la lecture du score.
+   -------------------------------------------------------------------------- */
+.extend-invite {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-lg);
+  background: var(--bordeaux-soft);
+  border: var(--rule);
+  border-radius: var(--radius-lg);
+  padding: var(--space-lg);
+  margin-bottom: var(--space-xl);
+}
+
+.extend-invite-text {
+  max-width: 42rem;
+}
+
+.extend-invite .kicker {
+  margin-bottom: var(--space-sm);
+}
+
+.extend-invite h2 {
+  margin: 0 0 var(--space-sm);
+  font-size: clamp(1.4rem, 3vw, 1.9rem);
+}
+
+.extend-invite p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.98rem;
+}
+
+.extend-invite .btn-primary {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   5 quater. Audit etendu : pages de parcours (propose, compose, invitee,
+   suivi, remerciement). Largeur de lecture resserree et formulaires lisibles.
+   -------------------------------------------------------------------------- */
+.extended-propose,
+.extended-compose,
+.invitee,
+.invitee-thanks,
+.extended-tracking {
+  max-width: 46rem;
+  margin: 0 auto;
+}
+
+/* Paragraphe d'introduction sobre, gris legende. */
+.lead-sm {
+  font-size: 1.05rem;
+  color: var(--muted);
+  margin-bottom: var(--space-lg);
+}
+
+/* Mentions secondaires (anonymat, quota, fermeture de page). */
+.note {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+/* Message d'erreur de formulaire : encart a filet bordeaux, voile discret. */
+.form-error {
+  background: var(--bordeaux-soft);
+  border: var(--rule);
+  border-radius: var(--radius);
+  padding: 0.7rem 1rem;
+  color: var(--bordeaux-deep);
+  font-size: 0.95rem;
+  margin-bottom: var(--space-lg);
+}
+
+/* Champ de formulaire empile : libelle, controle, indice. */
+.field {
+  display: block;
+  margin-bottom: var(--space-lg);
+}
+
+.field-label {
+  display: block;
+  font-weight: 500;
+  margin-bottom: var(--space-sm);
+}
+
+.field input[type="email"],
+.field input[type="text"],
+.field select {
+  display: block;
+  width: 100%;
+}
+
+.field-hint {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-top: var(--space-sm);
+}
+
+/* Champs email non typographies par les regles "text" : on les aligne. */
+input[type="email"] {
+  font-family: var(--font-body);
+  font-size: 1rem;
+  color: var(--ink);
+  background: var(--white);
+  border: var(--rule);
+  border-radius: var(--radius);
+  padding: 0.7rem 0.85rem;
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+
+input[type="email"]::placeholder {
+  color: var(--muted);
+}
+
+input[type="email"]:focus-visible {
+  outline: none;
+  border-color: var(--bordeaux);
+  box-shadow: 0 0 0 3px var(--bordeaux-soft);
+}
+
+/* --- compose : liste des invitations --- */
+.compose-form {
+  margin-top: var(--space-lg);
+}
+
+.invites {
+  border: var(--rule-faint);
+  border-radius: var(--radius-lg);
+  padding: var(--space-lg);
+  margin: 0 0 var(--space-lg);
+}
+
+.invites legend {
+  font-family: var(--font-serif);
+  font-size: 1.25rem;
+  color: var(--ink);
+  padding: 0 var(--space-sm);
+}
+
+/* En-tete de colonnes, aligne sur la grille des lignes. */
+.invite-head {
+  display: grid;
+  grid-template-columns: 2rem 1fr 11rem;
+  gap: var(--space-sm);
+  align-items: center;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: var(--space-sm);
+}
+
+/* La premiere colonne (numero) n'a pas d'entete. */
+.invite-head span:first-child {
+  grid-column: 2;
+}
+
+.invite-row {
+  display: grid;
+  grid-template-columns: 2rem 1fr 11rem;
+  gap: var(--space-sm);
+  align-items: center;
+  margin-bottom: var(--space-sm);
+}
+
+.invite-row:last-child {
+  margin-bottom: 0;
+}
+
+/* Pastille de numero de ligne, filet bordeaux, chiffre serif. */
+.invite-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  font-family: var(--font-serif);
+  font-size: 1rem;
+  color: var(--bordeaux);
+  border: var(--rule);
+  border-radius: 50%;
+}
+
+.invite-row input[type="email"],
+.invite-row select {
+  width: 100%;
+  margin: 0;
+}
+
+/* --- invitee : questionnaire --- */
+.invitee-form {
+  margin-top: var(--space-lg);
+}
+
+.invitee-form .field span:first-child {
+  display: block;
+  font-weight: 500;
+  margin-bottom: var(--space-sm);
+}
+
+.invitee-form .field select,
+.invitee-form .field input[type="text"],
+.invitee-form .field input[type="range"] {
+  display: block;
+  width: 100%;
+}
+
+.invitee-form .btn-primary {
+  margin-top: var(--space-lg);
+}
+
+/* --- suivi : compteurs par role --- */
+.status {
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+
+.role-counts {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-lg) 0;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--space-sm);
+}
+
+.role-counts li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  background: var(--surface);
+  border: var(--rule-faint);
+  border-radius: var(--radius);
+  padding: 0.8rem 1.1rem;
+}
+
+.role-counts li span:first-child {
+  color: var(--ink-soft);
+}
+
+/* Compteur mis en avant, chiffre serif bordeaux. */
+.role-counts li span:last-child {
+  font-family: var(--font-serif);
+  font-size: 1.5rem;
+  color: var(--bordeaux);
+}
+
+/* --- suivi : liens d'invitation a partager --- */
+.invite-links {
+  margin-top: var(--space-xl);
+  padding-top: var(--space-lg);
+  border-top: var(--rule-faint);
+}
+
+.invite-links h2 {
+  font-size: 1.5rem;
+}
+
+.invite-links ul {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-lg) 0 0;
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.invite-links li {
+  display: grid;
+  grid-template-columns: 7rem 1fr;
+  gap: var(--space-sm);
+  align-items: center;
+}
+
+/* Pastille de role devant chaque lien. */
+.invite-links .role {
+  font-size: 0.85rem;
+  font-weight: 500;
+  padding: 0.25rem 0.7rem;
+  border: var(--rule-faint);
+  border-radius: 999px;
+  color: var(--bordeaux);
+  text-align: center;
+}
+
+/* Champ de lien en lecture seule, police mono pour distinguer l'URL. */
+.invite-links .link {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  background: var(--paper-warm);
+  border: var(--rule-faint);
+  border-radius: var(--radius);
+  padding: 0.55rem 0.7rem;
+}
+
+.invite-links .link:focus-visible {
+  outline: none;
+  border-color: var(--bordeaux);
+  box-shadow: 0 0 0 3px var(--bordeaux-soft);
+}
+
+/* --------------------------------------------------------------------------
+   5 quinquies. Pages d'erreur de rapport public (lien expire, introuvable)
+   Pages autonomes sans topbar : on resserre la largeur de lecture, on aere et
+   on pose un filet bordeaux fin sous le titre, fidele au reste de l'app.
+   -------------------------------------------------------------------------- */
+.public-report-error {
+  max-width: 42rem;
+  margin: 0 auto;
+}
+
+.public-report-error h1 {
+  padding-bottom: var(--space);
+  border-bottom: var(--rule); /* filet bordeaux fin sous le titre */
+  margin-bottom: var(--space-lg);
+}
+
+.public-report-error p {
+  color: var(--ink-soft);
+}
+
+.public-report-error p:last-child {
+  margin-top: var(--space-lg);
+}
+
+/* --------------------------------------------------------------------------
    6. Responsive : breakpoint principal autour de 720px
    -------------------------------------------------------------------------- */
 @media (max-width: 720px) {
@@ -783,5 +1205,46 @@ input[type="range"]::-moz-range-thumb {
   .action-head {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  /* Encart audit etendu : passage en colonne, bouton pleine largeur. */
+  .extend-invite {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .extend-invite .btn-primary {
+    width: 100%;
+    text-align: center;
+  }
+
+  /* Lignes d'invitation : email pleine largeur, profil dessous, numero masque. */
+  .invite-head {
+    display: none;
+  }
+
+  .invite-row {
+    grid-template-columns: 1fr;
+    gap: var(--space-sm);
+    padding: var(--space);
+    border: var(--rule-faint);
+    border-radius: var(--radius);
+  }
+
+  .invite-num {
+    display: none;
+  }
+
+  /* Compteurs et liens en colonne simple. */
+  .role-counts {
+    grid-template-columns: 1fr;
+  }
+
+  .invite-links li {
+    grid-template-columns: 1fr;
+  }
+
+  .invite-links .role {
+    justify-self: start;
   }
 }

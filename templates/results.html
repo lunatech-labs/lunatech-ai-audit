@@ -15,6 +15,23 @@
     </p>
   </header>
 
+  <aside class="extend-invite" style="--brand: {{ primary_color }}">
+    <div class="extend-invite-text">
+      <p class="kicker">Audit etendu</p>
+      <h2>Allez plus loin : mesurez le ressenti de vos equipes</h2>
+      <p>
+        Ce rapport repose sur vos seules reponses. Invitez de 3 a 8 collegues
+        (decideurs, managers, profils techniques et operationnels) a un court
+        questionnaire anonyme de 3 minutes. Vous obtenez un rapport etendu :
+        niveau de consensus, points de friction entre profils et verbatims.
+      </p>
+    </div>
+    <a class="btn-primary" href="/audit/{{ audit_id }}/extend"
+       style="background: {{ primary_color }}">
+      Inviter mes collegues
+    </a>
+  </aside>
+
   <section class="dimensions">
     <h2>{{ label_dimensions_heading }}</h2>
     <ul class="dim-list">
@@ -79,20 +96,6 @@
   <section class="cta">
     <a class="btn-pdf" href="/audit/{{ audit_id }}/report.pdf" style="background: {{ primary_color }}">
       {{ label_download }}
-    </a>
-  </section>
-
-  <section class="extend-invite">
-    <h2>Aller plus loin : l'audit etendu</h2>
-    <p>
-      Ce rapport repose sur vos seules reponses. Pour trianguler le ressenti AI
-      de votre organisation, invitez de 3 a 8 collegues (decideurs, managers,
-      profils techniques et operationnels) a repondre a un court questionnaire
-      anonyme. Vous obtenez alors un rapport etendu : niveau de consensus,
-      points de friction entre profils et verbatims, en plus de votre score.
-    </p>
-    <a class="btn-secondary" href="/audit/{{ audit_id }}/extend">
-      Inviter mes collegues a l'audit etendu
     </a>
   </section>
 </section>

@@ -8,9 +8,10 @@
     <p class="kicker">{{ company_name }}</p>
     <h1>Invite your colleagues</h1>
   </header>
-  <p>
-    Enter your address then 3 to 8 colleagues with their profile. Each will
-    receive an anonymous link to a short questionnaire.
+  <p class="lead-sm">
+    Enter your address, then 3 to 8 colleagues with their profile. Each will
+    receive an anonymous link to a 3 minute questionnaire. The first 3 rows are
+    required, the others optional.
   </p>
 
   {% if let Some(error) = error %}
@@ -19,15 +20,22 @@
 
   <form method="post" action="/audit/{{ audit_id }}/extend" class="compose-form">
     <label class="field">
-      <span>Your email address (commissioner)</span>
-      <input type="email" name="commissioner_email" required>
+      <span class="field-label">Your email address (commissioner)</span>
+      <input type="email" name="commissioner_email" placeholder="you@company.com" required>
+      <span class="field-hint">The extended report will be sent to this address.</span>
     </label>
 
     <fieldset class="invites">
-      <legend>Invitees (3 to 8)</legend>
+      <legend>Colleagues to invite</legend>
+      <div class="invite-head">
+        <span>Email address</span>
+        <span>Profile</span>
+      </div>
       {% for row in rows %}
       <div class="invite-row">
-        <input type="email" name="email_{{ row.index }}" placeholder="colleague email"
+        <span class="invite-num">{{ row.index + 1 }}</span>
+        <input type="email" name="email_{{ row.index }}"
+               placeholder="{% if row.required %}first.last@company.com{% else %}optional{% endif %}"
                {% if row.required %}required{% endif %}>
         <select name="role_{{ row.index }}">
           <option value="decideur">Decision maker</option>
@@ -39,9 +47,11 @@
       {% endfor %}
     </fieldset>
 
-    <button type="submit" class="btn-primary" style="background: {{ primary_color }}">
-      Send invitations
-    </button>
+    <div class="form-actions">
+      <button type="submit" class="btn-primary" style="background: {{ primary_color }}">
+        Send invitations
+      </button>
+    </div>
   </form>
 </section>
 {% endblock %}
