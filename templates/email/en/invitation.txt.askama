@@ -1,0 +1,11 @@
+Hello,
+
+You are invited to answer a short questionnaire about your company AI maturity. It has 6 questions and takes about 3 minutes. Your answers are anonymous and aggregated by profile.
+
+Answer the questionnaire: {{ link }}
+
+Your answers stay anonymous: they are tied to your profile only, never to your name or address.
+
+Please answer before {{ deadline }}.
+
+The Lunatech AI Audit team

@@ -215,7 +215,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test d'intégration : sur un `ExtendedReportData` fixture, `render_extended_pdf` produit un PDF où `lopdf` retrouve les sections consensus, heatmap, friction et au moins un verbatim, en plus des sections solo (dont la couverture `company` et la provenance). Le rendu utilise les jetons du thème actuel et aucun ancien gold/blue. La pagination du rapport solo n'est pas dégradée (non régression). Aucun em dash ni emoji, aucune chaîne email canary. Couvre AC #8.
 **Effort estimé** : ~55 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -227,7 +227,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test : le `Catalog` charge la section `[extended]` dans les deux langues sans clé manquante. Rendu d'un email d'invitation FR et EN sans clé non résolue. Aucun em dash ni emoji.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

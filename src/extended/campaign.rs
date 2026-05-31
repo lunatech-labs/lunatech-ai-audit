@@ -8,7 +8,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
-use crate::email::OutgoingEmail;
+use crate::email::{templates, OutgoingEmail};
 use crate::error::{AppError, AppResult};
 use crate::extended::{antiabuse, invitation};
 use crate::i18n::Locale;
@@ -198,11 +198,11 @@ const CAMPAIGN_WINDOW_DAYS: i64 = 7;
 /// Envoi fire and forget : pour chaque invite, on compose un `OutgoingEmail` et
 /// on lance l'envoi dans un `tokio::spawn` detache. Un echec d'envoi est trace
 /// en `error!` sans interrompre la creation (graceful degradation, regle d'or
-/// projet). Le rendu bilingue riche du corps est la tache T-02-16 ; ici on
-/// compose un corps minimal FR (le rendu est epingle FR, decision d'alignement
-/// 2026-05-31) afin que l'orchestration d'envoi soit complete et testable des
-/// maintenant. TODO(T-02-16) : remplacer ce corps minimal par le rendu Askama
-/// bilingue de `templates/email/{fr,en}/invitation`.
+/// projet). Le corps est rendu via Askama (`email::templates::render_invitation_bodies`)
+/// dans la locale de la campagne (T-02-16) ; les traductions EN existent mais le
+/// rendu reste epingle FR a l'appel de production (decision d'alignement
+/// 2026-05-31). Un echec de rendu retombe sur un corps minimal FR plutot que de
+/// bloquer la creation de campagne.
 pub async fn create_from_assessment(
     state: &AppState,
     assessment_id: &str,
@@ -244,7 +244,7 @@ pub async fn create_from_assessment(
             .await?;
 
         let link = format!("{}/invite/{}", state.config.base_url, invite_token);
-        let msg = compose_invitation(state, email, &link, deadline);
+        let msg = compose_invitation(state, email, &link, deadline, locale);
 
         // Fire and forget : l'envoi ne bloque ni n'echoue la creation. Un echec
         // est trace en error! et reste rattrapable (l'invitation est persistee,
@@ -265,34 +265,34 @@ pub async fn create_from_assessment(
     Ok(campaign)
 }
 
-/// Compose un email d'invitation minimal FR.
+/// Compose l'email d'invitation a l'audit etendu dans la locale donnee.
 ///
-/// Corps provisoire en attendant le rendu bilingue Askama (T-02-16). Aucun em
-/// dash ni emoji (regle d'entreprise). Le lien est anonyme et non devinable.
+/// Sujet depuis le catalogue (`extended.invitation_subject`), corps HTML et texte
+/// rendus par Askama (`templates/email/{locale}/invitation`). La date limite est
+/// formatee `JJ/MM/AAAA`. Aucun em dash ni emoji (regle d'entreprise). Le lien
+/// est anonyme et non devinable. Si le rendu Askama echoue (cas anormal, gabarit
+/// invalide), on retombe sur un corps minimal FR plutot que de bloquer l'envoi.
 fn compose_invitation(
     state: &AppState,
     to: &str,
     link: &str,
     deadline: DateTime<Utc>,
+    locale: Locale,
 ) -> OutgoingEmail {
     let echeance = deadline.format("%d/%m/%Y").to_string();
-    let subject = "Votre avis sur la maturite AI de votre entreprise".to_string();
-    let text_body = format!(
-        "Bonjour,\n\n\
-         Vous etes invite a repondre a un court questionnaire (6 questions, environ 3 minutes) \
-         sur la maturite AI de votre entreprise. Vos reponses sont anonymes et agregees par profil.\n\n\
-         Repondre : {link}\n\n\
-         Merci de repondre avant le {echeance}.\n\n\
-         Lunatech AI Audit"
-    );
-    let html_body = format!(
-        "<p>Bonjour,</p>\
-         <p>Vous etes invite a repondre a un court questionnaire (6 questions, environ 3 minutes) \
-         sur la maturite AI de votre entreprise. Vos reponses sont anonymes et agregees par profil.</p>\
-         <p><a href=\"{link}\">Repondre au questionnaire</a></p>\
-         <p>Merci de repondre avant le {echeance}.</p>\
-         <p>Lunatech AI Audit</p>"
-    );
+    let subject = templates::invitation_subject(locale);
+    let ctx = templates::InvitationContext {
+        link,
+        deadline: &echeance,
+    };
+    let (html_body, text_body) = templates::render_invitation_bodies(locale, &ctx)
+        .unwrap_or_else(|e| {
+            tracing::error!(erreur = %e, "rendu de l'email d'invitation echoue, repli sur un corps minimal");
+            (
+                format!("<p>Repondre au questionnaire : <a href=\"{link}\">{link}</a></p>"),
+                format!("Repondre au questionnaire : {link}"),
+            )
+        });
 
     OutgoingEmail {
         to: to.to_string(),

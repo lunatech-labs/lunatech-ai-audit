@@ -1,0 +1,11 @@
+Bonjour,
+
+Vous etes invite a repondre a un court questionnaire sur la maturite AI de votre entreprise. Il compte 6 questions et prend environ 3 minutes. Vos reponses sont anonymes et agregees par profil.
+
+Repondre au questionnaire : {{ link }}
+
+Vos reponses restent anonymes : elles ne sont rattachees qu'a votre profil, jamais a votre nom ni a votre adresse.
+
+Merci de repondre avant le {{ deadline }}.
+
+L'equipe Lunatech AI Audit

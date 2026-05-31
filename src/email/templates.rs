@@ -118,6 +118,95 @@ pub fn subject(locale: Locale, reference: &str) -> String {
         .replace("{reference}", reference)
 }
 
+/// Contexte de rendu de l'email d'invitation a l'audit etendu (spec 02, T-02-16).
+///
+/// Le lien est le lien anonyme `{base_url}/invite/{token}` ; `deadline` est la
+/// date limite de reponse deja formatee (ex `30/06/2026`). Pas de donnee
+/// nominative de l'invite ici : l'email destinataire est porte par
+/// `OutgoingEmail`, pas par le corps.
+pub struct InvitationContext<'a> {
+    /// Lien anonyme vers le questionnaire invite (`{base_url}/invite/{token}`).
+    pub link: &'a str,
+    /// Date limite de reponse, deja formatee et lisible.
+    pub deadline: &'a str,
+}
+
+#[derive(Template)]
+#[template(path = "email/fr/invitation.html.askama", escape = "html")]
+struct InvitationHtmlFr<'a> {
+    link: &'a str,
+    deadline: &'a str,
+}
+
+#[derive(Template)]
+#[template(path = "email/fr/invitation.txt.askama", escape = "none")]
+struct InvitationTextFr<'a> {
+    link: &'a str,
+    deadline: &'a str,
+}
+
+#[derive(Template)]
+#[template(path = "email/en/invitation.html.askama", escape = "html")]
+struct InvitationHtmlEn<'a> {
+    link: &'a str,
+    deadline: &'a str,
+}
+
+#[derive(Template)]
+#[template(path = "email/en/invitation.txt.askama", escape = "none")]
+struct InvitationTextEn<'a> {
+    link: &'a str,
+    deadline: &'a str,
+}
+
+/// Rend les corps HTML et texte de l'email d'invitation selon la locale.
+///
+/// Structure identique a [`render_bodies`] : un jeu de templates par langue,
+/// seules les chaines diffèrent. Renvoie le couple `(html, texte)`.
+pub fn render_invitation_bodies(
+    locale: Locale,
+    ctx: &InvitationContext<'_>,
+) -> AppResult<(String, String)> {
+    let (html, text) = match locale {
+        Locale::Fr => {
+            let html = InvitationHtmlFr {
+                link: ctx.link,
+                deadline: ctx.deadline,
+            }
+            .render()?;
+            let text = InvitationTextFr {
+                link: ctx.link,
+                deadline: ctx.deadline,
+            }
+            .render()?;
+            (html, text)
+        }
+        Locale::En => {
+            let html = InvitationHtmlEn {
+                link: ctx.link,
+                deadline: ctx.deadline,
+            }
+            .render()?;
+            let text = InvitationTextEn {
+                link: ctx.link,
+                deadline: ctx.deadline,
+            }
+            .render()?;
+            (html, text)
+        }
+    };
+    Ok((html, text))
+}
+
+/// Resout le sujet de l'email d'invitation depuis le catalogue (`extended`).
+pub fn invitation_subject(locale: Locale) -> String {
+    Catalog::global()
+        .get(locale)
+        .extended
+        .invitation_subject
+        .clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +254,56 @@ mod tests {
             assert!(body.contains("30 days"), "mention 30 days absente");
             sans_em_dash_ni_emoji(body);
         }
+    }
+
+    fn contexte_invitation() -> InvitationContext<'static> {
+        InvitationContext {
+            link: "http://localhost:3000/invite/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            deadline: "30/06/2026",
+        }
+    }
+
+    #[test]
+    fn rendu_invitation_fr_html_et_texte() {
+        let (html, text) =
+            render_invitation_bodies(Locale::Fr, &contexte_invitation()).expect("rendu FR");
+        for body in [&html, &text] {
+            assert!(
+                body.contains("/invite/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+                "lien d'invitation absent"
+            );
+            assert!(body.contains("3 minutes"), "mention 3 minutes absente");
+            assert!(body.contains("anonyme"), "mention d'anonymat absente");
+            assert!(body.contains("30/06/2026"), "date limite absente");
+            sans_em_dash_ni_emoji(body);
+        }
+    }
+
+    #[test]
+    fn rendu_invitation_en_html_et_texte() {
+        let (html, text) =
+            render_invitation_bodies(Locale::En, &contexte_invitation()).expect("rendu EN");
+        for body in [&html, &text] {
+            assert!(body.contains("3 minutes"), "mention 3 minutes absente");
+            assert!(body.contains("anonymous"), "mention d'anonymat absente");
+            assert!(
+                !body.contains("Bonjour"),
+                "le corps EN ne doit pas contenir de marqueur FR"
+            );
+            sans_em_dash_ni_emoji(body);
+        }
+    }
+
+    #[test]
+    fn sujet_invitation_par_locale() {
+        assert_eq!(
+            invitation_subject(Locale::Fr),
+            "Votre avis sur la maturite AI de votre entreprise"
+        );
+        assert_eq!(
+            invitation_subject(Locale::En),
+            "Your view on your company AI maturity"
+        );
     }
 
     #[test]
