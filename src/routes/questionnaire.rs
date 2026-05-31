@@ -314,11 +314,20 @@ pub async fn submit_step(
 /// arrive.
 async fn finalize_audit(state: &AppState, id: &str) -> AppResult<()> {
     // Idempotence : on ne (re)pose completed_at que s'il est encore NULL.
-    sqlx::query("UPDATE assessment SET completed_at = ? WHERE id = ? AND completed_at IS NULL")
-        .bind(chrono::Utc::now().to_rfc3339())
-        .bind(id)
-        .execute(&state.db)
-        .await?;
+    let result =
+        sqlx::query("UPDATE assessment SET completed_at = ? WHERE id = ? AND completed_at IS NULL")
+            .bind(chrono::Utc::now().to_rfc3339())
+            .bind(id)
+            .execute(&state.db)
+            .await?;
+
+    // On n'envoie l'email QUE si CET appel a reellement finalise l'audit (une
+    // ligne affectee). Un re-POST de l'etape finale (completed_at deja pose)
+    // n'affecte aucune ligne : pas de doublon d'email, et pas de course de
+    // generation de token entre deux finalisations concurrentes (MIN-03).
+    if result.rows_affected() == 0 {
+        return Ok(());
+    }
 
     // Envoi fire and forget : on clone l'etat (AppState: Clone) et l'id dans une
     // tache 'static. L'erreur est tracee, jamais propagee a la reponse (AC 21).

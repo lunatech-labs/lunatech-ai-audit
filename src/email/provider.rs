@@ -95,9 +95,14 @@ impl EmailProvider for ResendProvider {
 
         let status = response.status();
         if !status.is_success() {
+            // Le corps d'erreur Resend peut contenir l'adresse destinataire (PII)
+            // ou des details d'API. Cette chaine finit en tracing::error! cote
+            // serveur : on la borne a 200 octets pour ne pas deverser de PII ni
+            // gonfler les logs. Le statut HTTP suffit au diagnostic.
             let body = response.text().await.unwrap_or_default();
+            let apercu: String = body.chars().take(200).collect();
             return Err(AppError::EmailSend(format!(
-                "Resend a repondu {status} : {body}"
+                "Resend a repondu {status} (apercu : {apercu})"
             )));
         }
 

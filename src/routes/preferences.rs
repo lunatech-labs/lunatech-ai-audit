@@ -58,8 +58,26 @@ pub async fn set_locale(session: Session, Form(form): Form<LocaleForm>) -> Respo
         tracing::error!(locale = %locale, "echec de l'ecriture de la locale en session");
     }
 
-    let target = form.redirect_to.unwrap_or_else(|| "/".to_string());
+    // Securite : on ne redirige que vers un chemin local. `redirect_to` vient du
+    // formulaire (donc de l'exterieur) : sans garde, un attaquant forgerait une
+    // redirection vers un domaine tiers (open redirect, vecteur de phishing). On
+    // exige un chemin absolu local commencant par un seul `/`, sans `//` ni `/\`
+    // (qui seraient interpretes comme un host par les navigateurs) et sans `:`.
+    let target = form
+        .redirect_to
+        .filter(|t| is_local_path(t))
+        .unwrap_or_else(|| "/".to_string());
     Redirect::to(&target).into_response()
+}
+
+/// Vrai si `target` est un chemin de redirection local sur, donc non exploitable
+/// en open redirect. On refuse les URLs absolues (`http://`, `//host`, `/\host`)
+/// et tout ce qui porte un `:` (schemes, `javascript:`).
+fn is_local_path(target: &str) -> bool {
+    target.starts_with('/')
+        && !target.starts_with("//")
+        && !target.starts_with("/\\")
+        && !target.contains(':')
 }
 
 // ----- T-03-16 : tests d'integration de POST /preferences/locale. -----
@@ -176,6 +194,28 @@ mod integration {
             StatusCode::BAD_REQUEST,
             "une locale non supportee doit renvoyer 400"
         );
+    }
+
+    // Securite : un redirect_to externe est neutralise vers la racine (anti open
+    // redirect). On couvre les vecteurs classiques : URL absolue, `//host`, `/\host`.
+    #[tokio::test]
+    async fn redirect_to_externe_est_neutralise_vers_racine() {
+        for vecteur in [
+            "locale=fr&redirect_to=https%3A%2F%2Fevil.example",
+            "locale=fr&redirect_to=%2F%2Fevil.example",
+            "locale=fr&redirect_to=%2F%5Cevil.example",
+        ] {
+            let response = app().oneshot(post_locale(vecteur)).await.expect("appel");
+            assert_eq!(response.status(), StatusCode::SEE_OTHER);
+            assert_eq!(
+                response
+                    .headers()
+                    .get(header::LOCATION)
+                    .and_then(|v| v.to_str().ok()),
+                Some("/"),
+                "une cible externe doit etre neutralisee vers la racine, vecteur {vecteur}"
+            );
+        }
     }
 
     // Sans redirect_to -> 303 vers la racine.
