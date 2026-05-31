@@ -48,6 +48,7 @@ Ordre exécutable, dépendances en premier. Chaque tâche est atomique (moins de
 **Dépend de** : aucune
 **Critère d'acceptation** : test unitaire vérifiant que `CompanyLookupUnavailable.into_response()` renvoie 503 ; aucun em dash dans le message.
 **Effort estimé** : ~20 min
+- [x] Réalisée
 
 ---
 

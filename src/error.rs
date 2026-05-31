@@ -92,6 +92,13 @@ pub enum AppError {
     /// (anti abus, 1 audit gratuit par SIREN). Mappée en 409.
     #[error("un audit etendu a deja ete lance pour ce SIREN dans les 6 derniers mois")]
     ExtendedAuditQuotaReached,
+
+    /// L'API d'identification d'entreprise (recherche-entreprises) est
+    /// indisponible ou a dépassé le délai (spec 12). L'utilisateur est invité à
+    /// réessayer, aucun audit n'est créé. Le détail reqwest est tracé côté
+    /// serveur, jamais exposé au client. Mappée en 503.
+    #[error("service d'identification indisponible, veuillez réessayer")]
+    CompanyLookupUnavailable,
 }
 
 impl IntoResponse for AppError {
@@ -149,6 +156,12 @@ impl IntoResponse for AppError {
                 StatusCode::CONFLICT,
                 "Un audit etendu a deja ete lance pour ce SIREN dans les 6 derniers mois"
                     .to_string(),
+            ),
+            // Spec 12 : echec d'identification d'entreprise. Aucun audit n'est cree
+            // avant resolution, donc pas d'audit partiel. Message sobre, 503.
+            AppError::CompanyLookupUnavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Service d'identification indisponible, veuillez réessayer".to_string(),
             ),
             // EmailSend ne doit jamais atteindre la couche HTTP : l'envoi se fait en
             // fire and forget depuis un tokio::spawn et l'erreur y est tracée. On la
@@ -265,6 +278,25 @@ mod tests {
         assert_eq!(
             status(AppError::ExtendedAuditQuotaReached),
             StatusCode::CONFLICT
+        );
+    }
+
+    #[test]
+    fn company_lookup_unavailable_mappe_503_et_sans_em_dash() {
+        use axum::http::StatusCode;
+
+        // Message FR sans ponctuation typographique (em dash, en dash, ellipse),
+        // accents tolérés conformement a la regle Lunatech.
+        let msg = AppError::CompanyLookupUnavailable.to_string();
+        assert!(msg.contains("indisponible"));
+        assert!(!msg.contains('\u{2014}'), "em dash interdit dans : {msg}");
+        assert!(!msg.contains('\u{2013}'), "en dash interdit dans : {msg}");
+        assert!(!msg.contains('\u{2026}'), "ellipse interdite dans : {msg}");
+
+        // Mappee en 503 Service Unavailable.
+        assert_eq!(
+            AppError::CompanyLookupUnavailable.into_response().status(),
+            StatusCode::SERVICE_UNAVAILABLE
         );
     }
 }
