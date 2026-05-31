@@ -26,6 +26,11 @@ pub fn router(state: AppState) -> Router {
         // Accueil + démarrage
         .route("/", get(home::index))
         .route("/audit", post(enrich::start_audit))
+        // Desambiguisation : selection d'entite (spec 12)
+        .route(
+            "/audit/select-entity",
+            get(enrich::show_select_entity).post(enrich::submit_select_entity),
+        )
         // Questionnaire (HTMX)
         .route(
             "/audit/:id/step/:n",

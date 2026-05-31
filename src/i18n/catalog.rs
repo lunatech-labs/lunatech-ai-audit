@@ -52,6 +52,8 @@ pub struct DisambiguationStrings {
     pub establishment_siege_label: String,
     pub establishment_degraded: String,
     pub submit_button: String,
+    /// Libelle du lien de retour propose sur la page d'absence de resultat.
+    pub back_home: String,
 }
 
 /// Chaines de l'audit etendu multi-repondants (spec 02) : titres et intros des

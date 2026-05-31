@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block title %}{{ labels.entity_title }} - {{ company_name }}{% endblock %}
+
+{% block content %}
+<section class="select-entity" lang="fr">
+  <header>
+    <p class="kicker">{{ company_name }}</p>
+    <h1>{{ labels.entity_title }}</h1>
+  </header>
+  <p class="lead-sm">{{ labels.entity_intro }}</p>
+  <p class="select-query">« {{ q }} »</p>
+
+  {% if entities.is_empty() %}
+  <div class="select-empty">
+    <h2>{{ labels.no_result_title }}</h2>
+    <p>{{ labels.no_result_body }}</p>
+    <p><a href="/">{{ labels.back_home }}</a></p>
+  </div>
+  {% else %}
+  <ul class="select-list">
+    {% for entity in entities %}
+    <li class="select-card">
+      <form method="post" action="/audit/select-entity" class="select-card-form">
+        <input type="hidden" name="siren" value="{{ entity.siren }}">
+        <input type="hidden" name="open_establishments" value="{{ entity.open_establishments.unwrap_or(0) }}">
+        <h2 class="select-card-name">{{ entity.display_name }}</h2>
+        <p class="select-card-line">{{ labels.label_siren }} {{ entity.siren }}</p>
+        {% if let Some(address) = entity.siege_address %}
+        <p class="select-card-line">{{ address }}</p>
+        {% endif %}
+        {% if let Some(naf_label) = entity.naf_label %}
+        <p class="select-card-line">{{ labels.label_activity }} {{ naf_label }}</p>
+        {% endif %}
+        {% if let Some(count) = entity.open_establishments %}
+        <p class="select-card-line">{{ count }} {{ labels.establishments_suffix }}</p>
+        {% endif %}
+        <button type="submit" class="btn-primary" style="background: {{ primary_color }}">
+          {{ labels.submit_button }}
+        </button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if truncated %}
+  <p class="select-truncated">{{ labels.entity_truncated }}</p>
+  {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

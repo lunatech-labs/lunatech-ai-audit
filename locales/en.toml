@@ -327,3 +327,4 @@ establishment_intro = "This company has several establishments. Choose the one u
 establishment_siege_label = "Head office"
 establishment_degraded = "Only the head office is available automatically. The audit covers the whole company anyway."
 submit_button = "Continue"
+back_home = "Start a new search"

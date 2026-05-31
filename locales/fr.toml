@@ -342,3 +342,4 @@ establishment_intro = "Cette entreprise compte plusieurs établissements. Choisi
 establishment_siege_label = "Siège"
 establishment_degraded = "Seul le siège est disponible automatiquement. L'audit porte de toute façon sur l'entreprise entière."
 submit_button = "Continuer"
+back_home = "Lancer une nouvelle recherche"

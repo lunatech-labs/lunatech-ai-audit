@@ -125,6 +125,7 @@ Ordre exécutable, dépendances en premier. Chaque tâche est atomique (moins de
 **Dépend de** : T-12-05, T-12-06, T-12-09, T-12-10
 **Critère d'acceptation** : test handler : GET select-entity?q=nom rend 200 avec plusieurs cartes ; POST avec SIREN d'entité mono-établissement crée l'audit et redirige vers /audit/:id/step/1 ; multi-établissements redirige vers select-establishment.
 **Effort estimé** : ~50 min
+- [x] Réalisée
 
 ---
 
