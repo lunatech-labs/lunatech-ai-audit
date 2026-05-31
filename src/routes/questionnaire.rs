@@ -129,7 +129,9 @@ fn build_confirm_template(
     current_year: u16,
     primary_color: String,
 ) -> StepTemplate {
-    let profile = crate::models::company_profile::derive(assessment, current_year);
+    // L'encart de confirmation du questionnaire est rendu en francais (UI FR).
+    let profile =
+        crate::models::company_profile::derive(assessment, current_year, crate::i18n::Locale::Fr);
     let signals = read_signals(&assessment.enrichment);
     let prefilled_size = resolve_size_bucket(assessment)
         .and_then(|bucket| size_bucket_to_option(&bucket))

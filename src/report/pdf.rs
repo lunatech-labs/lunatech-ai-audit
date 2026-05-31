@@ -172,8 +172,181 @@ fn format_diagnostics(diagnostics: &[SourceDiagnostic]) -> String {
         .join(" | ")
 }
 
+/// Outils d'extraction de texte d'un PDF typst-pdf, partages par les tests de ce
+/// module et par le canary de parite FR/EN ([`crate::report::canary`]).
+///
+/// `lopdf::extract_text` echoue sur la sortie de typst-pdf
+/// (`ToUnicodeCMap(Parse(Error))`) car il ne sait pas parser les CMaps Identity-H
+/// emises par Typst. On contourne en lisant nous memes la table `/ToUnicode` (que
+/// lopdf expose comme flux brut) et en decodant les codes glyphe 2 octets. Le
+/// decodage couvre le BMP UTF-16BE (suffisant pour l'ASCII et les accents FR).
+#[cfg(test)]
+pub(crate) mod pdf_text {
+    use lopdf::content::Content;
+    use lopdf::Object;
+
+    /// Extrait tout le texte rendu d'un PDF (toutes pages).
+    pub(crate) fn texte_pdf(pdf: &[u8]) -> String {
+        let doc = lopdf::Document::load_mem(pdf).expect("PDF lisible par lopdf");
+        let pages = doc.get_pages();
+        assert!(!pages.is_empty(), "le PDF doit avoir au moins une page");
+
+        let mut texte = String::new();
+        for (_num, page_id) in pages {
+            // Table de decodage par nom de police de la page : code glyphe (u16)
+            // vers chaine Unicode, derivee du /ToUnicode de chaque police.
+            let fonts = doc
+                .get_page_fonts(page_id)
+                .expect("polices de la page lisibles");
+            let mut cmaps: std::collections::HashMap<
+                Vec<u8>,
+                std::collections::HashMap<u16, String>,
+            > = std::collections::HashMap::new();
+            for (nom, font) in fonts {
+                if let Some(map) = to_unicode_cmap(&doc, font) {
+                    cmaps.insert(nom, map);
+                }
+            }
+
+            let content_data = doc
+                .get_page_content(page_id)
+                .expect("contenu de la page lisible");
+            let content = Content::decode(&content_data).expect("contenu decodable");
+
+            let mut courante: Option<&std::collections::HashMap<u16, String>> = None;
+            for op in &content.operations {
+                match op.operator.as_str() {
+                    "Tf" => {
+                        // Premier operande : nom de la police selectionnee.
+                        courante = op
+                            .operands
+                            .first()
+                            .and_then(|o| o.as_name().ok())
+                            .and_then(|nom| cmaps.get(nom));
+                    }
+                    "Tj" | "TJ" => {
+                        if let Some(map) = courante {
+                            decode_operands(&mut texte, map, &op.operands);
+                        }
+                    }
+                    "ET" => {
+                        if !texte.ends_with('\n') {
+                            texte.push('\n');
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        texte
+    }
+
+    // Decode les operandes d'un operateur Tj/TJ (chaines et tableaux) en codes
+    // glyphe 2 octets (Identity-H), traduits via la CMap fournie.
+    fn decode_operands(
+        out: &mut String,
+        map: &std::collections::HashMap<u16, String>,
+        operands: &[Object],
+    ) {
+        for operand in operands {
+            match operand {
+                Object::String(bytes, _) => {
+                    for paire in bytes.chunks_exact(2) {
+                        let code = u16::from_be_bytes([paire[0], paire[1]]);
+                        if let Some(s) = map.get(&code) {
+                            out.push_str(s);
+                        }
+                    }
+                }
+                Object::Array(arr) => decode_operands(out, map, arr),
+                _ => {}
+            }
+        }
+    }
+
+    // Suit le /ToUnicode d'un dictionnaire de police et renvoie la table code
+    // glyphe (u16) vers chaine Unicode. `None` si la police n'a pas de /ToUnicode
+    // lisible.
+    fn to_unicode_cmap(
+        doc: &lopdf::Document,
+        font: &lopdf::Dictionary,
+    ) -> Option<std::collections::HashMap<u16, String>> {
+        let to_unicode = font.get(b"ToUnicode").ok()?;
+        let id = to_unicode.as_reference().ok()?;
+        let stream = doc.get_object(id).ok()?.as_stream().ok()?;
+        let bytes = stream.get_plain_content().ok()?;
+        Some(parse_bfchar(&bytes))
+    }
+
+    // Parse les blocs beginbfchar/endbfchar et beginbfrange/endbfrange d'un flux
+    // CMap /ToUnicode (texte ASCII), en une table code -> chaine Unicode.
+    fn parse_bfchar(bytes: &[u8]) -> std::collections::HashMap<u16, String> {
+        let texte = String::from_utf8_lossy(bytes);
+        let mut map = std::collections::HashMap::new();
+
+        let mut reste = texte.as_ref();
+        while let Some(pos) = reste.find("beginbf") {
+            let apres = &reste[pos..];
+            let est_range = apres.starts_with("beginbfrange");
+            let fin_token = if est_range { "endbfrange" } else { "endbfchar" };
+            let Some(fin) = apres.find(fin_token) else {
+                break;
+            };
+            let corps = &apres[..fin];
+            let hexs: Vec<u16> = hex_tokens(corps);
+
+            if est_range {
+                for triplet in hexs.chunks_exact(3) {
+                    let (lo, hi, dst) = (triplet[0], triplet[1], triplet[2]);
+                    if hi >= lo {
+                        for (i, code) in (lo..=hi).enumerate() {
+                            if let Some(c) = char::from_u32(dst as u32 + i as u32) {
+                                map.insert(code, c.to_string());
+                            }
+                        }
+                    }
+                }
+            } else {
+                for paire in hexs.chunks_exact(2) {
+                    if let Some(c) = char::from_u32(paire[1] as u32) {
+                        map.insert(paire[0], c.to_string());
+                    }
+                }
+            }
+
+            reste = &apres[fin + fin_token.len()..];
+        }
+        map
+    }
+
+    // Extrait les tokens hexadecimaux <....> d'un fragment CMap, tronques aux 16
+    // bits de poids fort.
+    fn hex_tokens(fragment: &str) -> Vec<u16> {
+        let mut out = Vec::new();
+        let mut reste = fragment;
+        while let Some(debut) = reste.find('<') {
+            let apres = &reste[debut + 1..];
+            let Some(fin) = apres.find('>') else { break };
+            let hex = &apres[..fin];
+            let tronque: String = hex
+                .chars()
+                .filter(|c| c.is_ascii_hexdigit())
+                .take(4)
+                .collect();
+            if !tronque.is_empty() {
+                if let Ok(v) = u16::from_str_radix(&tronque, 16) {
+                    out.push(v);
+                }
+            }
+            reste = &apres[fin + 1..];
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::pdf_text::texte_pdf;
     use super::*;
     use crate::config::AppConfig;
     use crate::models::{Assessment, DimensionScores, MaturityLevel, Score};
@@ -211,6 +384,7 @@ mod tests {
             title: t.into(),
             description: "Mettez en place les conditions de succes de cette action.".into(),
             effort: Effort::Moyen,
+            effort_label: "moyen".into(),
             mapping: "Lunatech AI Strategy Sprint".into(),
         };
         Recommendations {
@@ -542,193 +716,6 @@ mod tests {
     }
 
     // --- Numero de reference LUNA et confidentialite de l'email (spec 03) -----
-
-    // Extrait tout le texte rendu d'un PDF (toutes pages) via lopdf. Sert aux
-    // tests qui verifient la PRESENCE d'un motif visible (reference) ou son
-    // ABSENCE (email client). On concatene le texte de chaque page : la
-    // reference apparait sur deux pages distinctes (couverture + pied de page).
-    //
-    // NOTE : lopdf::extract_text echoue sur la sortie de typst-pdf
-    // (ToUnicodeCMap(Parse(Error)) dans get_font_encoding) car il ne sait pas
-    // parser les CMaps Identity-H emises par Typst. On contourne en lisant nous
-    // memes la table /ToUnicode (que lopdf expose comme un flux brut, lui, sans
-    // erreur) et en decodant les codes glyphe 2 octets des operandes de texte.
-    // Le decodage est cible sur ce dont les tests ont besoin : la reference et
-    // l'email sont de l'ASCII pur, parfaitement restitue par les blocs bfchar.
-    fn texte_pdf(pdf: &[u8]) -> String {
-        use lopdf::content::Content;
-        use lopdf::Object;
-
-        let doc = lopdf::Document::load_mem(pdf).expect("PDF lisible par lopdf");
-        let pages = doc.get_pages();
-        assert!(!pages.is_empty(), "le PDF doit avoir au moins une page");
-
-        let mut texte = String::new();
-        for (_num, page_id) in pages {
-            // Table de decodage par nom de police de la page : code glyphe (u16)
-            // vers chaine Unicode, derivee du /ToUnicode de chaque police.
-            let fonts = doc
-                .get_page_fonts(page_id)
-                .expect("polices de la page lisibles");
-            let mut cmaps: std::collections::HashMap<
-                Vec<u8>,
-                std::collections::HashMap<u16, String>,
-            > = std::collections::HashMap::new();
-            for (nom, font) in fonts {
-                if let Some(map) = to_unicode_cmap(&doc, font) {
-                    cmaps.insert(nom, map);
-                }
-            }
-
-            let content_data = doc
-                .get_page_content(page_id)
-                .expect("contenu de la page lisible");
-            let content = Content::decode(&content_data).expect("contenu decodable");
-
-            let mut courante: Option<&std::collections::HashMap<u16, String>> = None;
-            for op in &content.operations {
-                match op.operator.as_str() {
-                    "Tf" => {
-                        // Premier operande : nom de la police selectionnee.
-                        courante = op
-                            .operands
-                            .first()
-                            .and_then(|o| o.as_name().ok())
-                            .and_then(|nom| cmaps.get(nom));
-                    }
-                    "Tj" | "TJ" => {
-                        if let Some(map) = courante {
-                            decode_operands(&mut texte, map, &op.operands);
-                        }
-                    }
-                    "ET" => {
-                        if !texte.ends_with('\n') {
-                            texte.push('\n');
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        return texte;
-
-        // Decode les operandes d'un operateur Tj/TJ (chaines et tableaux) en
-        // codes glyphe 2 octets (Identity-H), traduits via la CMap fournie.
-        fn decode_operands(
-            out: &mut String,
-            map: &std::collections::HashMap<u16, String>,
-            operands: &[Object],
-        ) {
-            for operand in operands {
-                match operand {
-                    Object::String(bytes, _) => {
-                        for paire in bytes.chunks_exact(2) {
-                            let code = u16::from_be_bytes([paire[0], paire[1]]);
-                            if let Some(s) = map.get(&code) {
-                                out.push_str(s);
-                            }
-                        }
-                    }
-                    Object::Array(arr) => decode_operands(out, map, arr),
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    // Suit le /ToUnicode d'un dictionnaire de police et renvoie la table
-    // code glyphe (u16) vers chaine Unicode. `None` si la police n'a pas de
-    // /ToUnicode lisible.
-    fn to_unicode_cmap(
-        doc: &lopdf::Document,
-        font: &lopdf::Dictionary,
-    ) -> Option<std::collections::HashMap<u16, String>> {
-        let to_unicode = font.get(b"ToUnicode").ok()?;
-        let id = to_unicode.as_reference().ok()?;
-        let stream = doc.get_object(id).ok()?.as_stream().ok()?;
-        // get_plain_content gere les deux cas : flux filtre (decompresse) ou flux
-        // brut sans /Filter (cas des CMaps typst-pdf, non compressees).
-        let bytes = stream.get_plain_content().ok()?;
-        Some(parse_bfchar(&bytes))
-    }
-
-    // Parse les blocs beginbfchar/endbfchar et beginbfrange/endbfrange d'un flux
-    // CMap /ToUnicode (texte ASCII), en une table code -> chaine Unicode.
-    //
-    // On ne supporte que les codes et destinations sur 2 octets (UTF-16BE BMP),
-    // ce qui couvre la sortie typst-pdf observee (codespace <0000> <FFFF>,
-    // destinations sur 1 unite UTF-16). Suffisant pour de l'ASCII (reference,
-    // email). Les destinations multi-unites sont ignorees (hors champ des tests).
-    fn parse_bfchar(bytes: &[u8]) -> std::collections::HashMap<u16, String> {
-        let texte = String::from_utf8_lossy(bytes);
-        let mut map = std::collections::HashMap::new();
-
-        // Tous les tokens <....> du flux, dans l'ordre. Les blocs bfchar
-        // alternent <src> <dst>, les blocs bfrange enchainent <lo> <hi> <dst>.
-        // On rejoue l'analyse bloc par bloc pour ne pas melanger les deux formes.
-        let mut reste = texte.as_ref();
-        while let Some(pos) = reste.find("beginbf") {
-            let apres = &reste[pos..];
-            let est_range = apres.starts_with("beginbfrange");
-            let fin_token = if est_range { "endbfrange" } else { "endbfchar" };
-            let Some(fin) = apres.find(fin_token) else {
-                break;
-            };
-            let corps = &apres[..fin];
-            let hexs: Vec<u16> = hex_tokens(corps);
-
-            if est_range {
-                // Triplets <lo> <hi> <dst> : code de lo a hi mappe vers dst, dst+1, ...
-                for triplet in hexs.chunks_exact(3) {
-                    let (lo, hi, dst) = (triplet[0], triplet[1], triplet[2]);
-                    if hi >= lo {
-                        for (i, code) in (lo..=hi).enumerate() {
-                            if let Some(c) = char::from_u32(dst as u32 + i as u32) {
-                                map.insert(code, c.to_string());
-                            }
-                        }
-                    }
-                }
-            } else {
-                // Paires <src> <dst>.
-                for paire in hexs.chunks_exact(2) {
-                    if let Some(c) = char::from_u32(paire[1] as u32) {
-                        map.insert(paire[0], c.to_string());
-                    }
-                }
-            }
-
-            reste = &apres[fin + fin_token.len()..];
-        }
-        map
-    }
-
-    // Extrait les tokens hexadecimaux <....> d'un fragment CMap, tronques aux 16
-    // bits de poids fort (les destinations UTF-16BE et les codes 2 octets tiennent
-    // sur un u16 ; les valeurs hors champ sont ignorees plutot que de paniquer).
-    fn hex_tokens(fragment: &str) -> Vec<u16> {
-        let mut out = Vec::new();
-        let mut reste = fragment;
-        while let Some(debut) = reste.find('<') {
-            let apres = &reste[debut + 1..];
-            let Some(fin) = apres.find('>') else { break };
-            let hex = &apres[..fin];
-            // On ne garde que les 4 premiers chiffres hex (2 octets) : suffisant
-            // pour le BMP, les destinations plus longues sont rares et hors tests.
-            let tronque: String = hex
-                .chars()
-                .filter(|c| c.is_ascii_hexdigit())
-                .take(4)
-                .collect();
-            if !tronque.is_empty() {
-                if let Ok(v) = u16::from_str_radix(&tronque, 16) {
-                    out.push(v);
-                }
-            }
-            reste = &apres[fin + 1..];
-        }
-        out
-    }
 
     // Concatene toutes les chaines (string objects) du dictionnaire /Info du
     // PDF (Title, Author, Subject, Keywords, Creator, Producer, ...). Renvoie une
@@ -1121,7 +1108,12 @@ mod tests {
         // Canary de sobriete : aucun superlatif commercial dans tout le PDF.
         // On compare en minuscules pour attraper les variantes de casse.
         let texte_min = texte.to_lowercase();
-        for superlatif in ["exceptionnel", "incontournable", "leader", "revolutionnaire"] {
+        for superlatif in [
+            "exceptionnel",
+            "incontournable",
+            "leader",
+            "revolutionnaire",
+        ] {
             assert!(
                 !texte_min.contains(superlatif),
                 "superlatif commercial interdit dans le PDF : {superlatif:?}"

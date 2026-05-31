@@ -1,7 +1,7 @@
 // sections/methodology.typ
 // Section methodologie (AC 9) : rappelle le referentiel (Cisco AI Readiness
 // Index, NIST AI RMF) et liste les sources academiques (author_year, titre, url).
-// Textes FR, sans em dash ni emoji.
+// Libelles lus dans data.strings (FR ou EN), sans em dash ni emoji.
 
 #import "/theme.typ": *
 #import "/components.typ": *
@@ -12,7 +12,7 @@
   text(
     size: size-body,
     fill: ink,
-    [Cet audit s'appuie sur le referentiel des six piliers du Cisco AI Readiness Index et sur le cadre de gestion des risques NIST AI RMF. Les niveaux de maturite derivent du modele AI-CAM. Le score combine signaux externes, declaratif et faisabilite du cas d'usage.],
+    data.strings.report.section_methodology_intro,
   )
 
   v(12pt)

@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::{Catalog, Locale};
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DimensionScores {
     pub strategy: f32,
@@ -44,27 +46,47 @@ impl MaturityLevel {
         }
     }
 
-    pub fn label(&self) -> &'static str {
+    /// Index numérique du niveau (0 a 4), partie chiffrée du libellé AI-CAM.
+    fn index(&self) -> u8 {
         match self {
-            Self::AdHoc => "Niveau 0 - Ad hoc",
-            Self::Initial => "Niveau 1 - Initial",
-            Self::Reproductible => "Niveau 2 - Reproductible",
-            Self::Defini => "Niveau 3 - Défini",
-            Self::Optimise => "Niveau 4 - Optimisé",
+            Self::AdHoc => 0,
+            Self::Initial => 1,
+            Self::Reproductible => 2,
+            Self::Defini => 3,
+            Self::Optimise => 4,
         }
     }
 
-    /// Description FR du niveau de maturité (AI-CAM, Bruton et al. 2023).
+    /// Libellé localisé du niveau, composé `"{level_word} {n} - {nom court}"`.
+    ///
+    /// Les chaines sont lues dans le catalogue i18n (section `[report.aicam]`).
+    /// La sortie FR reste identique au libellé historique (AI-CAM, Bruton et al.
+    /// 2023).
+    pub fn label(&self, locale: Locale) -> String {
+        let aicam = &Catalog::global().get(locale).report.aicam;
+        let name = match self {
+            Self::AdHoc => &aicam.level_0,
+            Self::Initial => &aicam.level_1,
+            Self::Reproductible => &aicam.level_2,
+            Self::Defini => &aicam.level_3,
+            Self::Optimise => &aicam.level_4,
+        };
+        format!("{} {} - {}", aicam.level_word, self.index(), name)
+    }
+
+    /// Description localisée du niveau de maturité (AI-CAM, Bruton et al. 2023).
     ///
     /// Phrases issues de SCORING.md, sans em dash, utilisées dans la section
-    /// score du rapport PDF.
-    pub fn description(&self) -> &'static str {
-        match self {
-            Self::AdHoc => "Aucun projet AI structuré.",
-            Self::Initial => "Quelques expérimentations isolées.",
-            Self::Reproductible => "Premiers projets en production, processus émergents.",
-            Self::Defini => "Gouvernance et roadmap formelles, équipes constituées.",
-            Self::Optimise => "AI au cœur du modèle, mesure continue de la valeur.",
-        }
+    /// score du rapport PDF. La sortie FR reste identique au texte historique.
+    pub fn description(&self, locale: Locale) -> String {
+        let aicam = &Catalog::global().get(locale).report.aicam;
+        let desc = match self {
+            Self::AdHoc => &aicam.desc_0,
+            Self::Initial => &aicam.desc_1,
+            Self::Reproductible => &aicam.desc_2,
+            Self::Defini => &aicam.desc_3,
+            Self::Optimise => &aicam.desc_4,
+        };
+        desc.clone()
     }
 }

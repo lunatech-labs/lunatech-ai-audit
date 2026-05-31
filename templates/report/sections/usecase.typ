@@ -1,13 +1,15 @@
 // sections/usecase.typ
 // Section cas d'usage (AC 7) : si renseigne, affiche la description, la
-// faisabilite et les conditions a lever. Si absent, encart neutre FR sans casser
-// la mise en page (AC 14). Textes FR, sans em dash ni emoji.
+// faisabilite et les conditions a lever. Si absent, encart neutre sans casser
+// la mise en page (AC 14). Libelles lus dans data.strings (FR ou EN), sans em
+// dash ni emoji.
 
 #import "/theme.typ": *
 #import "/components.typ": *
 
 #let usecase(data, brand) = {
-  section-title("Cas d'usage prioritaire")
+  let s = data.strings.report.usecase
+  section-title(s.section_title)
 
   // use_case est nullable : graceful degradation si non renseigne. Encart
   // d'absence pose sur fond blanc avec filet bordeaux.
@@ -19,27 +21,25 @@
       radius: 4pt,
       inset: (x: 12pt, y: 10pt),
       {
-        text(size: size-body, weight: "semibold", fill: ink, "Cas d'usage non renseigne.")
+        text(size: size-body, weight: "semibold", fill: ink, s.absent_title)
         v(3pt)
-        caption-text(
-          "Completez le questionnaire pour faire evaluer la faisabilite d'un cas d'usage concret.",
-        )
+        caption-text(s.absent_body)
       },
     )
   } else {
     let uc = data.use_case
 
-    subsection-title("Description")
+    subsection-title(s.subtitle_description)
     text(size: size-body, fill: ink, uc.description)
 
     v(12pt)
 
-    subsection-title("Faisabilite")
+    subsection-title(s.subtitle_feasibility)
     score-gauge(uc.feasibility)
 
     v(12pt)
 
-    subsection-title("Conditions a lever")
+    subsection-title(s.subtitle_conditions)
     for cond in uc.conditions {
       block(
         above: 4pt,

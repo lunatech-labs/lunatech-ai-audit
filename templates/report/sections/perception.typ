@@ -1,14 +1,15 @@
 // sections/perception.typ
 // Section "Gap de perception" (AC 22 a 24) : ecart signe entre auto-evaluation et
 // signaux objectifs, zone d'interpretation, paragraphe pedagogique neutre
-// (intro + methode + interpretation) et sources academiques. Textes FR, sans
-// em dash ni emoji.
+// (intro + methode + interpretation) et sources academiques. Libelles lus dans
+// data.strings (FR ou EN), sans em dash ni emoji.
 
 #import "/theme.typ": *
 #import "/components.typ": *
 
 #let perception(data, brand) = {
-  section-title("Gap de perception")
+  let p = data.strings.report.perception
+  section-title(data.strings.report.section_perception)
 
   // Ecart signe et pill de zone effective de l'audit (SCORING.md).
   let gap = data.perception.gap
@@ -22,7 +23,7 @@
     text(
       size: size-body,
       fill: ink,
-      [Ecart de perception : #signe#gap points entre votre auto-evaluation et les signaux objectifs.],
+      p.gap_line.replace("{sign}", signe).replace("{gap}", str(gap)),
     ),
   )
 
@@ -38,7 +39,7 @@
 
   v(14pt)
 
-  subsection-title("Sources")
+  subsection-title(p.sources_subtitle)
   for source in data.perception.sources {
     block(
       below: 4pt,

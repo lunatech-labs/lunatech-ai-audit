@@ -6,6 +6,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::i18n::{Catalog, Locale};
 use crate::models::Assessment;
 
 /// Bornes de plausibilite pour une annee de creation lue dans l'enrichment.
@@ -59,8 +60,9 @@ pub struct CompanyProfile {
 ///
 /// `current_year` est injecte en parametre pour garder la fonction pure et
 /// deterministe (testable sans dependre de l'horloge). Il sert au calcul de
-/// `age_years` et `age_context`.
-pub fn derive(assessment: &Assessment, current_year: u16) -> CompanyProfile {
+/// `age_years` et `age_context`. `locale` selectionne la langue des libelles
+/// affiches (secteur, tranche d'effectif, anciennete) via le catalogue i18n.
+pub fn derive(assessment: &Assessment, current_year: u16, locale: Locale) -> CompanyProfile {
     let enrichment = &assessment.enrichment;
 
     // naf_label : colonne prioritaire, repli enrichment.sirene puis .company.
@@ -69,7 +71,7 @@ pub fn derive(assessment: &Assessment, current_year: u16) -> CompanyProfile {
         .clone()
         .or_else(|| read_str(enrichment, "sirene", "naf_code"))
         .or_else(|| read_str(enrichment, "company", "naf_code"));
-    let naf_label = naf_code.as_deref().map(naf_label);
+    let naf_label = naf_code.as_deref().map(|c| naf_label(c, locale));
 
     // size_label : colonne prioritaire, repli enrichment.sirene puis .company.
     let size_bucket = assessment
@@ -77,7 +79,7 @@ pub fn derive(assessment: &Assessment, current_year: u16) -> CompanyProfile {
         .clone()
         .or_else(|| read_str(enrichment, "sirene", "size_bucket"))
         .or_else(|| read_str(enrichment, "company", "size_bucket"));
-    let size_label = size_bucket.as_deref().map(size_label);
+    let size_label = size_bucket.as_deref().map(|b| size_label(b, locale));
 
     // created_year : pas de colonne, repli enrichment.sirene puis .company.
     let created_year = read_year(enrichment, "sirene", "created_year")
@@ -95,7 +97,7 @@ pub fn derive(assessment: &Assessment, current_year: u16) -> CompanyProfile {
     // Une annee future (donnee publique incoherente) est traitee comme absente :
     // pas d'age negatif, omission propre.
     let age_years = created_year.and_then(|year| current_year.checked_sub(year));
-    let age_context = age_years.map(age_context_label);
+    let age_context = age_years.map(|age| age_context_label(age, locale));
 
     CompanyProfile {
         company_name: assessment.company_name.clone(),
@@ -148,60 +150,79 @@ fn truncate_address(address: &str) -> String {
 /// Phrase de contexte courte et sobre reliant l'age a la maturite organisationnelle
 /// (source : `specs/00-foundations/PUBLIC_DATA_SOURCES.md`, section 1). Purement
 /// descriptive, aucun impact sur le scoring. Cas `0` an formule proprement.
-fn age_context_label(age_years: u16) -> String {
+/// Libelles tires du catalogue i18n selon la `locale`.
+fn age_context_label(age_years: u16, locale: Locale) -> String {
+    let c = &Catalog::global().get(locale).company;
     match age_years {
-        0 => "Entreprise creee cette annee.".to_string(),
-        1 => "Entreprise creee il y a 1 an.".to_string(),
-        n => format!("Entreprise creee il y a {} ans.", n),
+        0 => c.age_zero.clone(),
+        1 => c.age_one.clone(),
+        n => c.age_many.replace("{years}", &n.to_string()),
     }
 }
 
-/// Libellé FR du secteur déduit du code NAF, via sa section (lettre A a U).
-/// Noms des sections selon la nomenclature INSEE NAF rev. 2. Repli sur le code
-/// brut si la section ne peut pas être déterminée (graceful degradation).
-pub(crate) fn naf_label(naf_code: &str) -> String {
+/// Libellé du secteur déduit du code NAF, via sa section (lettre A a U), dans la
+/// `locale` donnée. Noms des sections selon la nomenclature INSEE NAF rev. 2 (FR)
+/// et leur correspondance NACE rev. 2 (EN), tires du catalogue i18n. Repli sur le
+/// code brut si la section ne peut pas être déterminée (graceful degradation).
+pub(crate) fn naf_label(naf_code: &str, locale: Locale) -> String {
     let section = match crate::scoring::benchmark::naf_section_from_code(naf_code) {
         Some(s) => s,
         None => return naf_code.to_string(),
     };
+    let n = &Catalog::global().get(locale).naf;
     let label = match section {
-        'A' => "Agriculture, sylviculture et pêche",
-        'B' => "Industries extractives",
-        'C' => "Industrie manufacturière",
-        'D' => "Production et distribution d'électricité et de gaz",
-        'E' => "Eau, assainissement et gestion des déchets",
-        'F' => "Construction",
-        'G' => "Commerce et réparation d'automobiles",
-        'H' => "Transports et entreposage",
-        'I' => "Hébergement et restauration",
-        'J' => "Information et communication",
-        'K' => "Activités financières et d'assurance",
-        'L' => "Activités immobilières",
-        'M' => "Activités spécialisées, scientifiques et techniques",
-        'N' => "Activités de services administratifs et de soutien",
-        'O' => "Administration publique",
-        'P' => "Enseignement",
-        'Q' => "Santé humaine et action sociale",
-        'R' => "Arts, spectacles et activités récréatives",
-        'S' => "Autres activités de services",
-        'T' => "Activités des ménages en tant qu'employeurs",
-        'U' => "Activités extra-territoriales",
+        'A' => &n.a,
+        'B' => &n.b,
+        'C' => &n.c,
+        'D' => &n.d,
+        'E' => &n.e,
+        'F' => &n.f,
+        'G' => &n.g,
+        'H' => &n.h,
+        'I' => &n.i,
+        'J' => &n.j,
+        'K' => &n.k,
+        'L' => &n.l,
+        'M' => &n.m,
+        'N' => &n.n,
+        'O' => &n.o,
+        'P' => &n.p,
+        'Q' => &n.q,
+        'R' => &n.r,
+        'S' => &n.s,
+        'T' => &n.t,
+        'U' => &n.u,
         _ => return naf_code.to_string(),
     };
-    label.to_string()
+    label.clone()
 }
 
-/// Libellé FR lisible d'une tranche d'effectif (codes INSEE simplifiés).
-/// Repli sur le code brut si la tranche est inconnue (graceful degradation).
-pub(crate) fn size_label(bucket: &str) -> String {
+/// Libellé lisible d'une tranche d'effectif (codes INSEE simplifiés), dans la
+/// `locale` donnée. Libelles tires du catalogue i18n. Repli sur le code brut si
+/// la tranche est inconnue (graceful degradation).
+pub(crate) fn size_label(bucket: &str, locale: Locale) -> String {
+    let s = &Catalog::global().get(locale).size;
     match bucket {
-        "TPE" => "Très petite entreprise".to_string(),
-        "PE" => "Petite entreprise".to_string(),
-        "ME" => "Moyenne entreprise".to_string(),
-        "ETI" => "Entreprise de taille intermédiaire".to_string(),
-        "GE" => "Grande entreprise".to_string(),
+        "TPE" => s.tpe.clone(),
+        "PE" => s.pe.clone(),
+        "ME" => s.me.clone(),
+        "ETI" => s.eti.clone(),
+        "GE" => s.ge.clone(),
         other => other.to_string(),
     }
+}
+
+/// Formate une date d'audit au format "JJ mois AAAA" (ex "30 mai 2026" en FR,
+/// "30 May 2026" en EN), jour d'abord dans les deux locales. Les noms de mois
+/// proviennent du catalogue i18n. La sortie FR reproduit a l'identique l'ancien
+/// `format_date_fr` (cf. `src/report/data.rs`).
+pub fn format_audit_date(date: chrono::DateTime<chrono::Utc>, locale: Locale) -> String {
+    use chrono::Datelike;
+    let months = &Catalog::global().get(locale).date.months;
+    // `month()` renvoie 1..=12 ; l'index 0-base est borne defensivement pour ne
+    // jamais sortir du vecteur (pas de panic), bien que 1..=12 soit garanti.
+    let idx = (date.month() as usize).saturating_sub(1).min(11);
+    format!("{} {} {}", date.day(), months[idx], date.year())
 }
 
 #[cfg(test)]
@@ -232,7 +253,7 @@ mod tests {
     fn derive_remplit_les_colonnes_obligatoires_et_le_reste_a_none() {
         let assessment = minimal_assessment();
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         assert_eq!(profile.company_name, "Acme SARL");
         assert_eq!(profile.siren, "123456789");
@@ -246,27 +267,103 @@ mod tests {
 
     #[test]
     fn naf_label_mappe_la_section_vers_le_libelle_fr() {
-        assert_eq!(naf_label("6201Z"), "Information et communication");
-        assert_eq!(naf_label("01.11Z"), "Agriculture, sylviculture et pêche");
+        assert_eq!(
+            naf_label("6201Z", Locale::Fr),
+            "Information et communication"
+        );
+        assert_eq!(
+            naf_label("01.11Z", Locale::Fr),
+            "Agriculture, sylviculture et pêche"
+        );
+    }
+
+    #[test]
+    fn naf_label_traduit_la_section_en_anglais() {
+        assert_eq!(
+            naf_label("6201Z", Locale::En),
+            "Information and communication"
+        );
+        assert_eq!(
+            naf_label("01.11Z", Locale::En),
+            "Agriculture, forestry and fishing"
+        );
+        // EN distinct du FR sur une section a libelle different (section J).
+        assert_ne!(
+            naf_label("6201Z", Locale::En),
+            naf_label("6201Z", Locale::Fr)
+        );
     }
 
     #[test]
     fn naf_label_replie_sur_le_code_brut_si_section_inconnue() {
-        assert_eq!(naf_label("ZZZ"), "ZZZ");
+        assert_eq!(naf_label("ZZZ", Locale::Fr), "ZZZ");
+        assert_eq!(naf_label("ZZZ", Locale::En), "ZZZ");
     }
 
     #[test]
     fn size_label_mappe_les_tranches_connues() {
-        assert_eq!(size_label("TPE"), "Très petite entreprise");
-        assert_eq!(size_label("PE"), "Petite entreprise");
-        assert_eq!(size_label("ME"), "Moyenne entreprise");
-        assert_eq!(size_label("ETI"), "Entreprise de taille intermédiaire");
-        assert_eq!(size_label("GE"), "Grande entreprise");
+        assert_eq!(size_label("TPE", Locale::Fr), "Très petite entreprise");
+        assert_eq!(size_label("PE", Locale::Fr), "Petite entreprise");
+        assert_eq!(size_label("ME", Locale::Fr), "Moyenne entreprise");
+        assert_eq!(
+            size_label("ETI", Locale::Fr),
+            "Entreprise de taille intermédiaire"
+        );
+        assert_eq!(size_label("GE", Locale::Fr), "Grande entreprise");
+    }
+
+    #[test]
+    fn size_label_traduit_les_tranches_en_anglais() {
+        assert_eq!(size_label("TPE", Locale::En), "Micro enterprise");
+        assert_eq!(size_label("PE", Locale::En), "Small enterprise");
+        assert_eq!(size_label("ME", Locale::En), "Medium enterprise");
+        assert_eq!(
+            size_label("ETI", Locale::En),
+            "Intermediate sized enterprise"
+        );
+        assert_eq!(size_label("GE", Locale::En), "Large enterprise");
+        // EN distinct du FR.
+        assert_ne!(size_label("PE", Locale::En), size_label("PE", Locale::Fr));
     }
 
     #[test]
     fn size_label_replie_sur_le_code_brut_si_inconnu() {
-        assert_eq!(size_label("XYZ"), "XYZ");
+        assert_eq!(size_label("XYZ", Locale::Fr), "XYZ");
+        assert_eq!(size_label("XYZ", Locale::En), "XYZ");
+    }
+
+    #[test]
+    fn format_audit_date_fr_inchangee_et_en_distincte() {
+        let date = chrono::DateTime::parse_from_rfc3339("2026-05-30T12:00:00+00:00")
+            .expect("date de test valide")
+            .with_timezone(&chrono::Utc);
+        assert_eq!(format_audit_date(date, Locale::Fr), "30 mai 2026");
+        assert_eq!(format_audit_date(date, Locale::En), "30 May 2026");
+    }
+
+    #[test]
+    fn age_context_en_traduit() {
+        let enrichment = serde_json::json!({ "sirene": { "created_year": 2010 } });
+        let assessment = assessment_with(None, None, enrichment);
+
+        let profile = derive(&assessment, 2026, Locale::En);
+
+        assert_eq!(
+            profile.age_context.as_deref(),
+            Some("Company founded 16 years ago.")
+        );
+        // Et le secteur n'est pas concerne ici (pas de NAF), mais l'anciennete
+        // EN differe bien de la FR.
+        let profile_fr = derive(
+            &assessment_with(
+                None,
+                None,
+                serde_json::json!({ "sirene": { "created_year": 2010 } }),
+            ),
+            2026,
+            Locale::Fr,
+        );
+        assert_ne!(profile.age_context, profile_fr.age_context);
     }
 
     /// Construit un `Assessment` avec colonnes et enrichment personnalises.
@@ -292,7 +389,7 @@ mod tests {
         });
         let assessment = assessment_with(Some("6201Z"), Some("PE"), enrichment);
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         // La colonne (6201Z / PE) doit gagner sur l'enrichment (0111Z / GE).
         assert_eq!(
@@ -309,7 +406,7 @@ mod tests {
         });
         let assessment = assessment_with(None, None, enrichment);
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         assert_eq!(
             profile.naf_label.as_deref(),
@@ -327,7 +424,7 @@ mod tests {
         });
         let assessment = assessment_with(None, None, enrichment);
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         assert_eq!(
             profile.naf_label.as_deref(),
@@ -340,7 +437,7 @@ mod tests {
     fn omission_none_si_absent_partout() {
         let assessment = assessment_with(None, None, serde_json::json!({}));
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         assert_eq!(profile.naf_label, None);
         assert_eq!(profile.size_label, None);
@@ -356,7 +453,7 @@ mod tests {
         });
         let assessment = assessment_with(None, None, enrichment);
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         assert_eq!(profile.created_year, Some(2015));
     }
@@ -369,7 +466,7 @@ mod tests {
         });
         let assessment = assessment_with(None, None, enrichment);
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         assert_eq!(
             profile.address.as_deref(),
@@ -386,7 +483,7 @@ mod tests {
         let enrichment = serde_json::json!({ "company": { "address": longue } });
         let assessment = assessment_with(None, None, enrichment);
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         let address = profile.address.expect("adresse presente");
         // Bornee aux N premiers caracteres plus le suffixe " ...".
@@ -402,7 +499,7 @@ mod tests {
             serde_json::json!({ "company": { "address": "1 rue de la Paix, 75002 Paris" } });
         let assessment = assessment_with(None, None, enrichment);
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         assert_eq!(
             profile.address.as_deref(),
@@ -420,7 +517,7 @@ mod tests {
         });
         let assessment = assessment_with(None, None, enrichment);
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         assert_eq!(profile.naf_label, None);
         assert_eq!(profile.size_label, None);
@@ -432,7 +529,7 @@ mod tests {
     fn enrichment_scalaire_ne_panique_pas() {
         let assessment = assessment_with(None, None, serde_json::json!(42));
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         assert_eq!(profile.company_name, "Acme SARL");
         assert_eq!(profile.naf_label, None);
@@ -444,7 +541,7 @@ mod tests {
     fn enrichment_vide_ne_remplit_que_colonnes_obligatoires() {
         let assessment = assessment_with(None, None, serde_json::json!({}));
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         assert_eq!(profile.company_name, "Acme SARL");
         assert_eq!(profile.siren, "123456789");
@@ -463,7 +560,7 @@ mod tests {
         let enrichment = serde_json::json!({ "sirene": { "created_year": 2010 } });
         let assessment = assessment_with(None, None, enrichment);
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         assert_eq!(profile.created_year, Some(2010));
         assert_eq!(profile.age_years, Some(16));
@@ -478,7 +575,7 @@ mod tests {
         let enrichment = serde_json::json!({ "sirene": { "created_year": 2030 } });
         let assessment = assessment_with(None, None, enrichment);
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         // created_year reste lisible, mais pas d'age negatif.
         assert_eq!(profile.created_year, Some(2030));
@@ -491,7 +588,7 @@ mod tests {
         let enrichment = serde_json::json!({ "sirene": { "created_year": 2026 } });
         let assessment = assessment_with(None, None, enrichment);
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         assert_eq!(profile.age_years, Some(0));
         assert_eq!(
@@ -505,7 +602,7 @@ mod tests {
         let enrichment = serde_json::json!({ "sirene": { "created_year": 2025 } });
         let assessment = assessment_with(None, None, enrichment);
 
-        let profile = derive(&assessment, 2026);
+        let profile = derive(&assessment, 2026, Locale::Fr);
 
         assert_eq!(
             profile.age_context.as_deref(),
@@ -519,7 +616,7 @@ mod tests {
             let enrichment = serde_json::json!({ "sirene": { "created_year": year } });
             let assessment = assessment_with(None, None, enrichment);
 
-            let profile = derive(&assessment, 2026);
+            let profile = derive(&assessment, 2026, Locale::Fr);
 
             if let Some(context) = profile.age_context {
                 assert!(

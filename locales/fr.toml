@@ -18,10 +18,58 @@ section_gaps = "Ecarts a combler"
 section_plan = "Plan d'action 30 - 60 - 90 jours"
 section_cta = "Prochaines etapes avec Lunatech"
 section_methodology = "Methodologie et sources"
+section_methodology_intro = "Cet audit s'appuie sur le referentiel des six piliers du Cisco AI Readiness Index et sur le cadre de gestion des risques NIST AI RMF. Les niveaux de maturite derivent du modele AI-CAM. Le score combine signaux externes, declaratif et faisabilite du cas d'usage."
 section_methodology_references = "References"
 footer_reference = "Reference"
 footer_page = "Page"
 filename_prefix = "rapport"
+
+# Bloc d'identification de la couverture (sections/cover.typ), aligne au
+# caractere pres sur les libelles FR actuels. {years} = nombre d'annees,
+# {created} = annee de creation.
+[report.cover]
+field_siren = "SIREN"
+field_sector = "Secteur"
+field_workforce = "Effectif"
+field_seniority = "Anciennete"
+field_hq = "Siege"
+field_date = "Date de l'audit"
+seniority_years = "{years} ans"
+seniority_with_year = "{years} ans, creee en {created}"
+
+# Bandeau d'audit partiel (components.typ), aligne au caractere pres.
+[report.partial]
+title = "Audit partiel."
+body = "Completez votre questionnaire pour debloquer toutes les sections."
+
+# Section dimensions (sections/dimensions.typ), alignee au caractere pres.
+# {median} = mediane sectorielle.
+[report.radar]
+intro = "Votre maturite est evaluee sur les six piliers du referentiel Cisco AI Readiness Index."
+radar_subtitle = "Profil global (radar)"
+radar_alt = "Description : le radar represente votre score sur 100 pour chacune des six dimensions (Strategie, Donnees, Infrastructure, Talents, Gouvernance, Culture)."
+comparison_subtitle = "Comparaison a la mediane sectorielle"
+comparison_alt = "Description : les barres comparent votre score par dimension a la mediane de votre secteur lorsque celle-ci est disponible."
+detail_subtitle = "Lecture detaillee"
+median_inline = " (mediane {median} sur 100)"
+
+# Section plan d'action (sections/action_plan.typ), alignee au caractere pres.
+[report.plan]
+horizon_30 = "Sous 30 jours"
+horizon_60 = "Sous 60 jours"
+horizon_90 = "Sous 90 jours"
+effort_prefix = "Effort : "
+support_prefix = "Accompagnement : "
+empty = "Aucune action a ce stade. Completez votre audit pour enrichir le plan."
+
+# Section cas d'usage (sections/usecase.typ), alignee au caractere pres.
+[report.usecase]
+section_title = "Cas d'usage prioritaire"
+absent_title = "Cas d'usage non renseigne."
+absent_body = "Completez le questionnaire pour faire evaluer la faisabilite d'un cas d'usage concret."
+subtitle_description = "Description"
+subtitle_feasibility = "Faisabilite"
+subtitle_conditions = "Conditions a lever"
 
 # Libellés accentués, alignes au caractere pres sur le texte rendu actuel des
 # charts et des paragraphes de dimension (preservation de la sortie FR, spec 03).
@@ -34,11 +82,20 @@ governance = "Gouvernance"
 culture = "Culture"
 
 [report.aicam]
-level_0 = "Ad-hoc"
+level_word = "Niveau"
+# Noms courts alignes au caractere pres sur le suffixe de MaturityLevel::label
+# (FR), pour que le libelle compose reproduise la sortie actuelle a l'identique.
+level_0 = "Ad hoc"
 level_1 = "Initial"
 level_2 = "Reproductible"
-level_3 = "Defini"
-level_4 = "Optimise"
+level_3 = "Défini"
+level_4 = "Optimisé"
+# Descriptions alignees au caractere pres sur MaturityLevel::description (FR).
+desc_0 = "Aucun projet AI structuré."
+desc_1 = "Quelques expérimentations isolées."
+desc_2 = "Premiers projets en production, processus émergents."
+desc_3 = "Gouvernance et roadmap formelles, équipes constituées."
+desc_4 = "AI au cœur du modèle, mesure continue de la valeur."
 
 [report.effort]
 low = "faible"
@@ -54,6 +111,75 @@ method = "Le calcul est la difference entre le score declaratif et le score issu
 interpret_overrating = "Votre auto-evaluation depasse les signaux objectifs de plus de 15 points. Cet ecart est frequent et invite simplement a confronter les perceptions internes aux indicateurs mesurables."
 interpret_coherence = "Votre auto-evaluation et les signaux objectifs sont alignes a moins de 15 points pres. Cette coherence est un bon point d'appui pour prioriser les actions."
 interpret_underrating = "Votre auto-evaluation est en retrait de plus de 15 points par rapport aux signaux objectifs. Vous disposez probablement d'atouts sous-estimes sur lesquels capitaliser."
+gap_line = "Ecart de perception : {sign}{gap} points entre votre auto-evaluation et les signaux objectifs."
+sources_subtitle = "Sources"
+
+# Paragraphe explicatif d'une dimension (src/report/data.rs), aligne au
+# caractere pres sur le texte FR actuel. {label} = nom de la dimension,
+# {median} = mediane sectorielle. Les suffixes median_* sont concatenes apres la
+# phrase de base avec une espace.
+[report.dimension_paragraph]
+low = "La dimension {label} est en retrait. Elle constitue un point d'attention prioritaire pour progresser sur votre maturité AI."
+medium = "La dimension {label} est a un niveau intermédiaire. Des marges de progression existent pour la consolider durablement."
+high = "La dimension {label} est un point fort. Elle soutient solidement votre démarche AI et peut servir de levier."
+median_above = "Vous vous situez au-dessus de la médiane sectorielle ({median} sur 100)."
+median_below = "Vous vous situez en dessous de la médiane sectorielle ({median} sur 100)."
+median_in = "Vous vous situez dans la médiane sectorielle ({median} sur 100)."
+
+# Resume executif (src/report/data.rs). {label} = dimension, {score} = score sur
+# 100, {action} = titre de la premiere reco a 30 jours.
+[report.summary]
+strength = "Votre point fort est la dimension {label} (score {score} sur 100)."
+strength_pending = "Votre point fort sera identifié une fois l'audit complété."
+gap = "Votre principal écart concerne la dimension {label} (score {score} sur 100)."
+gap_pending = "Votre principal écart sera identifié une fois l'audit complété."
+action = "Action prioritaire a 30 jours : {action}."
+action_pending = "Action prioritaire : complétez votre audit pour débloquer le plan d'action."
+label_strength = "Point fort"
+label_gap = "Principal ecart"
+label_action = "Action prioritaire"
+
+# Bloc cas d'usage (src/report/data.rs).
+[report.use_case]
+default_description = "Cas d'usage non précisé."
+
+# Conditions generiques d'un cas d'usage livrable (src/report/data.rs).
+[report.defaults]
+action1 = "Sécuriser un sponsor exécutif et un budget dédié."
+action2 = "Garantir l'accès a des données de qualité suffisante."
+action3 = "Définir une métrique de succès business mesurable."
+
+# Mention de pied de page, concatenee apres le nom de societe.
+[report.branding]
+footer_suffix = " - Audit AI-Readiness. Document confidentiel."
+
+# Section provenance des donnees (spec 06, src/report/provenance.rs). Les noms de
+# sources (INSEE Sirene, France Travail, GitHub, BODACC) ne sont pas traduits.
+# Placeholders interpoles cote Rust : {matched}/{ai}/{data}, {repos}/{ai_repos},
+# {recent}, {constats}, {techs}.
+[report.provenance]
+title = "Provenance des donnees"
+intro = "Cet audit triangule plusieurs sources publiques pour croiser les signaux declaratifs avec des donnees observables. La liste ci dessous detaille chaque source interrogee et son apport."
+label_website = "Site web"
+status_exploited = "Donnees exploitees"
+status_no_result = "Interrogee sans resultat"
+status_not_queried = "Non interrogee"
+desc_insee = "Donnees structurelles officielles de l'entreprise."
+desc_france_travail = "Signaux talent et recrutement orientes data ou AI."
+desc_github = "Empreinte technique publique (depots open source)."
+desc_bodacc = "Vie juridique recente (annonces legales)."
+desc_website = "Communication tech et indices de stack du site officiel."
+summary_insee = "Donnees structurelles INSEE recuperees."
+summary_france_travail = "{matched} offres rattachees analysees, dont {ai} orientees AI et {data} orientees data."
+summary_github = "Organisation publique trouvee, {repos} depots dont {ai_repos} orientes data ou AI."
+summary_bodacc = "{recent} annonces legales recentes analysees."
+summary_bodacc_procedure = "Procedure collective detectee."
+summary_bodacc_capital = "Augmentation de capital detectee."
+summary_website = "Site analyse : {constats}."
+website_mentions_ai = "mentions AI"
+website_tech_blog = "blog technique"
+website_careers = "page recrutement"
+website_techs = "technos : {techs}"
 
 [email]
 subject = "Votre rapport AI Readiness {reference}"
@@ -65,10 +191,19 @@ signature = "L'equipe Lunatech AI Audit"
 
 [results_page]
 title = "Vos resultats"
+score_heading = "Votre score AI-Readiness"
+gap_label = "Écart perception vs signaux objectifs :"
+gap_suffix = " points."
+dimensions_heading = "Détail par dimension"
+plan_heading = "Plan d'action 30-60-90 jours"
+horizon_30 = "30 jours"
+horizon_60 = "60 jours"
+horizon_90 = "90 jours"
+effort_prefix = "Effort : "
 language_selector_label = "Langue du rapport"
 language_option_fr = "Francais"
 language_option_en = "English"
-download_button = "Telecharger le rapport"
+download_button = "Télécharger le rapport PDF"
 
 [cta]
 title = "Prochaines etapes avec Lunatech"
@@ -87,3 +222,65 @@ legal_note = "L'audit AI Readiness est offert et sans engagement."
 audit_incomplete = "Votre audit n'est pas encore termine. Completez le questionnaire pour acceder au rapport."
 token_expired = "Ce lien de rapport a expire. Relancez un audit pour generer un nouveau rapport."
 token_not_found = "Ce lien de rapport est introuvable. Verifiez l'adresse ou relancez un audit."
+
+# Libellés des 21 sections NAF rev. 2, alignes au caractere pres sur le texte FR
+# actuel de src/models/company_profile.rs (preservation de la sortie).
+[naf]
+a = "Agriculture, sylviculture et pêche"
+b = "Industries extractives"
+c = "Industrie manufacturière"
+d = "Production et distribution d'électricité et de gaz"
+e = "Eau, assainissement et gestion des déchets"
+f = "Construction"
+g = "Commerce et réparation d'automobiles"
+h = "Transports et entreposage"
+i = "Hébergement et restauration"
+j = "Information et communication"
+k = "Activités financières et d'assurance"
+l = "Activités immobilières"
+m = "Activités spécialisées, scientifiques et techniques"
+n = "Activités de services administratifs et de soutien"
+o = "Administration publique"
+p = "Enseignement"
+q = "Santé humaine et action sociale"
+r = "Arts, spectacles et activités récréatives"
+s = "Autres activités de services"
+t = "Activités des ménages en tant qu'employeurs"
+u = "Activités extra-territoriales"
+
+# Libellés des tranches d'effectif, alignes au caractere pres sur le texte FR
+# actuel de src/models/company_profile.rs (preservation de la sortie).
+[size]
+tpe = "Très petite entreprise"
+pe = "Petite entreprise"
+me = "Moyenne entreprise"
+eti = "Entreprise de taille intermédiaire"
+ge = "Grande entreprise"
+
+# Noms de mois pour la date d'audit "JJ mois AAAA", alignes au caractere pres sur
+# l'ancien format_date_fr de src/report/data.rs (preservation de la sortie).
+[date]
+months = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+
+# Prose du profil entreprise (anciennete), alignee au caractere pres sur l'ancien
+# age_context_label de src/models/company_profile.rs. {years} = nombre d'annees.
+[company]
+age_zero = "Entreprise creee cette annee."
+age_one = "Entreprise creee il y a 1 an."
+age_many = "Entreprise creee il y a {years} ans."
+
+# Titres et descriptions des actions du plan, alignes au caractere pres sur le
+# texte FR actuel de src/scoring/recommendations.rs (preservation de la sortie).
+[recommendations]
+strategy_title = "Cadrer la stratégie AI"
+strategy_desc = "Réunissez un comité de pilotage AI avec un sponsor au COMEX. Rédigez une roadmap a 12 mois qui priorise un a deux cas d'usage. Fixez des objectifs business mesurables des le départ."
+data_title = "Cartographier les données critiques"
+data_desc = "Identifiez les trois jeux de données indispensables a votre premier cas d'usage. Documentez leur qualité, leur fraicheur et leur accessibilité. Repérez les manques a combler avant tout projet."
+talent_title = "Monter en compétence AI"
+talent_desc = "Recrutez ou formez un référent AI interne. Une formation courte de cinq jours pose les bases techniques et méthodologiques. Ce référent devient le relais entre les métiers et la technique."
+governance_title = "Poser une gouvernance AI"
+governance_desc = "Adoptez une charte d'usage AI alignée sur le NIST AI RMF. Démarrez la mise en conformité avec l'AI Act européen. Désignez un responsable de la gouvernance des modèles et des données."
+infrastructure_title = "Déployer un socle MLOps"
+infrastructure_desc = "Mettez en place un environnement MLOps minimal pour industrialiser vos premiers modèles. Le couple Hugging Face et MLflow couvre l'expérimentation et le suivi. GitHub Actions automatise les déploiements."
+poc_title = "Livrer un POC mesurable"
+poc_desc = "Réalisez un POC du cas d'usage prioritaire avec une métrique de succès business définie. Limitez le périmètre pour livrer vite et apprendre. Décidez ensuite d'industrialiser ou d'arrêter sur des faits."

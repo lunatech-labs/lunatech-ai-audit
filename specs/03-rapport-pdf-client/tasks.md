@@ -66,17 +66,17 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 
 ## Internationalisation FR + EN (AC 13, 29, 30, 31, 32)
 
-> **Décision actée 2026-05-31 (portée EN)** : le rapport contient une prose analytique
-> générée en Rust et en français (plan 30-60-90 dans `scoring/recommendations.rs`,
-> paragraphes de dimensions et résumé dans `report/data.rs`), pas uniquement des libellés
-> de templates. Un rapport EN complet exige de traduire toute cette prose ; un EN partiel
-> violerait l'AC #13 (aucun mélange de langues) et échouerait au canary T-03-26.
-> **Choix : livrer FR seul, charpente EN prête.** On pose toute la plomberie i18n
-> (`Locale` propagée, `data.strings` injecté, libellés de chrome localisables) mais le
-> rendu reste épinglé sur FR via un point unique documenté tant que la prose analytique
-> n'est pas traduite. Les AC #13 et #31 sont **différés pour EN**. Les tâches dont le
-> critère asserte une SORTIE EN (nom de fichier EN, sélecteur, canary EN) implémentent le
-> mécanisme et testent le chemin FR ; l'assertion de sortie EN est marquée différée.
+> **Décision actée 2026-05-31 (portée EN), puis EN ACTIVÉ le 2026-05-31.** Le rapport
+> contenait une prose analytique générée en Rust en français (plan 30-60-90 dans
+> `scoring/recommendations.rs`, paragraphes de dimensions et résumé dans `report/data.rs`,
+> provenance, libellés NAF/tranche/dates), pas uniquement des libellés de templates.
+> Première passe : livraison FR seul, charpente EN prête (rendu épinglé FR). **Seconde
+> passe (activation EN)** : toute la prose analytique a été déplacée dans le catalogue i18n
+> et traduite (brouillon EN, relecture marketing à faire), l'épinglage `render_locale` a
+> été retiré, le sélecteur de langue (T-03-17) et la page de résultats sont localisés.
+> **Les AC #13 et #31 sont désormais satisfaits** (PDF, email, page de résultats) : un
+> canary de parité FR/EN dans les deux sens (`report::canary`) garantit l'absence de
+> mélange. La copie EN reste un brouillon agent à faire relire par le marketing.
 
 ### T-03-04 Définir l'enum `Locale`
 
@@ -248,13 +248,12 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : la page de résultats affiche les deux boutons ; après POST, la page se recharge dans la nouvelle langue (vérifié manuellement + test snapshot du fragment).
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
-> **DIFFÉRÉ (décision FR seul)** : ne pas exposer le sélecteur tant que le rendu PDF
-> est épinglé FR. Un sélecteur visible qui ne change pas la langue du rapport (rendu
-> FR quoi qu'il arrive) serait trompeur. Le mécanisme sous-jacent existe déjà : route
-> `POST /preferences/locale` (T-03-16) + extracteur `LocaleExt` (T-03-06). Activer le
-> sélecteur = retirer l'épinglage `render_locale` une fois la prose analytique traduite.
+> **DÉBLOQUÉ** : l'épinglage FR du rendu a été retiré (le PDF et l'email rendent dans
+> la locale courante). Le sélecteur est désormais exposé sur la page de résultats et
+> change effectivement la langue du rapport téléchargé. Mécanisme sous-jacent :
+> `POST /preferences/locale` (T-03-16) + extracteur `LocaleExt` (T-03-06).
 
 ---
 
