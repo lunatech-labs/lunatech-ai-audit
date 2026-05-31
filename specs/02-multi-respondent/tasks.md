@@ -83,7 +83,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test unitaire : `SmtpProvider` se construit en mode STARTTLS sur 587 et TLS implicite sur 465. `StubProvider` reste utilisable en CI. `cargo build` avec lettre passe sans tirer native-tls.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

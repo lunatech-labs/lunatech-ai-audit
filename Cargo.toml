@@ -55,6 +55,10 @@ blake3 = "1.5"
 # Token de partage : CSPRNG de l'OS + encodage base64url (spec 03, T-03-20)
 rand = "0.8"
 base64 = "0.22"
+# Envoi email SMTP standard, provider-agnostic (spec 02, SmtpProvider).
+# Full rustls : on retient tokio1-rustls-tls et on EXCLUT native-tls
+# (default-features = false) pour rester coherent avec le reste du projet.
+lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "builder", "smtp-transport"] }
 # Catalogues de chaines bilingues FR + EN (spec 03, i18n)
 toml = "0.8"
 # Resolution de l'entete HTTP Accept-Language (spec 03, LocaleExt)
