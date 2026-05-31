@@ -100,6 +100,18 @@ struct TrackingTemplate {
     count_technique: u32,
     count_operationnel: u32,
     total: u32,
+    /// Liens d'invitation a partager (un par invite encore actif). Vide une fois
+    /// la campagne purgee (tokens effaces a J+30).
+    invite_links: Vec<InviteLink>,
+}
+
+/// Un lien d'invitation a partager, presente au commanditaire sur le suivi.
+///
+/// Ne porte pas l'etat "a repondu" : la page de suivi reste agregee et anonyme,
+/// on n'associe jamais un repondant identifie a sa reponse.
+struct InviteLink {
+    role_label: String,
+    url: String,
 }
 
 /// Emballe un rendu Askama en reponse HTML avec le statut voulu. Un echec de
@@ -416,6 +428,20 @@ pub async fn show_tracking(
     let count_operationnel = get(Role::Operationnel);
     let total = count_decideur + count_manager + count_technique + count_operationnel;
 
+    // Liens a partager : un par invitation dont le token est encore vivant (les
+    // tokens sont effaces a la purge J+30). Aucune association repondant/reponse
+    // n'est exposee, l'etat "a repondu" n'est volontairement pas affiche.
+    let invite_links = invitation::list_by_campaign(&state.db, &id)
+        .await?
+        .into_iter()
+        .filter_map(|inv| {
+            inv.token.map(|token| InviteLink {
+                role_label: role_label(inv.expected_role),
+                url: format!("{}/invite/{}", state.config.base_url, token),
+            })
+        })
+        .collect();
+
     Ok(html(
         StatusCode::OK,
         TrackingTemplate {
@@ -429,9 +455,21 @@ pub async fn show_tracking(
             count_technique,
             count_operationnel,
             total,
+            invite_links,
         }
         .render(),
     ))
+}
+
+/// Libelle FR sobre d'un role, pour l'affichage des liens d'invitation.
+fn role_label(role: Role) -> String {
+    match role {
+        Role::Decideur => "Decideur",
+        Role::Manager => "Manager",
+        Role::Technique => "Technique",
+        Role::Operationnel => "Operationnel",
+    }
+    .to_string()
 }
 
 /// Libelle FR sobre de l'etat d'une campagne pour la page de suivi.
@@ -776,6 +814,28 @@ mod tests {
         assert!(
             !html.contains("verbatim secret du terrain"),
             "aucune reponse individuelle ne doit apparaitre sur la page de suivi"
+        );
+    }
+
+    #[tokio::test]
+    async fn show_tracking_affiche_les_liens_d_invitation_a_partager() {
+        let (state, _) = state_de_test().await;
+        let (cid, token) = campagne_avec_invite(&state).await;
+
+        let res = show_tracking(State(state.clone()), Path(cid))
+            .await
+            .expect("tracking");
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let html = String::from_utf8_lossy(&body);
+
+        // La section de partage et le lien complet (base_url + token) sont presents.
+        assert!(html.contains("Liens a partager"));
+        let lien_attendu = format!("{}/invite/{}", state.config.base_url, token);
+        assert!(
+            html.contains(&lien_attendu),
+            "le lien d'invitation complet doit apparaitre sur le suivi"
         );
     }
 

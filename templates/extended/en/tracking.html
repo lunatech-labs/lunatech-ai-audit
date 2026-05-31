@@ -27,5 +27,25 @@
     The report is generated automatically once 3 answers are received or after 7
     days, then sent to the commissioner.
   </p>
+
+  {% if !invite_links.is_empty() %}
+  <section class="invite-links">
+    <h2>Links to share</h2>
+    <p>
+      Each invitee receives this link by email. You can also copy and share it
+      yourself (email, chat), for instance if the email did not arrive. Each
+      link is anonymous and tied to one profile.
+    </p>
+    <ul>
+      {% for link in invite_links %}
+      <li>
+        <span class="role">{{ link.role_label }}</span>
+        <input type="text" class="link" readonly value="{{ link.url }}"
+               onfocus="this.select()">
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
 </section>
 {% endblock %}

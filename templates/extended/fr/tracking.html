@@ -27,5 +27,25 @@
     Le rapport est genere automatiquement des que 3 reponses sont recues ou apres
     7 jours, puis envoye au commanditaire.
   </p>
+
+  {% if !invite_links.is_empty() %}
+  <section class="invite-links">
+    <h2>Liens a partager</h2>
+    <p>
+      Chaque invite recoit ce lien par email. Vous pouvez aussi le copier et le
+      transmettre vous-meme (messagerie, chat), notamment si l'email n'est pas
+      arrive. Chaque lien est anonyme et propre a un profil.
+    </p>
+    <ul>
+      {% for link in invite_links %}
+      <li>
+        <span class="role">{{ link.role_label }}</span>
+        <input type="text" class="link" readonly value="{{ link.url }}"
+               onfocus="this.select()">
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
 </section>
 {% endblock %}

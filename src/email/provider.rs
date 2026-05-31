@@ -140,6 +140,17 @@ impl StubProvider {
 #[async_trait]
 impl EmailProvider for StubProvider {
     async fn send(&self, msg: &OutgoingEmail) -> AppResult<()> {
+        // Le stub ne tourne qu'en dev et en test (jamais en prod : prod utilise
+        // resend ou smtp). On logge donc le destinataire, l'objet et le corps
+        // texte au niveau info pour recuperer les liens (invitation, rapport)
+        // depuis la console sans serveur email reel. Aucune PII en prod ici.
+        tracing::info!(
+            to = %msg.to,
+            subject = %msg.subject,
+            "StubProvider : email capture (non envoye). Corps texte :\n{}",
+            msg.text_body
+        );
+
         let mut guard = self
             .sent
             .lock()

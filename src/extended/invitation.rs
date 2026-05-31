@@ -149,6 +149,42 @@ pub async fn find_by_token(db: &SqlitePool, token: &str) -> AppResult<Option<Inv
     }
 }
 
+/// Liste les invitations d'une campagne, dans l'ordre d'insertion (rowid).
+///
+/// Sert a reafficher au commanditaire les liens d'invitation a partager (page de
+/// suivi). Les invitations purgees (token a `None` apres J+30) sont incluses
+/// telles quelles : c'est a l'appelant de filtrer celles qui n'ont plus de lien
+/// vivant.
+pub async fn list_by_campaign(db: &SqlitePool, campaign_id: &str) -> AppResult<Vec<Invitation>> {
+    let rows: Vec<(
+        String,
+        String,
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT id, campaign_id, token, expected_role, invitee_email, responded_at \
+             FROM invitation WHERE campaign_id = ? ORDER BY rowid",
+    )
+    .bind(campaign_id)
+    .fetch_all(db)
+    .await?;
+
+    rows.into_iter()
+        .map(|(id, campaign_id, token, role, email, responded_at)| {
+            Ok(Invitation {
+                id,
+                campaign_id,
+                token,
+                expected_role: Role::from_str(&role)?,
+                invitee_email: email,
+                responded_at: parse_dt(responded_at.as_deref()),
+            })
+        })
+        .collect()
+}
+
 /// Marque une invitation comme ayant repondu (anti double-soumission).
 ///
 /// Idempotent au sens ou un second appel reecrit simplement `responded_at`.

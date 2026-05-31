@@ -55,12 +55,12 @@ Le rapport étendu reprend la structure du PDF solo, en ajoutant :
 
 ## Acceptance criteria
 
-1. Quand l'utilisateur termine son audit solo, une page de proposition "Audit étendu" est affichée après le téléchargement du PDF.
+1. Quand l'utilisateur termine son audit solo, la page de résultats explique l'intérêt de l'audit étendu (trianguler le ressenti AI de 3 à 8 collègues) et propose un accès clair vers la page "Audit étendu".
 2. Le commanditaire peut saisir son email puis ajouter entre 3 et 8 lignes d'invitation (email + rôle attendu).
 3. Chaque invité reçoit un email contenant un lien unique non devinable (UUID v4 minimum).
 4. Le questionnaire des invités est une version raccourcie : 6 questions max, focus sur les dimensions Culture, Talent, Stratégie. Durée moyenne mesurée inférieure à 4 minutes.
 5. Aucune donnée nominative invité n'est stockée après agrégation : seul le rôle déclaré est conservé.
-6. Un commanditaire peut consulter une page de suivi montrant le compteur de réponses par rôle, sans accès aux réponses individuelles.
+6. Un commanditaire peut consulter une page de suivi montrant le compteur de réponses par rôle, sans accès aux réponses individuelles. La page liste aussi les liens d'invitation à partager soi-même (en complément de l'email automatique), sans exposer l'état "a répondu" par personne pour préserver l'anonymat.
 7. Si au moins 3 invités ont répondu ou 7 jours sont écoulés depuis le lancement, le rapport étendu est généré automatiquement et envoyé par email au commanditaire.
 8. Le rapport étendu contient les sections suivantes en plus du rapport solo : score de consensus, carte de chaleur 6×4, top 3 zones de friction, verbatims anonymisés, plan d'action ajusté.
 9. Aucun lien individuel ne permet de retracer une réponse à une personne après agrégation (purge des emails et UUID 30 jours après envoi du rapport).
