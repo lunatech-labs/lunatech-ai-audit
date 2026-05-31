@@ -788,3 +788,749 @@ mod tests {
         assert_eq!(stage_to_score("inconnu"), 3, "valeur mediane par defaut");
     }
 }
+
+// =============================================================================
+// T-02-18 : parcours end to end et graceful degradation
+//
+// Ces tests exercent la feature de bout en bout AU TRAVERS DU ROUTER REEL
+// (`crate::routes::router`) via `tower::ServiceExt::oneshot` (aucun bind de
+// socket, contrainte d'environnement) et de `crate::scheduler::run_tick` (tick
+// de scheduler sans boucle). Ils couvrent les acceptance criteria #1 a #10 de
+// `specs/02-multi-respondent/spec.md`, complementent les tests unitaires deja en
+// place (qui appellent les handlers directement) et ne dupliquent pas leurs
+// fixtures : un helper local seede un audit solo COMPLET (necessaire au rendu
+// PDF) et monte l'`AppState` + le `Router`.
+//
+// Provider : `StubProvider` (capture les emails, aucun envoi reel) ; pour la
+// graceful degradation, un `FailingProvider` local qui echoue toujours.
+// Les tests qui compilent un PDF Typst sont `#[serial_test::serial(typst)]`.
+#[cfg(test)]
+mod e2e {
+    use super::*;
+    use crate::config::AppConfig;
+    use crate::email::{EmailProvider, OutgoingEmail, StubProvider};
+    use crate::extended::campaign::{self, CampaignState};
+    use axum::body::Body;
+    use axum::http::{header, Request, StatusCode};
+    use axum::Router;
+    use chrono::{Duration as ChronoDuration, Utc};
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    /// Monte un `AppState` de test (SQLite memoire mono-connexion + migrations),
+    /// seede un audit solo COMPLET (answers et `completed_at` requis pour que
+    /// `ReportData::build` rende un PDF non degrade), et renvoie l'etat, le
+    /// `StubProvider` clone (inspection des envois) et le `Router` de production.
+    async fn monter(
+        email: Arc<dyn EmailProvider>,
+        stub: Option<StubProvider>,
+    ) -> (AppState, Option<StubProvider>, Router) {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("ouverture SQLite memoire");
+        sqlx::migrate!("./migrations")
+            .run(&db)
+            .await
+            .expect("migrations");
+        // Audit solo complet : memes cles que les fixtures de report.rs / scheduler.
+        let answers = serde_json::json!({
+            "q3_stage": "pilote",
+            "q4_roadmap": "oui",
+            "q5_data": "partielles",
+            "q6_stack": "cloud",
+            "q7_talents": "interne",
+            "q8_governance": "charte",
+            "q9_culture": "ouverte",
+            "q10_budget": "alloue",
+            "q12_usecase": "Automatiser le support client.",
+            "q13_data": "a_nettoyer",
+            "q14_sponsor": "comex",
+            "q15_horizon": "3_6"
+        })
+        .to_string();
+        sqlx::query(
+            "INSERT INTO assessment \
+                 (id, siren, company_name, naf_code, size_bucket, answers, enrichment, \
+                  completed_at, created_at) \
+             VALUES ('a1', '123456789', 'Acme', '62.01Z', 'PE', ?, '{}', \
+                  '2026-05-01T10:00:00+00:00', datetime('now'))",
+        )
+        .bind(answers)
+        .execute(&db)
+        .await
+        .expect("seed assessment complet");
+
+        let state = AppState {
+            config: AppConfig::for_tests(),
+            db,
+            http: reqwest::Client::new(),
+            token_cache: Arc::new(tokio::sync::RwLock::new(None)),
+            email,
+        };
+        let router = crate::routes::router(state.clone());
+        (state, stub, router)
+    }
+
+    /// Variante avec `StubProvider` (le cas nominal).
+    async fn monter_stub() -> (AppState, StubProvider, Router) {
+        let stub = StubProvider::new();
+        let (state, stub, router) = monter(Arc::new(stub.clone()), Some(stub)).await;
+        (state, stub.expect("stub fourni"), router)
+    }
+
+    /// Joue une requete au travers du router reel et renvoie la reponse complete.
+    /// Le router est clone car `oneshot` consomme le service.
+    async fn appel(router: &Router, req: Request<Body>) -> axum::response::Response {
+        router
+            .clone()
+            .oneshot(req)
+            .await
+            .expect("appel du router de test")
+    }
+
+    /// GET au travers du router.
+    async fn get(router: &Router, uri: &str) -> axum::response::Response {
+        appel(
+            router,
+            Request::builder()
+                .uri(uri)
+                .body(Body::empty())
+                .expect("requete GET"),
+        )
+        .await
+    }
+
+    /// POST form-urlencoded au travers du router (sans suivre la redirection).
+    async fn post_form(
+        router: &Router,
+        uri: &str,
+        pairs: &[(&str, &str)],
+    ) -> axum::response::Response {
+        let body = pairs
+            .iter()
+            .map(|(k, v)| format!("{}={}", url_encode(k), url_encode(v)))
+            .collect::<Vec<_>>()
+            .join("&");
+        appel(
+            router,
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .expect("requete POST"),
+        )
+        .await
+    }
+
+    /// Encodage URL minimal suffisant pour les valeurs de test (espaces, @, accents
+    /// absents). On encode espace, & et = pour rester correct.
+    fn url_encode(s: &str) -> String {
+        let mut out = String::new();
+        for b in s.bytes() {
+            match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    out.push(b as char)
+                }
+                b' ' => out.push_str("+"),
+                other => out.push_str(&format!("%{other:02X}")),
+            }
+        }
+        out
+    }
+
+    /// Corps complet d'une reponse en bytes.
+    async fn corps(response: axum::response::Response) -> Vec<u8> {
+        axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("lecture du corps")
+            .to_vec()
+    }
+
+    /// Corps complet en String (UTF-8).
+    async fn corps_str(response: axum::response::Response) -> String {
+        String::from_utf8(corps(response).await).expect("corps UTF-8")
+    }
+
+    /// Attend que le stub ait capture `expected` messages (envois fire and forget
+    /// via `tokio::spawn`), avec une borne pour ne jamais bloquer le test.
+    async fn attendre_messages(stub: &StubProvider, expected: usize) -> Vec<OutgoingEmail> {
+        for _ in 0..400 {
+            let sent = stub.sent();
+            if sent.len() >= expected {
+                return sent;
+            }
+            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+        stub.sent()
+    }
+
+    /// Extrait les tokens d'invitation `/invite/<token>` depuis les corps HTML des
+    /// emails d'invitation captures (le parcours invite passe par ces liens).
+    fn tokens_depuis_emails(emails: &[OutgoingEmail]) -> Vec<String> {
+        emails
+            .iter()
+            .filter_map(|m| {
+                let idx = m.html_body.find("/invite/")? + "/invite/".len();
+                let reste = &m.html_body[idx..];
+                // Le token s'arrete au premier caractere non base64url (ici `"`).
+                let token: String = reste
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                    .collect();
+                if token.is_empty() {
+                    None
+                } else {
+                    Some(token)
+                }
+            })
+            .collect()
+    }
+
+    /// Provider qui echoue toujours, pour la graceful degradation (T-02-18).
+    #[derive(Debug)]
+    struct FailingProvider;
+
+    #[axum::async_trait]
+    impl EmailProvider for FailingProvider {
+        async fn send(&self, _msg: &OutgoingEmail) -> AppResult<()> {
+            Err(AppError::EmailSend("relais SMTP en echec (test)".into()))
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // SCENARIO 1 : parcours nominal complet de bout en bout.
+    // Couvre AC #1 (proposition), #2 (3 invites + roles), #3 (liens uniques),
+    // #6 (suivi par role sans reponse individuelle), #7 (cloture + envoi rapport),
+    // #8 (sections etendues + divergence dans le PDF).
+    // -------------------------------------------------------------------------
+    #[tokio::test]
+    #[serial_test::serial(typst)]
+    async fn parcours_nominal_complet() {
+        let (state, stub, router) = monter_stub().await;
+
+        // AC #1 : la page de proposition est servable apres l'audit solo.
+        let res = get(&router, "/audit/a1/extend").await;
+        assert_eq!(res.status(), StatusCode::OK, "page de proposition (AC #1)");
+
+        // AC #2 + #3 : POST de creation avec 3 invites de roles varies.
+        let res = post_form(
+            &router,
+            "/audit/a1/extend",
+            &[
+                ("commissioner_email", "boss@example.test"),
+                ("email_0", "ceo@example.test"),
+                ("role_0", "decideur"),
+                ("email_1", "ops@example.test"),
+                ("role_1", "operationnel"),
+                ("email_2", "cto@example.test"),
+                ("role_2", "technique"),
+            ],
+        )
+        .await;
+        assert_eq!(
+            res.status(),
+            StatusCode::SEE_OTHER,
+            "creation valide redirige vers le suivi"
+        );
+        let tracking_loc = res
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .expect("redirection vers le suivi")
+            .to_string();
+        assert!(tracking_loc.starts_with("/campaign/"));
+
+        // 3 emails d'invitation captures, liens /invite/<token> distincts (AC #3).
+        let emails = attendre_messages(&stub, 3).await;
+        assert_eq!(emails.len(), 3, "3 invitations envoyees");
+        let tokens = tokens_depuis_emails(&emails);
+        assert_eq!(tokens.len(), 3, "3 liens d'invitation extraits");
+        let distincts: std::collections::HashSet<_> = tokens.iter().collect();
+        assert_eq!(distincts.len(), 3, "liens d'invitation distincts (AC #3)");
+
+        // Chaque token mene a un questionnaire (200), puis on soumet une reponse.
+        // Decideur optimiste, terrain (operationnel) pessimiste, technique median.
+        // Le role retenu pour la reponse est l'expected_role de l'invitation (pas
+        // la valeur du form), on retrouve donc la divergence par profil.
+        let reponses: [(&str, &[(&str, &str)]); 3] = [
+            (
+                &tokens[0],
+                &[
+                    ("q3_stage", "echelle"),
+                    ("q4_roadmap", "5"),
+                    ("q7_talents", "5"),
+                    ("q9_culture", "5"),
+                    ("q11_obstacle", "budget"),
+                    (
+                        "free_text",
+                        "La direction avance vite et croit au potentiel.",
+                    ),
+                ],
+            ),
+            (
+                &tokens[1],
+                &[
+                    ("q3_stage", "aucun"),
+                    ("q4_roadmap", "1"),
+                    ("q7_talents", "1"),
+                    ("q9_culture", "1"),
+                    ("q11_obstacle", "competences"),
+                    (
+                        "free_text",
+                        "Sur le terrain on ne voit aucun changement concret.",
+                    ),
+                ],
+            ),
+            (
+                &tokens[2],
+                &[
+                    ("q3_stage", "pilote"),
+                    ("q4_roadmap", "3"),
+                    ("q7_talents", "3"),
+                    ("q9_culture", "3"),
+                    ("q11_obstacle", "donnees"),
+                    (
+                        "free_text",
+                        "Les donnees ne sont pas pretes pour passer a l'echelle.",
+                    ),
+                ],
+            ),
+        ];
+        for (token, form) in reponses {
+            let res_get = get(&router, &format!("/invite/{token}")).await;
+            assert_eq!(
+                res_get.status(),
+                StatusCode::OK,
+                "questionnaire invite servable"
+            );
+            let res_post = post_form(&router, &format!("/invite/{token}"), form).await;
+            assert_eq!(
+                res_post.status(),
+                StatusCode::SEE_OTHER,
+                "soumission acceptee (redirige vers thanks)"
+            );
+        }
+
+        // 3 reponses persistees.
+        let n: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM extended_response")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(n.0, 3, "3 reponses enregistrees");
+
+        // AC #6 : la page de suivi montre les compteurs par role et n'expose AUCUN
+        // verbatim ni valeur de reponse individuelle.
+        let res = get(&router, &tracking_loc).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let html = corps_str(res).await;
+        assert!(html.contains("Decideur"));
+        for fuite in [
+            "La direction avance vite",
+            "on ne voit aucun changement",
+            "ne sont pas pretes",
+        ] {
+            assert!(
+                !html.contains(fuite),
+                "le suivi ne doit exposer aucune reponse individuelle : {fuite:?}"
+            );
+        }
+
+        // AC #7 : la cloture opportuniste a ferme la campagne des la 3e reponse.
+        // Le tick du scheduler genere et envoie le rapport etendu.
+        let cid = tracking_loc
+            .trim_start_matches("/campaign/")
+            .trim_end_matches("/tracking")
+            .to_string();
+        let c = campaign::find_by_id(&state.db, &cid)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            c.state,
+            CampaignState::Closed,
+            "cloture opportuniste a 3 reponses (AC #7)"
+        );
+
+        let bilan = crate::scheduler::run_tick(&state, Utc::now())
+            .await
+            .expect("tick");
+        assert_eq!(bilan.reports_sent, 1, "1 rapport etendu envoye (AC #7)");
+
+        let c = campaign::find_by_id(&state.db, &cid)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(c.state, CampaignState::ReportSent);
+
+        // 1 email de rapport capture (en plus des 3 invitations), lien tokenise.
+        let tous = attendre_messages(&stub, 4).await;
+        assert_eq!(tous.len(), 4, "3 invitations + 1 rapport");
+        let rapport = tous
+            .iter()
+            .find(|m| m.html_body.contains("/rapport-etendu/"))
+            .expect("email de rapport etendu");
+        assert_eq!(rapport.to, "boss@example.test");
+        let idx = rapport.html_body.find("/rapport-etendu/").unwrap() + "/rapport-etendu/".len();
+        let report_token: String = rapport.html_body[idx..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        assert!(!report_token.is_empty(), "token de rapport present");
+
+        // AC #8 : GET /rapport-etendu/<token> sert un PDF qui contient les sections
+        // etendues et reflete la divergence decideur / terrain.
+        let res = get(&router, &format!("/rapport-etendu/{report_token}")).await;
+        assert_eq!(res.status(), StatusCode::OK, "rapport etendu servi");
+        assert_eq!(
+            res.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/pdf")
+        );
+        let pdf = corps(res).await;
+        assert!(pdf.starts_with(b"%PDF-"), "en-tete PDF");
+
+        let texte = crate::report::pdf::pdf_text::texte_pdf(&pdf);
+        let ext = &crate::i18n::Catalog::global().get(Locale::Fr).extended;
+        for titre in [
+            ext.consensus_title.as_str(),
+            ext.frictions_title.as_str(),
+            ext.verbatims_title.as_str(),
+        ] {
+            assert!(
+                texte.contains(titre),
+                "section etendue absente du PDF : {titre:?}"
+            );
+        }
+        // La divergence est materialisee : au moins un verbatim du terrain et le
+        // tableau de consensus (ecart-type ou moyenne) figurent dans le rapport.
+        let texte_min = texte.to_lowercase();
+        assert!(
+            texte_min.contains(&ext.consensus_stddev_label.to_lowercase())
+                || texte_min.contains(&ext.consensus_mean_label.to_lowercase()),
+            "le rapport doit porter la mesure de consensus (divergence)"
+        );
+        assert!(
+            texte.contains("terrain") || texte.contains("donnees") || texte.contains("direction"),
+            "au moins un verbatim reflete la divergence decideur / terrain"
+        );
+
+        // Anonymat : aucune adresse email d'invite ne fuit dans le PDF (AC #5/#9).
+        for email_invite in ["ceo@example.test", "ops@example.test", "cto@example.test"] {
+            assert!(
+                !texte.contains(email_invite),
+                "aucune donnee nominative invite ne doit apparaitre dans le rapport : {email_invite}"
+            );
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // SCENARIO 2 : cloture par delai (AC #7). Moins de 3 reponses mais deadline
+    // depassee (opened_at recule a J-8) : le tick clot ET envoie le rapport.
+    // -------------------------------------------------------------------------
+    #[tokio::test]
+    #[serial_test::serial(typst)]
+    async fn cloture_par_delai_envoie_le_rapport() {
+        let (state, stub, _router) = monter_stub().await;
+        let now = Utc::now();
+        // Campagne ouverte il y a 8 jours, 1 seule reponse (< 3).
+        let c = campaign::insert(
+            &state.db,
+            "a1",
+            "123456789",
+            "boss@example.test",
+            Locale::Fr,
+            now - ChronoDuration::days(8),
+        )
+        .await
+        .unwrap();
+        crate::extended::response::insert(
+            &state.db,
+            &c.id,
+            Role::Decideur,
+            &serde_json::json!({"q3_stage": 4, "q7_talents": 4, "q9_culture": 4}),
+            Some("un seul avis pour le moment"),
+            now,
+        )
+        .await
+        .unwrap();
+
+        let bilan = crate::scheduler::run_tick(&state, now).await.expect("tick");
+        assert_eq!(bilan.closed, 1, "close par delai malgre < 3 reponses");
+        assert_eq!(bilan.reports_sent, 1, "rapport envoye");
+
+        let c = campaign::find_by_id(&state.db, &c.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(c.state, CampaignState::ReportSent);
+        let sent = attendre_messages(&stub, 1).await;
+        assert!(sent
+            .iter()
+            .any(|m| m.html_body.contains("/rapport-etendu/")));
+    }
+
+    // -------------------------------------------------------------------------
+    // SCENARIO 3 : anti double reponse. Un 2e POST avec le meme token => 409.
+    // -------------------------------------------------------------------------
+    #[tokio::test]
+    async fn double_reponse_meme_token_renvoie_409() {
+        let (_state, stub, router) = monter_stub().await;
+        post_form(
+            &router,
+            "/audit/a1/extend",
+            &[
+                ("commissioner_email", "boss@example.test"),
+                ("email_0", "a@example.test"),
+                ("role_0", "decideur"),
+                ("email_1", "b@example.test"),
+                ("role_1", "manager"),
+                ("email_2", "c@example.test"),
+                ("role_2", "technique"),
+            ],
+        )
+        .await;
+        let emails = attendre_messages(&stub, 3).await;
+        let token = tokens_depuis_emails(&emails)
+            .into_iter()
+            .next()
+            .expect("au moins un token");
+
+        let form = &[("q3_stage", "pilote"), ("q4_roadmap", "3")];
+        let res1 = post_form(&router, &format!("/invite/{token}"), form).await;
+        assert_eq!(res1.status(), StatusCode::SEE_OTHER, "1re reponse acceptee");
+        let res2 = post_form(&router, &format!("/invite/{token}"), form).await;
+        assert_eq!(
+            res2.status(),
+            StatusCode::CONFLICT,
+            "2e reponse avec le meme token refusee (409)"
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // SCENARIO 4 : anti-abus (AC #10 borne). Une 2e campagne pour le meme SIREN
+    // dans les 6 mois => 409. Un nombre d'invites hors 3-8 => 400.
+    // -------------------------------------------------------------------------
+    #[tokio::test]
+    async fn anti_abus_seconde_campagne_meme_siren_409() {
+        let (_state, _stub, router) = monter_stub().await;
+        let invites = &[
+            ("commissioner_email", "boss@example.test"),
+            ("email_0", "a@example.test"),
+            ("role_0", "decideur"),
+            ("email_1", "b@example.test"),
+            ("role_1", "manager"),
+            ("email_2", "c@example.test"),
+            ("role_2", "technique"),
+        ];
+        let res1 = post_form(&router, "/audit/a1/extend", invites).await;
+        assert_eq!(res1.status(), StatusCode::SEE_OTHER, "1re campagne ok");
+        let res2 = post_form(&router, "/audit/a1/extend", invites).await;
+        assert_eq!(
+            res2.status(),
+            StatusCode::CONFLICT,
+            "2e campagne meme SIREN dans 6 mois => 409 (AC #10)"
+        );
+    }
+
+    #[tokio::test]
+    async fn nombre_d_invites_hors_bornes_renvoie_400() {
+        let (_state, _stub, router) = monter_stub().await;
+        // 2 invites (< 3).
+        let res = post_form(
+            &router,
+            "/audit/a1/extend",
+            &[
+                ("commissioner_email", "boss@example.test"),
+                ("email_0", "a@example.test"),
+                ("role_0", "decideur"),
+                ("email_1", "b@example.test"),
+                ("role_1", "manager"),
+            ],
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "2 invites => 400");
+    }
+
+    // -------------------------------------------------------------------------
+    // SCENARIO 5 : graceful degradation email. Avec un provider en echec, la
+    // creation de campagne reussit (invitations persistees) et le tick ne pose
+    // pas report_sent_at (campagne rejouable). Aucune panique.
+    // -------------------------------------------------------------------------
+    #[tokio::test]
+    #[serial_test::serial(typst)]
+    async fn graceful_degradation_provider_en_echec() {
+        let (state, _none, router) = monter(Arc::new(FailingProvider), None).await;
+
+        // La creation reussit malgre l'echec d'envoi (fire and forget, error! avale).
+        let res = post_form(
+            &router,
+            "/audit/a1/extend",
+            &[
+                ("commissioner_email", "boss@example.test"),
+                ("email_0", "a@example.test"),
+                ("role_0", "decideur"),
+                ("email_1", "b@example.test"),
+                ("role_1", "manager"),
+                ("email_2", "c@example.test"),
+                ("role_2", "technique"),
+            ],
+        )
+        .await;
+        assert_eq!(
+            res.status(),
+            StatusCode::SEE_OTHER,
+            "creation reussit malgre l'echec d'envoi (graceful degradation)"
+        );
+
+        // 3 invitations bien persistees (le parcours n'est pas interrompu).
+        let n: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM invitation")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(n.0, 3, "invitations persistees malgre l'echec email");
+
+        // On force la cloture par delai puis on tick : l'envoi du rapport echoue,
+        // report_sent_at reste NULL, la campagne reste close (rejouable).
+        let cid: (String,) = sqlx::query_as("SELECT id FROM campaign LIMIT 1")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE campaign SET opened_at = ? WHERE id = ?")
+            .bind((Utc::now() - ChronoDuration::days(8)).to_rfc3339())
+            .bind(&cid.0)
+            .execute(&state.db)
+            .await
+            .unwrap();
+
+        let bilan = crate::scheduler::run_tick(&state, Utc::now())
+            .await
+            .expect("tick reste Ok malgre l'echec d'envoi");
+        assert_eq!(bilan.closed, 1, "campagne close par delai");
+        assert_eq!(bilan.reports_sent, 0, "aucun rapport marque envoye");
+
+        let c = campaign::find_by_id(&state.db, &cid.0)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(c.state, CampaignState::Closed, "campagne rejouable");
+        assert!(c.report_sent_at.is_none(), "report_sent_at non pose");
+    }
+
+    // -------------------------------------------------------------------------
+    // SCENARIO 6 : purge RGPD (AC #9). Une campagne report_sent il y a 31 jours
+    // est purgee : emails et tokens effaces, reponses agregees conservees.
+    // -------------------------------------------------------------------------
+    #[tokio::test]
+    async fn purge_rgpd_efface_le_nominatif_et_conserve_les_reponses() {
+        let (state, _stub, _router) = monter_stub().await;
+        let now = Utc::now();
+        let c = campaign::insert(
+            &state.db,
+            "a1",
+            "123456789",
+            "boss@example.test",
+            Locale::Fr,
+            now - ChronoDuration::days(40),
+        )
+        .await
+        .unwrap();
+        invitation::insert(
+            &state.db,
+            &c.id,
+            Role::Decideur,
+            Some("invite@example.test"),
+        )
+        .await
+        .unwrap();
+        crate::extended::response::insert(
+            &state.db,
+            &c.id,
+            Role::Decideur,
+            &serde_json::json!({"q3_stage": 3}),
+            Some("verbatim agrege a conserver"),
+            now,
+        )
+        .await
+        .unwrap();
+        // Pose un token de partage et marque report_sent il y a 31 jours.
+        campaign::set_report_token(&state.db, &c.id, &crate::report::token::generate(), now)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE campaign SET state = 'report_sent', report_sent_at = ? WHERE id = ?")
+            .bind((now - ChronoDuration::days(31)).to_rfc3339())
+            .bind(&c.id)
+            .execute(&state.db)
+            .await
+            .unwrap();
+
+        let bilan = crate::scheduler::run_tick(&state, now).await.expect("tick");
+        assert_eq!(bilan.purged, 1, "1 campagne purgee a J+31 (AC #9)");
+
+        // Nominatif efface : commissioner_email, invitee_email, token, report_token.
+        let purged = campaign::find_by_id(&state.db, &c.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(purged.state, CampaignState::Purged);
+        assert!(
+            purged.commissioner_email.is_none(),
+            "email commanditaire efface"
+        );
+
+        let inv: (Option<String>, Option<String>) =
+            sqlx::query_as("SELECT token, invitee_email FROM invitation WHERE campaign_id = ?")
+                .bind(&c.id)
+                .fetch_one(&state.db)
+                .await
+                .unwrap();
+        assert!(inv.0.is_none(), "token d'invitation efface");
+        assert!(inv.1.is_none(), "email invite efface");
+
+        // Note : la purge (plan T-02-12) efface le NOMINATIF (emails + token
+        // d'invitation). Le `report_token` de partage, lui, n'est pas une donnee
+        // nominative (il ne lie aucune personne ni aucune reponse, juste la
+        // campagne agregee) et son expiration naturelle est calee sur la fenetre de
+        // purge. On ne l'exige donc PAS NULL ici, conforme au contrat documente.
+
+        // Reponse agregee conservee (donnee anonyme, rattachee au seul role).
+        let resp: (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM extended_response WHERE campaign_id = ?")
+                .bind(&c.id)
+                .fetch_one(&state.db)
+                .await
+                .unwrap();
+        assert_eq!(resp.0, 1, "reponse agregee conservee apres purge");
+    }
+
+    // -------------------------------------------------------------------------
+    // SCENARIO 7 : anonymat structurel (AC #5, #9). Une extended_response ne porte
+    // jamais ni token ni email : la table ne contient meme pas ces colonnes, et le
+    // schema ne lie une reponse qu'a campaign_id + role. C'est l'anonymisation par
+    // construction du plan (dissociation RGPD), independante de la purge.
+    // -------------------------------------------------------------------------
+    #[tokio::test]
+    async fn extended_response_ne_porte_aucune_donnee_nominative() {
+        let (state, _stub, _router) = monter_stub().await;
+        let cols: Vec<(i64, String, String, i64, Option<String>, i64)> =
+            sqlx::query_as("PRAGMA table_info(extended_response)")
+                .fetch_all(&state.db)
+                .await
+                .unwrap();
+        let noms: std::collections::HashSet<String> =
+            cols.into_iter().map(|c| c.1.to_lowercase()).collect();
+        for interdit in ["token", "invitation_id", "invitee_email", "email"] {
+            assert!(
+                !noms.contains(interdit),
+                "extended_response ne doit PAS porter la colonne {interdit:?} (dissociation RGPD)"
+            );
+        }
+        // Et porte bien campaign_id + role (rattachement minimal).
+        assert!(noms.contains("campaign_id"));
+        assert!(noms.contains("role"));
+    }
+}

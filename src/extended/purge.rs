@@ -49,8 +49,13 @@ pub async fn purge_expired(state: &AppState, now: DateTime<Utc>) -> AppResult<u6
     .execute(&mut *tx)
     .await?;
 
+    // AC #9 : "purge des emails ET UUID". On nullifie aussi le report_token de
+    // la campagne (deja expire a J+30, mais on le retire pour une purge stricte
+    // de tout jeton, conformement a la formulation de la spec).
     let purged = sqlx::query(
-        "UPDATE campaign SET commissioner_email = NULL, state = 'purged', purged_at = ? \
+        "UPDATE campaign \
+         SET commissioner_email = NULL, report_token = NULL, report_token_expires_at = NULL, \
+             state = 'purged', purged_at = ? \
          WHERE state = 'report_sent' AND report_sent_at < ?",
     )
     .bind(now.to_rfc3339())
