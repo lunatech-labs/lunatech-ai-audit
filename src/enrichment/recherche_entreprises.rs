@@ -222,6 +222,10 @@ fn to_company(result: ApiResult, query: &str) -> Company {
         website: None,
         address: result.siege.and_then(|s| s.adresse),
         created_year: None,
+        // Contexte d'etablissement non determine par cette conversion generique.
+        // resolve_one (T-12-05) le renseigne pour une entree de type SIRET.
+        context_siret: None,
+        context_is_siege: None,
     }
 }
 

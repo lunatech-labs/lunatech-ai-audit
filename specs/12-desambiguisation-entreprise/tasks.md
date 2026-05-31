@@ -37,6 +37,7 @@ Ordre exécutable, dépendances en premier. Chaque tâche est atomique (moins de
 **Dépend de** : aucune
 **Critère d'acceptation** : `cargo test` vert, sérialisation/désérialisation d'un `Company` sans ces champs (ancien blob `enrichment`) reste lisible (champs à `None`).
 **Effort estimé** : ~20 min
+- [x] Réalisée
 
 ---
 
