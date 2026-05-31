@@ -2,11 +2,23 @@
 
 **Spec** : `specs/02-multi-respondent/spec.md`
 **Plan** : `specs/02-multi-respondent/plan.md`
-**Total** : 18 tâches, estimées ~22 à 30 heures.
+**Total** : 19 tâches, estimées ~23 à 31 heures.
 
 ## Prérequis inter-specs
 
-Cette feature réutilise des briques posées par la **spec 03 (rapport PDF client)** : module `email/` et son trait `EmailProvider`, `report::token`, `report::reference`, le `TypstWorld` et les polices, et le module `i18n/` (`Catalog`). La spec 03 doit être implémentée (ou ces modules disponibles) avant les tâches qui en dépendent, signalées ci-dessous par la mention "prérequis spec 03". Les tâches du domaine étendu pur (modèle de données, trigger, consensus, anti-abus) ne dépendent pas de la 03 et peuvent démarrer immédiatement.
+Cette feature réutilise des briques posées par la **spec 03 (rapport PDF client)**, désormais **implémentée et mergée sur `main`** : module `email/` et son trait `EmailProvider` (impls `ResendProvider` + `StubProvider`), `report::token`, `report::reference`, le `TypstWorld` et les polices, le module `i18n/` (`Catalog`), `completed_at` sur `assessment`, et la route publique `GET /rapport/:token`. Ces briques existent réellement (le plan ne fait plus d'hypothèse). Les tâches du domaine étendu pur (modèle de données, trigger, consensus, anti-abus) peuvent démarrer immédiatement.
+
+## Alignement 2026-05-31 (avant implémentation)
+
+Le plan a été rédigé avant les derniers changements. Ajustements actés :
+
+1. **Email** : on AJOUTE `SmtpProvider` (lettre) comme 3e impl derrière le trait `EmailProvider`, **sans retirer `ResendProvider`**. `EMAIL_PROVIDER` accepte donc `resend|smtp|stub`. Décision PO : ne pas jeter la couche Resend déjà codée ; SMTP devient une option provider-agnostic sélectionnable par config.
+2. **Q11** : la question "principal obstacle perçu" est définie dans `QUESTIONNAIRE.md` mais **jamais implémentée** dans le formulaire solo. Décision PO : on l'implémente d'abord côté solo (nouvelle tâche T-02-00), puis le questionnaire invité la réutilise.
+3. **Migrations** : convention séquentielle réelle. La migration étendue est **`0005_add_extended_audit.sql`** (0001 à 0004 déjà prises).
+4. **Recommandations** : le "plan d'action ajusté" (T-02-15) s'appuie sur la logique ACTUELLE de `recommendations()` (paliers faible/moyen/fort sur le score DECLARE, action de stade conditionnelle), en pondérant vers les dimensions de friction. Pas l'ancienne logique p50/json.
+5. **EN désactivé pour l'affichage** : le rendu est épinglé FR (`render_locale`). Le rapport étendu et les emails d'invitation suivent la même règle : rendus FR pour l'instant, traductions EN gardées dans le catalogue mais non affichées.
+6. **`AppError`** : `EmailSend` existe déjà (spec 03). On le réutilise pour les échecs d'envoi (SMTP inclus) plutôt que d'ajouter `SmtpSend`.
+7. **Vérification** : le serveur ne peut pas tourner dans l'environnement courant (restriction socket). La validation se fait par tests unitaires/intégration (StubProvider), sans parcours live ni envoi réel.
 
 ## Légende
 
@@ -15,10 +27,22 @@ Cette feature réutilise des briques posées par la **spec 03 (rapport PDF clien
 
 ---
 
+### T-02-00 Implémenter Q11 (principal obstacle perçu) dans le questionnaire solo
+
+**Description** : Q11 est définie dans `QUESTIONNAIRE.md` mais absente du formulaire et du scoring. L'ajouter pour de vrai : un `<select name="q11_obstacle">` (choix unique) à l'étape pertinente de `templates/questionnaire.html`, avec des options alignées sur `QUESTIONNAIRE.md` (ex. budget, compétences, données, priorisation, conformité, culture). Câbler sa prise en compte là où c'est cohérent (transverse : ne pas casser le score des 6 dimensions ; au minimum la réponse est persistée dans `answers` pour alimenter le questionnaire invité et d'éventuels signaux). Mettre à jour `QUESTIONNAIRE.md` si l'intitulé/les options diffèrent. Ne pas régresser le seed de référence (`seed_demo_score_de_reference_inchange`).
+**Fichiers** : `templates/questionnaire.html`, `src/routes/questionnaire.rs` (si parsing spécifique), `specs/00-foundations/QUESTIONNAIRE.md`
+**Dépend de** : aucune
+**Critère d'acceptation** : Q11 est posée dans le questionnaire, sa réponse arrive dans `answers` (vérifié par un test de parsing), et le score de référence du seed reste inchangé.
+**Effort estimé** : ~40 min
+
+- [ ] Réalisée
+
+---
+
 ### T-02-01 Migration SQL des tables de l'audit étendu
 
-**Description** : Créer la migration `migrations/2026XXXXXX_add_extended_audit.sql` avec les trois tables `campaign`, `invitation`, `extended_response` et leurs index, exactement comme spécifié dans le plan (contraintes CHECK sur `locale`, `state`, `expected_role`, `role` ; FK vers `assessment`). `extended_response` ne référence volontairement ni `invitation` ni token (dissociation RGPD).
-**Fichiers** : `migrations/2026XXXXXX_add_extended_audit.sql`
+**Description** : Créer la migration `migrations/0005_add_extended_audit.sql` avec les trois tables `campaign`, `invitation`, `extended_response` et leurs index, exactement comme spécifié dans le plan (contraintes CHECK sur `locale`, `state`, `expected_role`, `role` ; FK vers `assessment`). `extended_response` ne référence volontairement ni `invitation` ni token (dissociation RGPD).
+**Fichiers** : `migrations/0005_add_extended_audit.sql`
 **Dépend de** : aucune
 **Critère d'acceptation** : `sqlx migrate run` (ou `cargo test` avec migrations) passe sur une base neuve et sur une base peuplée d'audits solo. Les FK vers `assessment` sont valides. Vérifiable : insertion d'une `extended_response` sans colonne token possible.
 **Effort estimé** : ~45 min
@@ -29,7 +53,7 @@ Cette feature réutilise des briques posées par la **spec 03 (rapport PDF clien
 
 ### T-02-02 Configuration SMTP dans AppConfig
 
-**Description** : Ajouter à `AppConfig` les clés `EMAIL_PROVIDER` (`smtp`|`stub`, défaut `stub`), `SMTP_HOST`, `SMTP_PORT` (défaut 587), `SMTP_LOGIN`, `SMTP_PASSWORD`, `EMAIL_FROM`, `EMAIL_REPLY_TO`, plus `SCHEDULER_INTERVAL_SECS` (défaut 900). Validation au démarrage : si `EMAIL_PROVIDER=smtp`, alors host/login/password/from requis, échec rapide avec message clair sinon. Le mot de passe est exclu du `Debug` (masquage manuel), jamais loggé.
+**Description** : `AppConfig` porte déjà (spec 03) `email_provider`, `email_provider_api_key`, `email_from`, `email_reply_to`. ÉTENDRE : `EMAIL_PROVIDER` accepte désormais `resend|smtp|stub` (défaut `stub`) ; ajouter `SMTP_HOST`, `SMTP_PORT` (défaut 587), `SMTP_LOGIN`, `SMTP_PASSWORD`, et `SCHEDULER_INTERVAL_SECS` (défaut 900). Validation au démarrage : si `EMAIL_PROVIDER=smtp`, alors host/login/password/from requis ; si `=resend`, clé API requise (déjà en place) ; échec rapide avec message clair sinon. Le mot de passe SMTP est exclu du `Debug` (masquage manuel), jamais loggé. NE PAS retirer les clés Resend existantes.
 **Fichiers** : `src/config.rs`
 **Dépend de** : aucune
 **Critère d'acceptation** : Démarrage avec `EMAIL_PROVIDER=smtp` sans `SMTP_HOST` échoue avec un message explicite. `EMAIL_PROVIDER=stub` démarre sans clés SMTP. Test unitaire : le `Debug` de `AppConfig` ne contient pas le mot de passe.
@@ -41,7 +65,7 @@ Cette feature réutilise des briques posées par la **spec 03 (rapport PDF clien
 
 ### T-02-03 Nouvelles variantes AppError et mapping HTTP
 
-**Description** : Ajouter à `AppError` les variantes `CampaignNotFound`, `InvitationInvalid`, `CampaignClosed`, `AlreadyResponded`, `InviteCountInvalid(usize)`, `ExtendedAuditQuotaReached`, `SmtpSend(String)` avec messages FR sans em dash. Implémenter le mapping HTTP : 404, 410, 409, 400, 409, 409 respectivement. `SmtpSend` n'est jamais converti en réponse HTTP (tracé `error!`, graceful degradation). Arbitrer la fusion éventuelle avec `EmailSend` de la spec 03.
+**Description** : Ajouter à `AppError` les variantes `CampaignNotFound`, `InvitationInvalid`, `CampaignClosed`, `AlreadyResponded`, `InviteCountInvalid(usize)`, `ExtendedAuditQuotaReached` avec messages FR sans em dash. Implémenter le mapping HTTP : 404, 410, 409, 400, 409, 409 respectivement. Pour les échecs d'envoi (SMTP inclus), **réutiliser `EmailSend(String)` déjà défini par la spec 03** (jamais converti en réponse HTTP, tracé `error!`, graceful degradation) : ne pas ajouter de variante `SmtpSend` (décision d'alignement).
 **Fichiers** : `src/error.rs`
 **Dépend de** : aucune
 **Critère d'acceptation** : Test unitaire : chaque variante produit le bon code HTTP via `IntoResponse`. `SmtpSend` n'expose pas de réponse HTTP. `cargo build` passe.
@@ -53,7 +77,7 @@ Cette feature réutilise des briques posées par la **spec 03 (rapport PDF clien
 
 ### T-02-04 SmtpProvider via lettre
 
-**Description** : Ajouter `lettre` 0.11 (features `tokio1-rustls-tls`, `builder`, `smtp-transport`, sans défaut). Implémenter `SmtpProvider` derrière le trait `EmailProvider` de la spec 03 : `AsyncSmtpTransport<Tokio1Executor>` construit une fois et cloné, choix STARTTLS (587) vs TLS implicite (465) selon `SMTP_PORT`, TLS toujours actif via rustls. Envoi enveloppé dans `tokio::time::timeout(3s)`, échec retourné en `SmtpSend`, tracé `error!`. Conserver `StubProvider`. Sélection du provider depuis `AppConfig`.
+**Description** : Ajouter `lettre` 0.11 (features `tokio1-rustls-tls`, `builder`, `smtp-transport`, sans défaut). Implémenter `SmtpProvider` derrière le trait `EmailProvider` de la spec 03 : `AsyncSmtpTransport<Tokio1Executor>` construit une fois et cloné, choix STARTTLS (587) vs TLS implicite (465) selon `SMTP_PORT`, TLS toujours actif via rustls. Envoi enveloppé dans `tokio::time::timeout(3s)`, échec retourné en `EmailSend`, tracé `error!`. **Conserver `StubProvider` ET `ResendProvider`** : `from_config` sélectionne l'impl selon `EMAIL_PROVIDER` (`resend|smtp|stub`). On AJOUTE SMTP, on ne remplace pas Resend.
 **Fichiers** : `src/email/provider.rs`, `Cargo.toml`
 **Dépend de** : T-02-02, T-02-03 ; prérequis spec 03 (trait `EmailProvider`, module `email/`)
 **Critère d'acceptation** : Test unitaire : `SmtpProvider` se construit en mode STARTTLS sur 587 et TLS implicite sur 465. `StubProvider` reste utilisable en CI. `cargo build` avec lettre passe sans tirer native-tls.
@@ -77,9 +101,9 @@ Cette feature réutilise des briques posées par la **spec 03 (rapport PDF clien
 
 ### T-02-06 Questionnaire invité raccourci (constante figée)
 
-**Description** : Créer `src/extended/questionnaire.rs` exposant `INVITEE_QUESTIONS: [InviteeQuestion; 6]` dérivée du questionnaire solo (Q3, Q4, Q7, Q9, Q11 + 1 champ libre 160 caractères), mappée aux dimensions Stratégie/Talent/Culture. Les 5 premières réutilisent les enums de réponse solo, la 6e est un champ libre pour les verbatims. Le scoring d'une réponse réutilise `scoring::dimensions`.
+**Description** : Créer `src/extended/questionnaire.rs` exposant `INVITEE_QUESTIONS: [InviteeQuestion; 6]` dérivée du questionnaire solo (Q3, Q4, Q7, Q9, Q11 + 1 champ libre 160 caractères), mappée aux dimensions Stratégie/Talent/Culture. Q11 (principal obstacle perçu) est désormais réellement implémentée côté solo (T-02-00). Les 5 premières réutilisent les enums de réponse solo, la 6e est un champ libre pour les verbatims. Le scoring d'une réponse réutilise `scoring::dimensions`.
 **Fichiers** : `src/extended/questionnaire.rs`
-**Dépend de** : T-02-05
+**Dépend de** : T-02-05, T-02-00 (Q11 solo)
 **Critère d'acceptation** : Test unitaire : la constante contient exactement 6 questions, dont une libre, mappées à Stratégie/Talent/Culture, et chaque question non libre référence un identifiant de question solo valide. Couvre AC #4.
 **Effort estimé** : ~40 min
 
