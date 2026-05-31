@@ -54,7 +54,8 @@ where
     f()
 }
 
-/// Cache du `FontBook` derive des polices Inter embarquees, construit une fois.
+/// Cache du `FontBook` derive des polices embarquees (Instrument Serif et DM
+/// Sans), construit une fois.
 ///
 /// Le `FontBook` reste un cache global : le parsing des polices est couteux et
 /// totalement immuable d'un rendu a l'autre, donc partage entre instances.
@@ -288,11 +289,11 @@ mod tests {
         let world = LunatechWorld::new("= Titre".to_string());
         // library et book renvoient les caches au niveau module.
         let _ = world.library();
-        // Le FontBook indexe au moins les 4 graisses Inter embarquees :
-        // l'index 3 doit donc exister.
+        // Le FontBook indexe les 5 faces embarquees (Instrument Serif Regular +
+        // les 4 graisses DM Sans) : l'index 3 doit donc exister.
         assert!(
             world.book().info(3).is_some(),
-            "au moins quatre fontes attendues dans le FontBook"
+            "au moins les 5 faces attendues dans le FontBook (Instrument Serif + DM Sans)"
         );
         // La source principale doit refleter le contenu fourni.
         assert_eq!(world.main().text(), "= Titre");
@@ -546,7 +547,7 @@ mod tests {
     // components et fixe la police, sans aucun appel de composant.
     const PREAMBULE: &str = "#import \"/theme.typ\": *\n\
                              #import \"/components.typ\": *\n\
-                             #set text(font: \"Inter\")\n";
+                             #set text(font: \"DM Sans\")\n";
 
     // T-01-08 : prouve que theme.typ et components.typ s'importent et que les
     // composants score-gauge et partial-banner compilent sans erreur Typst via le
@@ -557,7 +558,7 @@ mod tests {
         let main = format!(
             "{PREAMBULE}\
              = Test\n\
-             #score-gauge(72, color: gold)\n\
+             #score-gauge(72, color: bordeaux)\n\
              #partial-banner()\n"
         );
         let resultat = compile_source(&main);
@@ -578,7 +579,7 @@ mod tests {
         for score in ["0", "100", "120", "-20"] {
             let main = format!(
                 "{PREAMBULE}\
-                 #score-gauge({score}, color: gold)\n"
+                 #score-gauge({score}, color: bordeaux)\n"
             );
             let resultat = compile_source(&main);
             assert!(
@@ -605,7 +606,7 @@ mod tests {
              #section-title(\"Titre de section\")\n\
              #subsection-title(\"Sous-titre\")\n\
              #caption-text(\"Legende discrete\")\n\
-             #pill(\"Niveau 3\", color: blue)\n"
+             #pill(\"Niveau 3\", color: bordeaux)\n"
         );
         let resultat = compile_source(&main);
         assert!(

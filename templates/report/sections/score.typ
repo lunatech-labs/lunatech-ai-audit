@@ -8,15 +8,15 @@
 #let score(data, brand) = {
   section-title("Votre score de maturite AI")
 
-  // Jauge de score sur 100, or sur fond sombre.
+  // Jauge de score sur 100, bordeaux sur fond clair.
   score-gauge(data.score.global)
 
   v(14pt)
 
   subsection-title("Niveau de maturite")
-  text(size: size-body, weight: "semibold", fill: text-light, data.score.level_label)
+  text(size: size-body, weight: "semibold", fill: ink, data.score.level_label)
   v(3pt)
-  text(size: size-body, fill: text-light, data.score.level_description)
+  text(size: size-body, fill: ink, data.score.level_description)
 
   v(14pt)
 
@@ -31,10 +31,10 @@
     columns: (auto, 1fr),
     column-gutter: 12pt,
     align: (horizon, horizon),
-    pill(data.score.gap_zone_label, color: gold),
+    pill(data.score.gap_zone_label, color: bordeaux),
     text(
       size: size-body,
-      fill: text-light,
+      fill: ink,
       [Ecart de perception : #signe#gap points entre votre auto-evaluation et les signaux objectifs.],
     ),
   )

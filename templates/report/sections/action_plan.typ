@@ -18,11 +18,11 @@
         columns: (1fr, auto),
         align: (left + horizon, right + horizon),
         column-gutter: 8pt,
-        text(size: size-body, weight: "semibold", fill: text-light, item.title),
-        pill("Effort : " + item.effort, color: gold),
+        text(size: size-body, weight: "semibold", fill: ink, item.title),
+        pill("Effort : " + item.effort, color: bordeaux),
       )
       v(3pt)
-      text(size: size-body, fill: text-light, item.description)
+      text(size: size-body, fill: ink, item.description)
       v(2pt)
       caption-text("Accompagnement : " + item.mapping)
     },

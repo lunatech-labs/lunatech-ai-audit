@@ -669,10 +669,7 @@ mod tests {
             Some(&Value::String("50-249".to_string())),
             "q1_size doit rester chaine meme entoure d'autres champs"
         );
-        assert_eq!(
-            v.get("q1_confirm"),
-            Some(&Value::String("oui".to_string()))
-        );
+        assert_eq!(v.get("q1_confirm"), Some(&Value::String("oui".to_string())));
         // Temoin : le slider, lui, est bien coerce en nombre (contrat spec 05).
         assert_eq!(v.get("q3_stage"), Some(&Value::Number(4.into())));
     }

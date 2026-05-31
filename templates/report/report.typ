@@ -1,7 +1,7 @@
 // report.typ
 // Orchestrateur du rapport PDF Lunatech AI Audit (T-01-09). Lit les donnees
 // injectees via sys.inputs (cle "data"), pose les metadonnees document, configure
-// la page (A4, en-tete, pied de page, police Inter) et compose les 8 sections
+// la page (A4, en-tete, pied de page, police DM Sans) et compose les 8 sections
 // dans l'ordre, en visant 8 a 12 pages A4. Sans em dash ni emoji.
 //
 // Convention de chemins virtuels (a respecter a l'identique par T-01-10 et
@@ -34,9 +34,9 @@
   keywords: ("AI readiness", "audit", "Lunatech", data.meta.siren),
 )
 
-// Mise en page A4 sur fond encre (theme luxe V1.1) avec en-tete et pied de page
-// issus de components. Le fill de page est l'ajout central de la V1.1 : la page
-// passe en encre pour s'accorder au design system et a la page web.
+// Mise en page A4 sur fond papier clair (theme ivoire et bordeaux) avec en-tete
+// et pied de page issus de components. Le fond de page est le papier ivoire ; les
+// blocs sombres (couverture) sont poses localement par les sections.
 #set page(
   paper: "a4",
   margin: (x: 2.2cm, y: 2.4cm),
@@ -45,9 +45,9 @@
   footer: footer(data.branding.footer),
 )
 
-// Corps en Inter, texte clair sur fond encre. Les titres passent en serif via
-// les helpers du theme (section-title, subsection-title).
-#set text(font: "Inter", size: size-body, fill: body-fill, lang: "fr")
+// Corps en DM Sans, encre sur fond papier. Les titres passent en serif via les
+// helpers du theme (section-title, subsection-title).
+#set text(font: font-family, size: size-body, fill: body-fill, lang: "fr")
 #set par(justify: true, leading: 0.65em)
 
 // Section 1 : couverture (pas d'en-tete sur la couverture serait ideal, on garde

@@ -5,8 +5,9 @@
 //! barres horizontales comparant le score client à la médiane sectorielle.
 //!
 //! Les couleurs viennent du thème Lunatech (`ChartTheme`), jamais codées en dur.
-//! La famille de police des SVG est imposée à "Inter" pour rester cohérent avec
-//! le PDF final.
+//! La famille de police des SVG est imposée à "DM Sans" (police de corps du
+//! theme ivoire et bordeaux, reellement embarquee) pour rester cohérent avec le
+//! PDF final.
 
 use plotters::backend::SVGBackend;
 use plotters::prelude::*;
@@ -17,7 +18,12 @@ use crate::error::AppError;
 use crate::models::DimensionScores;
 
 /// Famille de police imposée dans les SVG (cohérence avec le PDF Typst).
-const FONT_FAMILY: &str = "Inter";
+///
+/// DM Sans est la police de corps du theme ivoire et bordeaux et est reellement
+/// embarquee dans le FontBook (voir `fonts.rs`). Les libelles des SVG, rendus
+/// par Typst contre ce FontBook, doivent donc cibler une face presente : Inter
+/// n'est plus embarque et tomberait sur une police de repli.
+const FONT_FAMILY: &str = "DM Sans";
 
 /// Libellés FR exacts des 6 dimensions du Cisco AI Readiness Index, dans l'ordre
 /// de dessin (Stratégie, Données, Infrastructure, Talents, Gouvernance, Culture).
@@ -30,10 +36,11 @@ const DIMENSION_LABELS: [&str; 6] = [
     "Culture",
 ];
 
-// Chemin "mode clair" conserve volontairement pour la variante ivoire prevue
-// par le plan v1.1 (specs/01-pdf-report/plan-v1.1-theme-luxe.md), mais NON
-// active : le PDF utilise ChartTheme::dark(). D'ou les #[allow(dead_code)] qui
-// evitent un faux positif dead-code tout en gardant ce chemin pret a l'emploi.
+// Le PDF utilise desormais ChartTheme::light_paper() par defaut (theme ivoire
+// et bordeaux, spec 08). Les chemins sombres (ChartTheme::dark et ses constantes
+// encre/or) et le chemin pilotable par la marque (ChartTheme::from_config et ses
+// constantes blanches) ne sont plus actifs en production : ils restent derriere
+// #[allow(dead_code)], references par leurs tests, prets a l'emploi.
 
 /// Couleur de grille et de texte neutre (gris), utilisée pour le fond clair du
 /// radar et la barre médiane quand aucune couleur secondaire n'est plus
@@ -68,6 +75,29 @@ const TEXT_COLOR_DARK: RGBColor = RGBColor(0xF4, 0xF4, 0xEF);
 /// sans confusion avec l'alerte jaune ni avec le profil or.
 const MEDIAN_COLOR_DARK: RGBColor = RGBColor(0x8C, 0x8E, 0x88);
 
+// --- Palette claire ivoire et bordeaux (theme par defaut, spec 08) ---
+// Source de verite : specs/00-foundations/DESIGN_SYSTEM.md, miroir des constantes
+// sombres ci-dessus. Branchee dans le handler du rapport par T-08-10.
+
+/// Fond papier ivoire du design system (#F4EEE4). Fond par defaut des SVG, en
+/// coherence avec la page papier du PDF clair.
+const PAPER_BACKGROUND: RGBColor = RGBColor(0xF4, 0xEE, 0xE4);
+
+/// Bordeaux signature du design system (#7A2436) : profil radar et barre client
+/// sur fond clair. Accent maitrise, jamais en aplat criard (voir DESIGN_SYSTEM.md).
+const BORDEAUX: RGBColor = RGBColor(0x7A, 0x24, 0x36);
+
+/// Grille et axes sur fond clair : hairline #D6CABB, pose en faible opacite via
+/// `.mix(0.5)` dans le rendu (filet discret sur le papier).
+const GRID_COLOR_PAPER: RGBColor = RGBColor(0xD6, 0xCA, 0xBB);
+
+/// Encre du design system (#1E1815) pour les libellés sur fond papier.
+const TEXT_COLOR_PAPER: RGBColor = RGBColor(0x1E, 0x18, 0x15);
+
+/// Médiane sectorielle en gris legende du design system (#8C7E73) : neutre et
+/// lisible sur papier, sans confusion avec le profil bordeaux.
+const MEDIAN_COLOR_PAPER: RGBColor = RGBColor(0x8C, 0x7E, 0x73);
+
 /// Thème graphique portant les couleurs des SVG (mode clair de marque ou mode
 /// sombre du design system).
 ///
@@ -95,10 +125,9 @@ impl ChartTheme {
     /// Parse `company_primary_color` et `company_secondary_color` (format
     /// `#RRGGBB`). Un hexadécimal invalide remonte une [`AppError::Chart`] avec un
     /// message en français, sans panic ni `unwrap`. Fond blanc opaque : variante
-    /// claire (ivoire), pilotable par la marque.
+    /// claire pilotable par la marque.
     ///
-    /// Conserve pour la variante ivoire du plan v1.1, non active aujourd'hui
-    /// (le PDF utilise [`ChartTheme::dark`]).
+    /// Non active aujourd'hui : le PDF utilise [`ChartTheme::light_paper`].
     #[allow(dead_code)]
     pub fn from_config(config: &AppConfig) -> Result<ChartTheme, AppError> {
         Ok(ChartTheme {
@@ -110,12 +139,35 @@ impl ChartTheme {
         })
     }
 
+    /// Construit le thème clair "Editorial ivoire et bordeaux" (theme par defaut
+    /// de la spec 08).
+    ///
+    /// Palette claire imposée par le design system, lisible sur fond papier : fond
+    /// papier #F4EEE4, grille et axes en hairline #D6CABB discret, libellés en
+    /// encre #1E1815, profil radar et barre client en bordeaux #7A2436, médiane
+    /// sectorielle en gris legende #8C7E73 (neutre). Constructeur pur et
+    /// déterministe, sans configuration.
+    pub fn light_paper() -> ChartTheme {
+        ChartTheme {
+            primary: BORDEAUX,
+            secondary: MEDIAN_COLOR_PAPER,
+            grid: GRID_COLOR_PAPER,
+            text: TEXT_COLOR_PAPER,
+            background: PAPER_BACKGROUND,
+        }
+    }
+
     /// Construit le thème sombre du theme luxe "Editorial sombre et or".
     ///
     /// Couleurs imposées par le design system, lisibles sur fond encre : fond
     /// encre #0E0F13, grille claire discrète, texte clair #F4F4EF, profil radar
     /// et barre client en or #C9A961, médiane sectorielle en gris clair desature
     /// (neutre). Constructeur pur et déterministe, sans configuration.
+    ///
+    /// Conserve pour d'eventuels blocs sombres du PDF portant un graphique ; le
+    /// chemin de production utilise désormais [`ChartTheme::light_paper`]. Reste
+    /// référencé par ses tests.
+    #[allow(dead_code)]
     pub fn dark() -> ChartTheme {
         ChartTheme {
             primary: GOLD,
@@ -753,53 +805,62 @@ mod tests {
         assert_eq!(svg_hors, svg_bornes);
     }
 
-    // --- Theme luxe sombre (V1.1) : couleurs du design system sur fond encre ---
+    // --- Theme clair ivoire et bordeaux (spec 08) : palette claire sur papier ---
 
     #[test]
-    fn dark_expose_palette_design_system() {
-        let dark = ChartTheme::dark();
+    fn light_paper_expose_palette_design_system() {
+        let clair = ChartTheme::light_paper();
         assert_eq!(
-            dark.primary,
-            RGBColor(0xC9, 0xA9, 0x61),
-            "profil et barre or"
+            clair.primary,
+            RGBColor(0x7A, 0x24, 0x36),
+            "profil et barre client en bordeaux"
         );
-        assert_eq!(dark.background, RGBColor(0x0E, 0x0F, 0x13), "fond encre");
-        assert_eq!(dark.text, RGBColor(0xF4, 0xF4, 0xEF), "texte clair");
         assert_eq!(
-            dark.secondary,
-            RGBColor(0x8C, 0x8E, 0x88),
-            "mediane gris clair neutre"
+            clair.background,
+            RGBColor(0xF4, 0xEE, 0xE4),
+            "fond papier ivoire"
+        );
+        assert_eq!(clair.text, RGBColor(0x1E, 0x18, 0x15), "libelles en encre");
+        assert_eq!(
+            clair.grid,
+            RGBColor(0xD6, 0xCA, 0xBB),
+            "grille en hairline discret"
+        );
+        assert_eq!(
+            clair.secondary,
+            RGBColor(0x8C, 0x7E, 0x73),
+            "mediane en gris legende neutre"
         );
     }
 
     #[test]
-    fn radar_svg_sombre_utilise_or_et_texte_clair() {
-        let svg = radar_svg(&sample_scores(), &ChartTheme::dark()).expect("radar sombre");
+    fn radar_svg_clair_utilise_bordeaux_et_encre() {
+        let svg = radar_svg(&sample_scores(), &ChartTheme::light_paper()).expect("radar clair");
         assert!(
-            contains_color(&svg, "#C9A961"),
-            "l'or du design system doit apparaitre dans le radar sombre"
+            contains_color(&svg, "#7A2436"),
+            "le bordeaux du design system doit apparaitre dans le radar clair"
         );
         assert!(
-            contains_color(&svg, "#F4F4EF"),
-            "le texte clair doit apparaitre dans le radar sombre"
-        );
-    }
-
-    #[test]
-    fn radar_svg_sombre_a_un_fond_encre_et_pas_de_blanc_opaque() {
-        let svg = radar_svg(&sample_scores(), &ChartTheme::dark()).expect("radar sombre");
-        assert!(
-            contains_color(&svg, "#0E0F13"),
-            "le fond encre doit etre present dans le radar sombre"
-        );
-        assert!(
-            !contains_color(&svg, "#FFFFFF"),
-            "aucune dalle blanche opaque ne doit apparaitre sur fond sombre"
+            contains_color(&svg, "#1E1815"),
+            "l'encre des libelles doit apparaitre dans le radar clair"
         );
     }
 
     #[test]
-    fn comparison_bars_svg_sombre_utilise_or_et_mediane_grise() {
+    fn radar_svg_clair_a_un_fond_papier_et_pas_d_encre_pleine() {
+        let svg = radar_svg(&sample_scores(), &ChartTheme::light_paper()).expect("radar clair");
+        assert!(
+            contains_color(&svg, "#F4EEE4"),
+            "le fond papier doit etre present dans le radar clair"
+        );
+        assert!(
+            !contains_color(&svg, "#0E0F13"),
+            "aucun fond encre opaque ne doit apparaitre sur fond clair"
+        );
+    }
+
+    #[test]
+    fn comparison_bars_svg_clair_utilise_bordeaux_et_mediane_grise() {
         let medians = DimensionScores {
             strategy: 50.0,
             data: 50.0,
@@ -808,39 +869,47 @@ mod tests {
             governance: 40.0,
             culture: 52.0,
         };
-        let svg = comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::dark())
-            .expect("barres sombres");
+        let svg = comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::light_paper())
+            .expect("barres claires");
         assert!(
-            contains_color(&svg, "#C9A961"),
-            "la barre client doit etre en or"
+            contains_color(&svg, "#7A2436"),
+            "la barre client doit etre en bordeaux"
         );
         assert!(
-            contains_color(&svg, "#8C8E88"),
-            "la barre mediane doit etre en gris clair neutre"
+            contains_color(&svg, "#8C7E73"),
+            "la barre mediane doit etre en gris legende neutre"
         );
-        assert!(contains_color(&svg, "#0E0F13"), "fond encre attendu");
+        assert!(contains_color(&svg, "#F4EEE4"), "fond papier attendu");
         assert!(
-            !contains_color(&svg, "#FFFFFF"),
-            "aucune dalle blanche opaque sur fond sombre"
+            !contains_color(&svg, "#0E0F13"),
+            "aucun fond encre opaque sur fond clair"
         );
     }
 
     #[test]
-    fn rendus_sombres_deterministes() {
+    fn rendus_clairs_deterministes() {
         let medians = sample_scores();
-        let radar_a = radar_svg(&sample_scores(), &ChartTheme::dark()).expect("radar a");
-        let radar_b = radar_svg(&sample_scores(), &ChartTheme::dark()).expect("radar b");
-        assert_eq!(radar_a, radar_b, "radar sombre deterministe");
+        let radar_a = radar_svg(&sample_scores(), &ChartTheme::light_paper()).expect("radar a");
+        let radar_b = radar_svg(&sample_scores(), &ChartTheme::light_paper()).expect("radar b");
+        assert_eq!(
+            radar_a, radar_b,
+            "radar clair deterministe octet pour octet"
+        );
 
-        let barres_a = comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::dark())
-            .expect("barres a");
-        let barres_b = comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::dark())
-            .expect("barres b");
-        assert_eq!(barres_a, barres_b, "barres sombres deterministes");
+        let barres_a =
+            comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::light_paper())
+                .expect("barres a");
+        let barres_b =
+            comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::light_paper())
+                .expect("barres b");
+        assert_eq!(
+            barres_a, barres_b,
+            "barres claires deterministes octet pour octet"
+        );
     }
 
     #[test]
-    fn rendus_sombres_cas_limites_sans_panic() {
+    fn rendus_clairs_cas_limites_sans_panic() {
         let zeros = DimensionScores::default();
         let hundreds = DimensionScores {
             strategy: 100.0,
@@ -850,33 +919,36 @@ mod tests {
             governance: 100.0,
             culture: 100.0,
         };
-        assert!(!radar_svg(&zeros, &ChartTheme::dark())
+        assert!(!radar_svg(&zeros, &ChartTheme::light_paper())
             .expect("zeros")
             .is_empty());
-        assert!(!radar_svg(&hundreds, &ChartTheme::dark())
+        assert!(!radar_svg(&hundreds, &ChartTheme::light_paper())
             .expect("hundreds")
             .is_empty());
         // Mediane absente : seules les barres client, sans panic.
-        assert!(!comparison_bars_svg(&zeros, None, &ChartTheme::dark())
-            .expect("sans mediane")
-            .is_empty());
         assert!(
-            !comparison_bars_svg(&hundreds, Some(&zeros), &ChartTheme::dark())
+            !comparison_bars_svg(&zeros, None, &ChartTheme::light_paper())
+                .expect("sans mediane")
+                .is_empty()
+        );
+        assert!(
+            !comparison_bars_svg(&hundreds, Some(&zeros), &ChartTheme::light_paper())
                 .expect("limites")
                 .is_empty()
         );
     }
 
     #[test]
-    fn rendus_sombres_conservent_les_libelles_fr() {
+    fn rendus_clairs_conservent_les_libelles_fr() {
         let medians = sample_scores();
-        let radar = radar_svg(&sample_scores(), &ChartTheme::dark()).expect("radar");
-        let barres = comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::dark())
-            .expect("barres");
-        assert!(contains_all_labels(&radar), "libelles FR du radar sombre");
+        let radar = radar_svg(&sample_scores(), &ChartTheme::light_paper()).expect("radar");
+        let barres =
+            comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::light_paper())
+                .expect("barres");
+        assert!(contains_all_labels(&radar), "libelles FR du radar clair");
         assert!(
             contains_all_labels(&barres),
-            "libelles FR des barres sombres"
+            "libelles FR des barres claires"
         );
     }
 }

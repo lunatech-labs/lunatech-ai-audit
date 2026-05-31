@@ -1,10 +1,10 @@
 //! Polices embarquées dans le binaire et leur chargement en `Font` Typst.
 //!
 //! Deux familles sont figées dans le binaire via `include_bytes!` (aucun accès
-//! disque, rendu déterministe) : Inter pour le corps (4 graisses Regular,
-//! Medium, SemiBold, Bold) et Playfair Display pour les titres et grands
-//! chiffres serif (2 graisses SemiBold 600 et Bold 700, theme luxe V1.1, voir
-//! specs/01-pdf-report/plan-v1.1-theme-luxe.md).
+//! disque, rendu déterministe) : Instrument Serif pour les titres et grands
+//! chiffres serif (Regular 400) et DM Sans pour le corps (4 graisses Regular,
+//! Medium, SemiBold, Bold), theme ivoire et bordeaux (voir
+//! specs/08-refonte-theme-ivoire/plan.md, Decision 3 : polices).
 //! Le parsing est mis en cache une seule fois dans un `OnceLock` au niveau
 //! module (voir plan 01-pdf-report, sections "Implémentation du World" et
 //! "Polices embarquées").
@@ -16,40 +16,37 @@ use typst::text::Font;
 
 use crate::error::AppError;
 
-/// Inter Regular, corps de texte.
-static INTER_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
+/// Instrument Serif Regular (400), titres de page et grands chiffres serif.
+static INSTRUMENT_SERIF_REGULAR: &[u8] =
+    include_bytes!("../../assets/fonts/InstrumentSerif-Regular.ttf");
 
-/// Inter Medium, accents et mises en valeur légères.
-static INTER_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/Inter-Medium.ttf");
+/// DM Sans Regular (400), corps de texte.
+static DM_SANS_REGULAR: &[u8] = include_bytes!("../../assets/fonts/DMSans-Regular.ttf");
 
-/// Inter SemiBold, sous-titres.
-static INTER_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
+/// DM Sans Medium (500), accents et mises en valeur légères.
+static DM_SANS_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/DMSans-Medium.ttf");
 
-/// Inter Bold, titres de corps et mises en valeur fortes.
-static INTER_BOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-Bold.ttf");
+/// DM Sans SemiBold (600), sous-titres.
+static DM_SANS_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/DMSans-SemiBold.ttf");
 
-/// Playfair Display SemiBold (600), sous-titres serif du theme luxe.
-static PLAYFAIR_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/PlayfairDisplay-SemiBold.ttf");
+/// DM Sans Bold (700), titres de corps et mises en valeur fortes.
+static DM_SANS_BOLD: &[u8] = include_bytes!("../../assets/fonts/DMSans-Bold.ttf");
 
-/// Playfair Display Bold (700), titres de page et grands chiffres serif.
-static PLAYFAIR_BOLD: &[u8] = include_bytes!("../../assets/fonts/PlayfairDisplay-Bold.ttf");
-
-/// Couples (nom lisible, octets) des 6 polices embarquées : 4 graisses Inter
-/// (corps) et 2 graisses Playfair Display (titres serif). Le nom sert
+/// Couples (nom lisible, octets) des 5 polices embarquées : Instrument Serif
+/// Regular (titres serif) et 4 graisses DM Sans (corps). Le nom sert
 /// uniquement aux messages d'erreur FR.
 const EMBEDDED: &[(&str, &[u8])] = &[
-    ("Inter Regular", INTER_REGULAR),
-    ("Inter Medium", INTER_MEDIUM),
-    ("Inter SemiBold", INTER_SEMIBOLD),
-    ("Inter Bold", INTER_BOLD),
-    ("Playfair Display SemiBold", PLAYFAIR_SEMIBOLD),
-    ("Playfair Display Bold", PLAYFAIR_BOLD),
+    ("Instrument Serif Regular", INSTRUMENT_SERIF_REGULAR),
+    ("DM Sans Regular", DM_SANS_REGULAR),
+    ("DM Sans Medium", DM_SANS_MEDIUM),
+    ("DM Sans SemiBold", DM_SANS_SEMIBOLD),
+    ("DM Sans Bold", DM_SANS_BOLD),
 ];
 
 /// Cache des polices parsées. Le parsing TrueType est payé une seule fois.
 static FONTS: OnceLock<Vec<Font>> = OnceLock::new();
 
-/// Parse les 6 polices embarquées (4 Inter + 2 Playfair Display) en `Font`
+/// Parse les 5 polices embarquées (1 Instrument Serif + 4 DM Sans) en `Font`
 /// Typst.
 ///
 /// Chaque fichier est un TTF mono-face, on lit donc l'index 0. Un échec de
@@ -68,8 +65,8 @@ pub fn load_fonts() -> Result<Vec<Font>, AppError> {
     Ok(fonts)
 }
 
-/// Renvoie les polices embarquées (Inter + Playfair Display) parsées et mises
-/// en cache.
+/// Renvoie les polices embarquées (Instrument Serif + DM Sans) parsées et
+/// mises en cache.
 ///
 /// Le parsing n'a lieu qu'au premier appel. En cas d'asset corrompu, on
 /// panique avec un message FR clair : c'est une defaillance d'initialisation
@@ -86,11 +83,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn load_fonts_renvoie_au_moins_six_fontes() {
+    fn load_fonts_renvoie_au_moins_cinq_fontes() {
         let fonts = load_fonts().expect("le chargement des polices doit reussir");
         assert!(
-            fonts.len() >= 6,
-            "au moins six fontes attendues (4 Inter + 2 Playfair Display), obtenu {}",
+            fonts.len() >= 5,
+            "au moins cinq fontes attendues (1 Instrument Serif + 4 DM Sans), obtenu {}",
             fonts.len()
         );
     }
@@ -115,33 +112,34 @@ mod tests {
     fn embedded_fonts_exerce_le_cache() {
         let fonts = embedded_fonts();
         assert!(
-            fonts.len() >= 6,
-            "au moins six fontes en cache attendues, obtenu {}",
+            fonts.len() >= 5,
+            "au moins cinq fontes en cache attendues, obtenu {}",
             fonts.len()
         );
         // Deuxieme appel : doit reutiliser le meme cache sans repanic.
         assert_eq!(embedded_fonts().len(), fonts.len());
     }
 
-    // On embarque exactement 6 faces (4 Inter + 2 Playfair Display, theme luxe
-    // V1.1), chaque TTF etant mono-face (1 fichier = 1 Font). Si ce nombre
-    // change, c'est un ajout ou un retrait de graisse a documenter, pas un effet
-    // de bord silencieux.
+    // On embarque exactement 5 faces (1 Instrument Serif + 4 DM Sans, theme
+    // ivoire et bordeaux), chaque TTF etant mono-face (1 fichier = 1 Font). Si
+    // ce nombre change, c'est un ajout ou un retrait de graisse a documenter,
+    // pas un effet de bord silencieux.
     #[test]
-    fn load_fonts_renvoie_exactement_six_fontes() {
+    fn load_fonts_renvoie_exactement_cinq_fontes() {
         let fonts = load_fonts().expect("le chargement des polices doit reussir");
         assert_eq!(
             fonts.len(),
-            6,
-            "six faces attendues (4 Inter + 2 Playfair Display), obtenu {}",
+            5,
+            "cinq faces attendues (1 Instrument Serif + 4 DM Sans), obtenu {}",
             fonts.len()
         );
     }
 
     // Chaque face parsee doit etre reellement exploitable par Typst : sa famille
-    // typographique vaut soit "Inter" (corps) soit "Playfair Display" (titres),
-    // verifie via l'API typst 0.11 font.info().family. Une famille vide ou
-    // inattendue signalerait un asset mal sous-ensemble ou la mauvaise police.
+    // typographique vaut soit "Instrument Serif" (titres) soit "DM Sans"
+    // (corps), verifie via l'API typst 0.11 font.info().family. Une famille
+    // vide ou inattendue signalerait un asset mal sous-ensemble ou la mauvaise
+    // police.
     #[test]
     fn chaque_fonte_appartient_a_une_famille_connue() {
         let fonts = load_fonts().expect("le chargement des polices doit reussir");
@@ -152,42 +150,41 @@ mod tests {
                 "la famille de fonte ne doit pas etre vide"
             );
             assert!(
-                family == "Inter" || family == "Playfair Display",
-                "famille attendue Inter ou Playfair Display, obtenu {family}"
+                family == "Instrument Serif" || family == "DM Sans",
+                "famille attendue Instrument Serif ou DM Sans, obtenu {family}"
             );
         }
     }
 
-    // Exactement deux familles sont embarquees : Inter (corps) et Playfair
-    // Display (titres serif). C'est le coeur du contraste typographique du theme
-    // luxe (corps sobre vs serif display a fort contraste).
+    // Exactement deux familles sont embarquees : Instrument Serif (titres serif)
+    // et DM Sans (corps). C'est le coeur du contraste typographique du theme
+    // ivoire et bordeaux (corps sobre vs serif display).
     #[test]
-    fn deux_familles_inter_et_playfair() {
+    fn deux_familles_instrument_serif_et_dm_sans() {
         use std::collections::BTreeSet;
         let fonts = load_fonts().expect("le chargement des polices doit reussir");
         let familles: BTreeSet<String> = fonts.iter().map(|f| f.info().family.clone()).collect();
         assert_eq!(
             familles,
-            BTreeSet::from(["Inter".to_string(), "Playfair Display".to_string()]),
-            "deux familles attendues : Inter et Playfair Display, obtenu {familles:?}"
+            BTreeSet::from(["DM Sans".to_string(), "Instrument Serif".to_string()]),
+            "deux familles attendues : Instrument Serif et DM Sans, obtenu {familles:?}"
         );
     }
 
-    // Au moins une face serif "Playfair Display" doit etre presente : c'est
-    // l'ajout central de la V1.1 (titres et grands chiffres serif).
+    // Au moins une face serif "Instrument Serif" doit etre presente : c'est
+    // l'ajout central du theme ivoire (titres et grands chiffres serif).
     #[test]
-    fn au_moins_une_face_playfair_display() {
+    fn au_moins_une_face_instrument_serif() {
         let fonts = load_fonts().expect("le chargement des polices doit reussir");
         assert!(
-            fonts.iter().any(|f| f.info().family == "Playfair Display"),
-            "au moins une face Playfair Display attendue"
+            fonts.iter().any(|f| f.info().family == "Instrument Serif"),
+            "au moins une face Instrument Serif attendue"
         );
     }
 
-    // Les graisses sont celles prevues par le plan : Inter en Regular 400,
-    // Medium 500, SemiBold 600, Bold 700 ; Playfair Display en SemiBold 600 et
-    // Bold 700. On verifie chaque famille separement pour ne pas confondre les
-    // graisses partagees (600 et 700 existent dans les deux familles).
+    // Les graisses sont celles prevues par le plan : DM Sans en Regular 400,
+    // Medium 500, SemiBold 600, Bold 700 ; Instrument Serif en Regular 400. On
+    // verifie chaque famille separement.
     #[test]
     fn graisses_par_famille_conformes_au_plan() {
         let fonts = load_fonts().expect("le chargement des polices doit reussir");
@@ -201,14 +198,14 @@ mod tests {
             w
         };
         assert_eq!(
-            weights_de("Inter"),
+            weights_de("DM Sans"),
             vec![400, 500, 600, 700],
-            "les quatre graisses Inter Regular/Medium/SemiBold/Bold attendues"
+            "les quatre graisses DM Sans Regular/Medium/SemiBold/Bold attendues"
         );
         assert_eq!(
-            weights_de("Playfair Display"),
-            vec![600, 700],
-            "les deux graisses Playfair SemiBold/Bold attendues"
+            weights_de("Instrument Serif"),
+            vec![400],
+            "la graisse Instrument Serif Regular attendue"
         );
     }
 

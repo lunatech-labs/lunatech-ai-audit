@@ -9,16 +9,17 @@
 #import "/theme.typ": *
 #import "/components.typ": *
 
-// Choisit la couleur d'accent du pill d'etat parmi les jetons de theme. L'or
-// signale une source contributive, le bleu une source interrogee sans resultat,
-// le gris legende une source non interrogee. Le sens reste porte par le libelle.
+// Choisit la couleur d'accent du pill d'etat parmi les jetons de theme. Le
+// bordeaux signale une source contributive, le bordeaux clair une source
+// interrogee sans resultat, le gris legende une source non interrogee. Le sens
+// reste porte par le libelle.
 #let state-color(state) = {
   if state == "contributive" {
-    gold
+    bordeaux
   } else if state == "sans_resultat" {
-    blue
+    bordeaux-light
   } else {
-    text-muted
+    muted
   }
 }
 
@@ -46,13 +47,13 @@
           pill(src.state_label, color: state-color(src.state)),
         )
         v(2pt)
-        text(size: size-caption, fill: text-muted, src.contribution)
+        text(size: size-caption, fill: muted, src.contribution)
         if src.summary != none {
           linebreak()
-          text(size: size-caption, fill: text-light, src.summary)
+          text(size: size-caption, fill: body-fill, src.summary)
         }
       },
     )
-    rule-gold()
+    rule-accent()
   }
 }

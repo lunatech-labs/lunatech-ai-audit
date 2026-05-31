@@ -1,33 +1,52 @@
 /* ==========================================================================
-   Lunatech AI Audit : theme luxe "Editorial sombre et or"
+   Lunatech AI Audit : theme "Editorial ivoire et bordeaux"
    Source de verite : specs/00-foundations/DESIGN_SYSTEM.md
    Aucune couleur de marque codee en dur. La marque se consomme via var(--brand).
    ========================================================================== */
 
 /* --------------------------------------------------------------------------
    1. Jetons (:root)
-   Palette mappee 1 pour 1 sur le design system. La marque (--brand) a un repli
-   sur le bleu Lunatech, mais le serveur peut l'injecter sur .topbar (cascade).
+   Palette mappee 1 pour 1 sur le design system ivoire et bordeaux. La marque
+   (--brand) a un repli sur le bordeaux, mais le serveur peut l'injecter sur
+   .topbar (cascade). Les anciens noms consommes par le HTML (--text, --surface,
+   --rule, --rule-faint) sont remappes vers la palette claire pour ne rien casser.
    -------------------------------------------------------------------------- */
 :root {
-  --ink:     #0E0F13; /* fond principal des pages */
-  --surface: #14151A; /* cartes et panneaux poses sur l'encre */
-  --gold:    #C9A961; /* accent premium : filets, details, bordures */
-  --blue:    #0B5FFF; /* accent interactif : liens, focus, actions */
-  --yellow:  #FFD43B; /* accent secondaire ponctuel, jamais dominant */
-  --ivory:   #FAFAF7; /* surface claire si besoin */
-  --text:    #F4F4EF; /* texte courant sur fond encre */
-  --muted:   #A8A89F; /* gris legende, mentions secondaires non critiques */
-  --brand:   var(--blue); /* repli si le serveur n'injecte rien */
+  /* Fonds clairs */
+  --paper:       #F4EEE4; /* fond principal papier ivoire chaud */
+  --paper-warm:  #FAF5EC; /* zones de lecture, texte clair sur fond sombre */
+  --paper-pale:  #ECE3D5; /* fond de section legerement contraste */
+  --white:       #FFFFFF; /* cartes et panneaux denses poses sur le papier */
 
-  /* Filets or fins (jamais d'aplat or large) */
-  --rule:        1px solid rgba(201, 169, 97, 0.35);
-  --rule-faint:  1px solid rgba(201, 169, 97, 0.18);
-  --gold-soft:   rgba(201, 169, 97, 0.10);
+  /* Accent signature bordeaux */
+  --bordeaux:        #7A2436; /* accent principal : filets, details, liens, chiffres */
+  --bordeaux-deep:   #4E1722; /* survols, etats appuyes, contrastes forts */
+  --bordeaux-light:  #D89AA6; /* accents discrets sur fond sombre */
+  --bordeaux-soft:   rgba(122, 36, 54, 0.08); /* voile de mise en avant */
+
+  /* Encres et gris */
+  --ink:         #1E1815; /* texte principal sur papier, presque noir chaud */
+  --ink-soft:    #3B312C; /* texte secondaire, intertitres */
+  --muted:       #8C7E73; /* gris legende, mentions secondaires */
+  --muted-light: #A89B91; /* variante claire du gris legende */
+  --hairline:    #D6CABB; /* filets tres discrets sur fond clair */
+
+  /* Sections sombres ponctuelles */
+  --night:       #1A1411; /* fond des blocs sombres et de la topbar */
+  --night-soft:  #2A211C; /* surfaces posees sur les blocs sombres */
+
+  /* Remappage des noms historiques consommes par le HTML existant */
+  --text:    var(--ink);     /* texte courant sur fond papier */
+  --surface: var(--white);   /* cartes et panneaux poses sur le papier */
+  --brand:   var(--bordeaux); /* repli si le serveur n'injecte rien */
+
+  /* Filets fins (jamais d'aplat large) */
+  --rule:        1px solid rgba(122, 36, 54, 0.35);
+  --rule-faint:  1px solid var(--hairline);
 
   /* Familles typographiques */
-  --font-serif: "Playfair Display", Georgia, "Times New Roman", serif;
-  --font-body:  "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Instrument Serif", Newsreader, Georgia, serif;
+  --font-body:  "DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
   /* Espacements */
   --space:    1rem;
@@ -48,51 +67,43 @@
    2. @font-face : polices self-hosted, font-display swap (evite le FOIT)
    -------------------------------------------------------------------------- */
 @font-face {
-  font-family: "Playfair Display";
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url("/static/fonts/PlayfairDisplay-SemiBold.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Playfair Display";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("/static/fonts/PlayfairDisplay-Bold.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Inter";
+  font-family: "Instrument Serif";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url("/static/fonts/Inter-Regular.woff2") format("woff2");
+  src: url("/static/fonts/InstrumentSerif-Regular.woff2") format("woff2");
 }
 
 @font-face {
-  font-family: "Inter";
+  font-family: "DM Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/static/fonts/DMSans-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "DM Sans";
   font-style: normal;
   font-weight: 500;
   font-display: swap;
-  src: url("/static/fonts/Inter-Medium.woff2") format("woff2");
+  src: url("/static/fonts/DMSans-Medium.woff2") format("woff2");
 }
 
 @font-face {
-  font-family: "Inter";
+  font-family: "DM Sans";
   font-style: normal;
   font-weight: 600;
   font-display: swap;
-  src: url("/static/fonts/Inter-SemiBold.woff2") format("woff2");
+  src: url("/static/fonts/DMSans-SemiBold.woff2") format("woff2");
 }
 
 @font-face {
-  font-family: "Inter";
+  font-family: "DM Sans";
   font-style: normal;
   font-weight: 700;
   font-display: swap;
-  src: url("/static/fonts/Inter-Bold.woff2") format("woff2");
+  src: url("/static/fonts/DMSans-Bold.woff2") format("woff2");
 }
 
 /* --------------------------------------------------------------------------
@@ -110,8 +121,8 @@ html {
 
 body {
   margin: 0;
-  background: var(--ink);
-  color: var(--text);
+  background: var(--paper);
+  color: var(--ink);
   font-family: var(--font-body);
   font-weight: 400;
   font-size: 1rem;
@@ -126,15 +137,16 @@ svg {
   max-width: 100%;
 }
 
-/* Titres serif a fort contraste */
+/* Titres serif editoriaux. Instrument Serif n'existe qu'en Regular (400) :
+   le caractere vient du dessin de la serif, pas de la graisse. */
 h1,
 h2,
 h3 {
   font-family: var(--font-serif);
-  font-weight: 600;
+  font-weight: 400;
   line-height: 1.15;
   margin: 0 0 var(--space) 0;
-  color: var(--text);
+  color: var(--ink);
 }
 
 h1 {
@@ -155,23 +167,23 @@ p {
 }
 
 a {
-  color: var(--text);
+  color: var(--bordeaux);
   text-decoration: none;
   transition: color var(--transition);
 }
 
 a:hover {
-  color: var(--brand);
+  color: var(--bordeaux-deep);
 }
 
 strong {
   font-weight: 700;
-  color: var(--gold);
+  color: var(--bordeaux);
 }
 
-/* Focus visible global : anneau bleu net (interactif). Jamais d'outline none seul. */
+/* Focus visible global : anneau bordeaux net. Jamais d'outline none seul. */
 :focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--bordeaux);
   outline-offset: 2px;
   border-radius: 2px;
 }
@@ -179,58 +191,39 @@ strong {
 /* --------------------------------------------------------------------------
    4. Layout : topbar, container, footer
    -------------------------------------------------------------------------- */
+/* Barre superieure sombre : fond nuit pour que le logo SVG blanc soit lisible,
+   filet bordeaux fin en separation. */
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space);
   padding: var(--space) var(--space-lg);
-  border-bottom: var(--rule); /* filet or fin de separation */
+  background: var(--night);
+  border-bottom: 1px solid var(--bordeaux); /* filet bordeaux fin */
 }
 
 .brand {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 0.6rem;
-  color: var(--text);
 }
 
-.brand:hover {
-  color: var(--text);
-}
-
-/* Petite pastille en couleur de marque, heritee du serveur via .topbar */
-.logo-dot {
-  width: 0.7rem;
-  height: 0.7rem;
-  border-radius: 50%;
-  background: var(--brand);
-  align-self: center;
-}
-
-.brand-name {
-  font-family: var(--font-body);
-  font-weight: 600;
-  font-size: 1.05rem;
-  letter-spacing: 0.01em;
-}
-
-.brand-sub {
-  font-family: var(--font-body);
-  font-weight: 500;
-  font-size: 0.8rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--gold); /* or discret */
+/* Logo officiel Lunatech, dimensionne par la hauteur pour un alignement propre.
+   On ne recolore pas le logo, l'asset reverse reste lisible sur le fond nuit. */
+.brand img {
+  display: block;
+  height: 30px;
+  width: auto;
 }
 
 .nav-link {
   font-size: 0.95rem;
-  color: var(--muted);
+  color: var(--paper-warm); /* lisible sur le fond nuit */
 }
 
 .nav-link:hover {
-  color: var(--brand);
+  color: var(--bordeaux-light);
 }
 
 .container {
@@ -240,7 +233,7 @@ strong {
 }
 
 .footer {
-  border-top: var(--rule); /* filet or fin de separation haute */
+  border-top: var(--rule); /* filet bordeaux fin de separation haute */
   padding: var(--space-lg);
   max-width: var(--container-max);
   margin: 0 auto;
@@ -260,7 +253,7 @@ strong {
 /* --- home : hero --- */
 .hero {
   padding: var(--space-lg) 0 var(--space-xl);
-  border-bottom: var(--rule-faint); /* filet or comme detail premium sous le hero */
+  border-bottom: var(--rule-faint); /* filet hairline comme detail premium sous le hero */
   margin-bottom: var(--space-xl);
 }
 
@@ -276,8 +269,8 @@ strong {
   padding: 0.35rem 0.85rem;
   border: var(--rule);
   border-radius: 999px;
-  color: var(--text);
-  background: var(--gold-soft);
+  color: var(--bordeaux);
+  background: var(--bordeaux-soft);
   margin-bottom: var(--space-lg);
 }
 
@@ -317,9 +310,9 @@ select,
 textarea {
   font-family: var(--font-body);
   font-size: 1rem;
-  color: var(--text);
-  background: var(--surface);
-  border: var(--rule); /* filet or fin */
+  color: var(--ink);
+  background: var(--white);
+  border: var(--rule); /* filet bordeaux fin */
   border-radius: var(--radius);
   padding: 0.7rem 0.85rem;
   transition: border-color var(--transition), box-shadow var(--transition);
@@ -333,36 +326,37 @@ textarea::placeholder {
 input[type="text"]:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: none; /* remplace par un anneau bleu explicite */
-  border-color: var(--blue);
-  box-shadow: 0 0 0 3px var(--blue); /* meme epaisseur que les boutons, focus net */
+  outline: none; /* remplace par un anneau bordeaux explicite */
+  border-color: var(--bordeaux);
+  box-shadow: 0 0 0 3px var(--bordeaux-soft); /* anneau de focus net */
 }
 
-/* Boutons : action principale contrastee, detail or, focus bleu.
-   Le fond de marque est pose en inline par les templates ; ici un repli. */
+/* Boutons : action principale en bordeaux, texte papier, survol bordeaux profond,
+   focus visible net. Le fond de marque peut etre pose en inline par les templates ;
+   ici un repli sur le bordeaux. */
 button,
 .btn-pdf {
   font-family: var(--font-body);
   font-size: 1rem;
   font-weight: 600;
-  color: var(--text);
+  color: var(--paper-warm);
   background: var(--brand);
-  border: 1px solid rgba(201, 169, 97, 0.45); /* detail or admis */
+  border: 1px solid var(--bordeaux-deep);
   border-radius: var(--radius);
   padding: 0.7rem 1.4rem;
   cursor: pointer;
-  transition: filter var(--transition), box-shadow var(--transition);
+  transition: background var(--transition), box-shadow var(--transition);
 }
 
 button:hover,
 .btn-pdf:hover {
-  filter: brightness(1.08);
+  background: var(--bordeaux-deep);
 }
 
 button:focus-visible,
 .btn-pdf:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px var(--blue);
+  box-shadow: 0 0 0 3px var(--bordeaux-soft);
 }
 
 .hint {
@@ -412,8 +406,8 @@ button:focus-visible,
   font-family: var(--font-serif);
   font-weight: 700;
   font-size: 1.5rem;
-  color: var(--gold);
-  border: var(--rule); /* cercle a filet or */
+  color: var(--bordeaux);
+  border: var(--rule); /* cercle a filet bordeaux */
   border-radius: 50%;
 }
 
@@ -435,8 +429,8 @@ button:focus-visible,
 }
 
 .card {
-  background: var(--surface); /* surface sombre posee sur l'encre */
-  border: var(--rule-faint); /* filet or fin, pas d'ombre lourde */
+  background: var(--surface); /* carte blanche posee sur le papier */
+  border: var(--rule-faint); /* filet hairline fin, pas d ombre lourde */
   border-radius: var(--radius-lg);
   padding: var(--space-lg);
 }
@@ -457,7 +451,7 @@ button:focus-visible,
 
 .progress-wrap {
   height: 6px;
-  background: var(--surface);
+  background: var(--paper-pale);
   border-radius: 999px;
   overflow: hidden;
   margin-bottom: var(--space-sm);
@@ -484,7 +478,7 @@ button:focus-visible,
 }
 
 /* Encart profil entreprise a l'etape de confirmation : carte sobre posee sur
-   l'encre, filet or fin, libelles en gris legende, valeurs en encre courante. */
+   le papier, filet hairline fin, libelles en gris legende, valeurs en encre courante. */
 .company-profile {
   margin-bottom: var(--space-lg);
 }
@@ -537,13 +531,13 @@ button:focus-visible,
   color: var(--muted);
 }
 
-/* Curseur de plage sobre : piste surface, poignee or */
+/* Curseur de plage sobre : piste papier pale, poignee bordeaux */
 input[type="range"] {
   display: block;
   width: 100%;
   padding: 0;
   height: 6px;
-  background: var(--surface);
+  background: var(--paper-pale);
   border: var(--rule-faint);
   appearance: none;
   -webkit-appearance: none;
@@ -556,7 +550,7 @@ input[type="range"]::-webkit-slider-thumb {
   width: 1.1rem;
   height: 1.1rem;
   border-radius: 50%;
-  background: var(--gold);
+  background: var(--bordeaux);
   border: none;
   cursor: pointer;
 }
@@ -565,7 +559,7 @@ input[type="range"]::-moz-range-thumb {
   width: 1.1rem;
   height: 1.1rem;
   border-radius: 50%;
-  background: var(--gold);
+  background: var(--bordeaux);
   border: none;
   cursor: pointer;
 }
@@ -590,7 +584,7 @@ input[type="range"]::-moz-range-thumb {
   margin-bottom: var(--space-sm);
 }
 
-/* Tres grand chiffre serif (Playfair 700). Couleur de marque posee en inline. */
+/* Tres grand chiffre serif Instrument Serif. Couleur de marque posee en inline. */
 .score-big {
   font-family: var(--font-serif);
   font-weight: 700;
@@ -607,7 +601,7 @@ input[type="range"]::-moz-range-thumb {
   margin-left: 0.2rem;
 }
 
-/* Badge de niveau de maturite, or neutre */
+/* Badge de niveau de maturite, bordeaux neutre */
 .level {
   display: inline-block;
   font-weight: 600;
@@ -615,7 +609,7 @@ input[type="range"]::-moz-range-thumb {
   padding: 0.35rem 1rem;
   border: var(--rule);
   border-radius: 999px;
-  color: var(--gold);
+  color: var(--bordeaux);
   margin: 0 0 var(--space);
 }
 
@@ -641,7 +635,7 @@ input[type="range"]::-moz-range-thumb {
   justify-content: space-between;
   align-items: baseline;
   padding: 0.7rem 0;
-  border-bottom: var(--rule-faint); /* filet or fin entre lignes */
+  border-bottom: var(--rule-faint); /* filet hairline fin entre lignes */
 }
 
 .dim-list li span:first-child {
@@ -650,7 +644,7 @@ input[type="range"]::-moz-range-thumb {
 
 .dim-list li span:last-child {
   font-weight: 600;
-  color: var(--gold);
+  color: var(--bordeaux);
 }
 
 #radar {
@@ -668,7 +662,7 @@ input[type="range"]::-moz-range-thumb {
 .plan h3 {
   margin-top: var(--space-xl);
   padding-bottom: var(--space-sm);
-  border-bottom: var(--rule); /* filet or fin sous l'intertitre de phase */
+  border-bottom: var(--rule); /* filet bordeaux fin sous l intertitre de phase */
 }
 
 .action-list {
@@ -699,7 +693,7 @@ input[type="range"]::-moz-range-thumb {
   color: var(--text);
 }
 
-/* Badge compact d'effort, or neutre */
+/* Badge compact d effort, bordeaux neutre */
 .action-effort {
   flex: 0 0 auto;
   font-size: 0.8rem;
@@ -707,7 +701,7 @@ input[type="range"]::-moz-range-thumb {
   padding: 0.2rem 0.7rem;
   border: var(--rule-faint);
   border-radius: 999px;
-  color: var(--gold);
+  color: var(--bordeaux);
   white-space: nowrap;
 }
 
@@ -732,6 +726,31 @@ input[type="range"]::-moz-range-thumb {
   display: inline-block;
   font-size: 1.05rem;
   padding: 0.9rem 1.8rem;
+}
+
+/* --- contrepoint sombre --- */
+/* Bloc nuit ponctuel pour rythmer la page : fond nuit, texte papier chaud,
+   accent bordeaux clair. Conforme au design system, sans nouvelle page. */
+.section-night {
+  background: var(--night);
+  color: var(--paper-warm);
+  padding: var(--space-xl) var(--space-lg);
+  border-top: 1px solid var(--bordeaux);
+  border-bottom: 1px solid var(--bordeaux);
+}
+
+.section-night h1,
+.section-night h2,
+.section-night h3 {
+  color: var(--paper-warm);
+}
+
+.section-night a {
+  color: var(--bordeaux-light);
+}
+
+.section-night a:hover {
+  color: var(--paper-warm);
 }
 
 /* --------------------------------------------------------------------------

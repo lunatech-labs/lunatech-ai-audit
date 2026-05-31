@@ -10,16 +10,16 @@
   section-title("Cas d'usage prioritaire")
 
   // use_case est nullable : graceful degradation si non renseigne. Encart
-  // d'absence pose sur surface avec filet or.
+  // d'absence pose sur fond blanc avec filet bordeaux.
   if data.use_case == none {
     block(
       width: 100%,
-      fill: surface,
-      stroke: (left: 2pt + gold),
+      fill: white,
+      stroke: (left: 2pt + bordeaux),
       radius: 4pt,
       inset: (x: 12pt, y: 10pt),
       {
-        text(size: size-body, weight: "semibold", fill: text-light, "Cas d'usage non renseigne.")
+        text(size: size-body, weight: "semibold", fill: ink, "Cas d'usage non renseigne.")
         v(3pt)
         caption-text(
           "Completez le questionnaire pour faire evaluer la faisabilite d'un cas d'usage concret.",
@@ -30,7 +30,7 @@
     let uc = data.use_case
 
     subsection-title("Description")
-    text(size: size-body, fill: text-light, uc.description)
+    text(size: size-body, fill: ink, uc.description)
 
     v(12pt)
 
@@ -47,8 +47,8 @@
         grid(
           columns: (auto, 1fr),
           column-gutter: 8pt,
-          text(size: size-body, fill: gold, sym.bullet),
-          text(size: size-body, fill: text-light, cond),
+          text(size: size-body, fill: bordeaux, sym.bullet),
+          text(size: size-body, fill: ink, cond),
         ),
       )
     }

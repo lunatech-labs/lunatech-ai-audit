@@ -21,7 +21,7 @@ Ordre global : polices et graphiques d'abord (fondation partagee), puis PDF (tes
 **Critere d'acceptation** : les 5 TTF et les 5 WOFF2 existent dans le depot, non vides, et `OFL.txt` mentionne Instrument Serif et DM Sans. Verifiable par `ls -l` et lecture du fichier de licence.
 **Effort estime** : ~30 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
@@ -33,7 +33,7 @@ Ordre global : polices et graphiques d'abord (fondation partagee), puis PDF (tes
 **Critere d'acceptation** : `cargo test --lib report::fonts` passe. `embedded_fonts()` renvoie exactement 5 faces, le total reste sous 2 Mo, au moins une face de chaque famille est presente.
 **Effort estime** : ~45 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
@@ -45,7 +45,7 @@ Ordre global : polices et graphiques d'abord (fondation partagee), puis PDF (tes
 **Critere d'acceptation** : `cargo test --lib report::charts` passe. Le SVG du radar clair contient `#7A2436` et `#F4EEE4`, pas de fond encre opaque, et deux rendus identiques sont egaux octet pour octet.
 **Effort estime** : ~45 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
@@ -57,7 +57,7 @@ Ordre global : polices et graphiques d'abord (fondation partagee), puis PDF (tes
 **Critere d'acceptation** : `cargo test --lib report::typst_env` passe. `theme.typ` ne contient plus les hex sombres (#0E0F13, #C9A961) ni d'em dash, et les composants compilent avec `color: bordeaux`.
 **Effort estime** : ~50 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
@@ -69,7 +69,7 @@ Ordre global : polices et graphiques d'abord (fondation partagee), puis PDF (tes
 **Critere d'acceptation** : le rapport compile via le World (`cargo test --lib report::typst_env`) et le fond de page rendu est le papier clair, pas l'encre. Pas d'em dash.
 **Effort estime** : ~15 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
@@ -81,7 +81,7 @@ Ordre global : polices et graphiques d'abord (fondation partagee), puis PDF (tes
 **Critere d'acceptation** : `tous_les_composants_du_theme_compilent` passe, la jauge utilise le bordeaux, aucun reste de fond sombre par defaut, pas d'em dash.
 **Effort estime** : ~40 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
@@ -93,7 +93,7 @@ Ordre global : polices et graphiques d'abord (fondation partagee), puis PDF (tes
 **Critere d'acceptation** : `le_logo_est_enregistre_au_chemin_attendu_par_la_couverture` et `le_rapport_complet_integre_le_logo_de_couverture` passent. Le logo blanc est pose sur un fond nuit lisible. Pas d'em dash.
 **Effort estime** : ~40 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
@@ -105,7 +105,7 @@ Ordre global : polices et graphiques d'abord (fondation partagee), puis PDF (tes
 **Critere d'acceptation** : `rapport_complet_contient_les_chaines_cles` et `templates_report_sans_em_dash` passent. Aucune couleur sombre par defaut ne subsiste, les liens de methodologie sont en bordeaux.
 **Effort estime** : ~50 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
@@ -117,7 +117,7 @@ Ordre global : polices et graphiques d'abord (fondation partagee), puis PDF (tes
 **Critere d'acceptation** : `rapport_complet_contient_les_deux_svg` passe (>= 2 images), la section rend en clair sans fond sombre residuel, pas d'em dash.
 **Effort estime** : ~30 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
@@ -129,7 +129,7 @@ Ordre global : polices et graphiques d'abord (fondation partagee), puis PDF (tes
 **Critere d'acceptation** : `cargo test --lib` passe et le PDF genere embarque des graphiques sur fond papier avec profil bordeaux. Verifiable par les tests de couleur de charts et la recompilation complete.
 **Effort estime** : ~15 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
@@ -141,7 +141,7 @@ Ordre global : polices et graphiques d'abord (fondation partagee), puis PDF (tes
 **Critere d'acceptation** : la page d'accueil et la page de resultats rendent en ivoire et bordeaux, le logo officiel apparait sur une topbar sombre, les polices DM Sans et Instrument Serif sont chargees, aucun reste de bleu interactif. Verifiable visuellement via `/audit/demo/result` et la home.
 **Effort estime** : ~50 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 
@@ -153,7 +153,7 @@ Ordre global : polices et graphiques d'abord (fondation partagee), puis PDF (tes
 **Critere d'acceptation** : `cargo test` complet vert, PDF de demo conforme (pages, taille, polices, pas d'em dash), pages web conformes au design system, contraste WCAG AA verifie.
 **Effort estime** : ~40 min
 
-- [ ] Realisee
+- [x] Realisee
 
 ---
 

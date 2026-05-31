@@ -1,6 +1,7 @@
 /* Radar des 6 piliers Cisco pour la page de resultats.
    Lit #radar[data-scores], valide, attend Chart.js (CDN, defer) puis dessine
-   un radar lisible sur fond encre sombre aux couleurs du design system.
+   un radar lisible sur fond papier clair aux couleurs du design system ivoire
+   et bordeaux. Coherent avec le radar Plotters du PDF (meme table de couleurs).
    Degradation propre : toute sortie anticipee est silencieuse cote UI et
    journalisee en console.warn. Aucun em dash, aucun emoji. */
 (function () {
@@ -16,26 +17,27 @@
     "Culture",
   ];
 
-  // Couleurs derivees du design system pour un fond sombre.
-  var GRID = "rgba(244, 244, 239, 0.12)"; // grille discrete derivee de --text
-  var ANGLE = "rgba(244, 244, 239, 0.12)"; // lignes d'axe meme registre
-  var LABEL = "#F4F4EF"; // libelles clairs (--text)
-  var TICK = "#A8A89F"; // graduations gris legende (--muted)
-  var GOLD = "#C9A961"; // profil or (--gold), repli si --brand absent
+  // Couleurs du design system ivoire et bordeaux pour un fond clair.
+  var GRID = "rgba(214, 202, 187, 0.7)"; // grille discrete (--hairline)
+  var ANGLE = "rgba(214, 202, 187, 0.7)"; // lignes d'axe meme registre
+  var LABEL = "#1E1815"; // libelles en encre (--ink)
+  var TICK = "#8C7E73"; // graduations gris legende (--muted)
+  var BORDEAUX = "#7A2436"; // profil bordeaux, repli si --brand absent
+  var BORDEAUX_FILL = "rgba(122, 36, 54, 0.18)"; // remplissage bordeaux translucide
 
   // Attente bornee de Chart.js charge en defer.
   var MAX_ATTEMPTS = 20;
   var INTERVAL_MS = 100;
 
   /* Lit la couleur de marque pilotee par le serveur via getComputedStyle,
-     avec repli sur l'or si la variable est absente. */
+     avec repli sur le bordeaux si la variable est absente. */
   function readBrand() {
     var topbar = document.querySelector(".topbar");
     if (!topbar) {
-      return GOLD;
+      return BORDEAUX;
     }
     var value = getComputedStyle(topbar).getPropertyValue("--brand").trim();
-    return value || GOLD;
+    return value || BORDEAUX;
   }
 
   /* Valide le tableau de scores : 6 valeurs finies bornees 0 a 100. */
@@ -59,10 +61,10 @@
         datasets: [
           {
             data: scores,
-            borderColor: GOLD,
-            backgroundColor: "rgba(201, 169, 97, 0.18)", // or translucide
+            borderColor: BORDEAUX,
+            backgroundColor: BORDEAUX_FILL, // bordeaux translucide
             borderWidth: 2,
-            pointBackgroundColor: GOLD,
+            pointBackgroundColor: BORDEAUX,
             pointBorderColor: brand,
             pointRadius: 3,
           },

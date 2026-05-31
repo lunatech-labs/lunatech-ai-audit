@@ -82,8 +82,11 @@ impl AppConfig {
             github_token: std::env::var("GITHUB_TOKEN").ok().filter(|s| !s.is_empty()),
 
             company_name: env_or("COMPANY_NAME", "Lunatech"),
-            company_primary_color: env_or("COMPANY_PRIMARY_COLOR", "#0B5FFF"),
-            company_secondary_color: env_or("COMPANY_SECONDARY_COLOR", "#FFD43B"),
+            // Defauts alignes sur l'identite ivoire et bordeaux (design system) :
+            // bordeaux comme couleur de marque principale, bordeaux clair en
+            // secondaire. Restent pilotables par variables d'environnement.
+            company_primary_color: env_or("COMPANY_PRIMARY_COLOR", "#7A2436"),
+            company_secondary_color: env_or("COMPANY_SECONDARY_COLOR", "#D89AA6"),
         })
     }
 }

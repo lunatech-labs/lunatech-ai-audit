@@ -11,7 +11,7 @@
 
   text(
     size: size-body,
-    fill: text-light,
+    fill: ink,
     "Votre maturite est evaluee sur les six piliers du referentiel Cisco AI Readiness Index.",
   )
 
@@ -50,16 +50,16 @@
         grid(
           columns: (1fr, auto),
           align: (left, right),
-          text(size: size-body, weight: "semibold", fill: text-light, dim.label_fr),
+          text(size: size-body, weight: "semibold", fill: ink, dim.label_fr),
           {
-            text(font: serif-family, size: size-body, weight: "bold", fill: gold, [#dim.score / 100])
+            text(font: serif-family, size: size-body, fill: bordeaux, [#dim.score / 100])
             if dim.median != none {
               caption-text([ (mediane #dim.median / 100)])
             }
           },
         )
         v(2pt)
-        text(size: size-body, fill: text-light, dim.paragraph)
+        text(size: size-body, fill: ink, dim.paragraph)
       },
     )
   }

@@ -1,18 +1,18 @@
 // components.typ
-// Composants reutilisables du rapport PDF, V1.1 "Editorial sombre et or" :
-// en-tete, pied de page, jauge de score et bandeau d'audit partiel, habilles
-// pour le fond encre (filets or fins, texte clair). Importe le theme pour les
-// couleurs et les tailles. Tous les textes utilisateur sont en francais, sans
+// Composants reutilisables du rapport PDF, "Editorial ivoire et bordeaux" :
+// en-tete, pied de page, jauge de score et bandeau d'audit partiel, habilles pour
+// le fond papier clair (filets bordeaux fins, texte encre). Importe le theme pour
+// les couleurs et les tailles. Tous les textes utilisateur sont en francais, sans
 // em dash ni emoji.
 
 #import "/theme.typ": *
 
 // En-tete de page : titre du document a gauche, nom de la societe a droite,
-// separes par un filet or fin. A passer a `set page(header: ...)`.
+// separes par un filet bordeaux fin. A passer a `set page(header: ...)`.
 #let header(company-name) = {
   block(
     width: 100%,
-    stroke: (bottom: 0.5pt + gold),
+    stroke: (bottom: 0.5pt + bordeaux),
     inset: (bottom: 4pt),
     grid(
       columns: (1fr, auto),
@@ -23,21 +23,22 @@
   )
 }
 
-// Pied de page : mention legale Lunatech sur filet or fin, centree. Sans em dash
-// (regle Lunatech). A passer a `set page(footer: ...)`.
+// Pied de page : mention legale Lunatech sur filet bordeaux fin, centree. Sans em
+// dash (regle Lunatech). A passer a `set page(footer: ...)`.
 #let footer(mention) = {
   block(
     width: 100%,
-    stroke: (top: 0.5pt + gold),
+    stroke: (top: 0.5pt + bordeaux),
     inset: (top: 4pt),
     align(center, caption-text(mention)),
   )
 }
 
-// Jauge de score sur 100, premium et sobre (DESIGN_SYSTEM.md) : piste de fond en
-// surface sombre, portion atteinte en or, valeur numerique en serif. Fonctionne
-// pour tout score de 0 a 100. `color` reste parametrable ; defaut sur l'or.
-#let score-gauge(score, color: gold) = {
+// Jauge de score sur 100, sobre sur fond clair (DESIGN_SYSTEM.md) : piste de fond
+// en papier contraste, portion atteinte en bordeaux, valeur numerique en serif.
+// Fonctionne pour tout score de 0 a 100. `color` reste parametrable ; defaut
+// bordeaux.
+#let score-gauge(score, color: bordeaux) = {
   // On borne la valeur dans [0, 100] pour rester robuste aux entrees.
   let value = calc.max(0, calc.min(100, score))
   let ratio = value / 100
@@ -46,11 +47,12 @@
     columns: (1fr, auto),
     column-gutter: 12pt,
     align: (horizon, horizon),
-    // Piste de fond surface avec la portion remplie en or superposee.
+    // Piste de fond papier contraste avec la portion remplie en bordeaux.
     box(
       width: 100%,
       height: 14pt,
-      fill: surface,
+      fill: paper-pale,
+      stroke: 0.5pt + hairline,
       radius: 7pt,
       box(
         width: ratio * 100%,
@@ -59,26 +61,24 @@
         radius: 7pt,
       ),
     ),
-    // Valeur numerique sur 100, serif or.
+    // Valeur numerique sur 100, serif bordeaux.
     text(
       font: serif-family,
       size: size-h2,
-      weight: "bold",
       fill: color,
       [#value / 100],
     ),
   )
 }
 
-// Bandeau visible signalant un audit partiel, lisible sur fond encre : fond
-// surface, filet gauche jaune (alerte ponctuelle, usage parcimonieux), texte
-// clair. Le libelle texte porte l'information, jamais la seule couleur. Sans em
-// dash ni emoji.
+// Bandeau visible signalant un audit partiel, lisible sur fond clair : fond papier
+// contraste, filet gauche bordeaux, texte encre. Le libelle texte porte
+// l'information, jamais la seule couleur. Sans em dash ni emoji.
 #let partial-banner() = {
   block(
     width: 100%,
-    fill: surface,
-    stroke: (left: 3pt + yellow),
+    fill: paper-pale,
+    stroke: (left: 3pt + bordeaux),
     radius: 4pt,
     inset: (x: 12pt, y: 10pt),
     above: 8pt,
@@ -88,14 +88,14 @@
         font: font-family,
         size: size-body,
         weight: "semibold",
-        fill: text-light,
+        fill: ink,
         "Audit partiel.",
       )
       h(6pt)
       text(
         font: font-family,
         size: size-body,
-        fill: text-light,
+        fill: ink,
         "Completez votre questionnaire pour debloquer toutes les sections.",
       )
     },
