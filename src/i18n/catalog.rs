@@ -427,24 +427,40 @@ pub struct ErrorStrings {
 
 /// Titres et descriptions des actions du plan 30-60-90 jours.
 ///
-/// Bibliotheque fixe : 6 actions declenchees par dimension faible (< 50, score
-/// declare) plus UNE action a 90 jours choisie selon le stade d'adoption
-/// q3_stage : un POC pour un stade precoce, un passage a l'echelle pour un
-/// stade avance (voir `src/scoring/recommendations.rs`). Les `mapping` (offres
-/// Lunatech, outils) ne sont pas traduits et restent dans le code.
+/// Bibliotheque fixe a trois paliers par dimension, declenchee sur le score
+/// DECLARE de la dimension (voir `src/scoring/recommendations.rs` et SCORING.md) :
+/// palier faible (< 50) -> action CORRECTIVE (`<dim>_title`/`<dim>_desc`),
+/// palier moyen (50..=74) -> action de CONSOLIDATION
+/// (`<dim>_consolidate_title`/`<dim>_consolidate_desc`), palier fort (>= 75) ->
+/// aucune action (c'est une force). S'y ajoute UNE action a 90 jours choisie
+/// selon le stade d'adoption q3_stage : un POC pour un stade precoce, un passage
+/// a l'echelle pour un stade avance. Les `mapping` (offres Lunatech, outils) ne
+/// sont pas traduits et restent dans le code.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecommendationStrings {
     pub strategy_title: String,
     pub strategy_desc: String,
+    pub strategy_consolidate_title: String,
+    pub strategy_consolidate_desc: String,
     pub data_title: String,
     pub data_desc: String,
+    pub data_consolidate_title: String,
+    pub data_consolidate_desc: String,
     pub talent_title: String,
     pub talent_desc: String,
+    pub talent_consolidate_title: String,
+    pub talent_consolidate_desc: String,
     pub governance_title: String,
     pub governance_desc: String,
+    pub governance_consolidate_title: String,
+    pub governance_consolidate_desc: String,
     pub infrastructure_title: String,
     pub infrastructure_desc: String,
+    pub infrastructure_consolidate_title: String,
+    pub infrastructure_consolidate_desc: String,
+    pub culture_consolidate_title: String,
+    pub culture_consolidate_desc: String,
     pub poc_title: String,
     pub poc_desc: String,
     pub scale_title: String,
