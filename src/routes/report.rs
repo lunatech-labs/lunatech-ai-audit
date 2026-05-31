@@ -273,7 +273,11 @@ mod integration {
                  answers TEXT, \
                  enrichment TEXT, \
                  email TEXT, \
-                 consent_recontact INTEGER\
+                 consent_recontact INTEGER, \
+                 completed_at TEXT, \
+                 report_token TEXT, \
+                 report_token_expires_at TEXT, \
+                 report_token_locale TEXT\
              )",
         )
         .execute(&db)

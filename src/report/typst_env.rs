@@ -738,6 +738,11 @@ mod tests {
             enrichment: serde_json::json!({}),
             email: None,
             consent_recontact: false,
+            created_at: None,
+            completed_at: None,
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
         }
     }
 
@@ -752,6 +757,11 @@ mod tests {
             enrichment: serde_json::json!({}),
             email: None,
             consent_recontact: false,
+            created_at: None,
+            completed_at: None,
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
         }
     }
 
@@ -1337,6 +1347,11 @@ mod tests {
             }),
             email: None,
             consent_recontact: false,
+            created_at: None,
+            completed_at: None,
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
         }
     }
 
@@ -1584,6 +1599,11 @@ mod tests {
             }),
             email: None,
             consent_recontact: false,
+            created_at: None,
+            completed_at: None,
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
         }
     }
 
@@ -1605,6 +1625,11 @@ mod tests {
             }),
             email: None,
             consent_recontact: false,
+            created_at: None,
+            completed_at: None,
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
         }
     }
 

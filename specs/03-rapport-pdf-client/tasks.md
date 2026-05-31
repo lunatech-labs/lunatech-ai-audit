@@ -212,7 +212,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : table de cas (`Fr`, `En`) sur une référence fixée, assertions sur les chaînes exactes attendues.
 **Effort estimé** : ~25 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -276,7 +276,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : la migration tourne sur une DB neuve et sur une DB déjà peuplée ; `sqlx` charge un `Assessment` avec ces colonnes à `NULL` sans erreur ; `Assessment` expose `created_at` et `completed_at`.
 **Effort estimé** : ~30 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -288,7 +288,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : tests : longueur 43 et charset base64url ; 10000 appels uniques ; `report_link_expiry(now)` exactement `now + 30 jours` ; `validate` rejette longueur et charset hors norme.
 **Effort estimé** : ~30 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
