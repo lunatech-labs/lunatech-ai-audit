@@ -43,7 +43,7 @@
 }
 
 #let action-plan(data, brand) = {
-  section-title("Plan d'action 30 - 60 - 90 jours")
+  section-title(data.strings.report.section_plan)
 
   horizon("Sous 30 jours", data.action_plan.thirty_days, brand)
   v(8pt)

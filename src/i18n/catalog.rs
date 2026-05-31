@@ -1,0 +1,275 @@
+//! Catalogue de chaines bilingues, charge depuis les fichiers TOML statiques.
+//!
+//! Les structs ci-dessous sont le miroir typer des sections des fichiers
+//! `locales/fr.toml` et `locales/en.toml`. Comme les deux locales partagent les
+//! memes structs, la parite structurelle des cles est garantie a la compilation.
+//! `#[serde(deny_unknown_fields)]` detecte toute cle orpheline dans les TOML.
+//!
+//! La derive `Serialize` sert a injecter le catalogue dans le payload JSON Typst.
+
+use std::sync::OnceLock;
+
+use super::Locale;
+
+/// Ensemble complet des chaines pour une locale.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Strings {
+    pub report: ReportStrings,
+    pub email: EmailStrings,
+    pub results_page: ResultsPageStrings,
+    pub cta: CtaStrings,
+    pub errors: ErrorStrings,
+}
+
+/// Chaines de la section `[report]` et de ses sous-sections.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportStrings {
+    pub title: String,
+    pub cover_subtitle: String,
+    pub section_summary: String,
+    pub section_score: String,
+    pub section_score_subtitle: String,
+    pub section_radar: String,
+    pub section_benchmark: String,
+    pub section_perception: String,
+    pub section_strengths: String,
+    pub section_gaps: String,
+    pub section_plan: String,
+    pub section_cta: String,
+    pub section_methodology: String,
+    pub section_methodology_references: String,
+    pub footer_reference: String,
+    pub footer_page: String,
+    pub filename_prefix: String,
+    pub dimensions: DimensionStrings,
+    pub aicam: AicamStrings,
+    pub effort: EffortStrings,
+    pub perception: PerceptionStrings,
+}
+
+/// Libelles des 6 dimensions Cisco AI Readiness Index.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DimensionStrings {
+    pub strategy: String,
+    pub data: String,
+    pub infrastructure: String,
+    pub talent: String,
+    pub governance: String,
+    pub culture: String,
+}
+
+/// Libelles des 5 niveaux de maturite AI-CAM (Bruton et al. 2023).
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AicamStrings {
+    pub level_0: String,
+    pub level_1: String,
+    pub level_2: String,
+    pub level_3: String,
+    pub level_4: String,
+}
+
+/// Libelles des niveaux d'effort des actions du plan.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffortStrings {
+    pub low: String,
+    pub medium: String,
+    pub high: String,
+}
+
+/// Chaines de la section Gap de perception (libelles de zone et paragraphe
+/// pedagogique). Le ton est neutre et non culpabilisant. Le seuil +/- 15 est
+/// rappele dans le texte (voir `specs/00-foundations/SCORING.md`).
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PerceptionStrings {
+    pub zone_overrating: String,
+    pub zone_coherence: String,
+    pub zone_underrating: String,
+    pub intro: String,
+    pub method: String,
+    pub interpret_overrating: String,
+    pub interpret_coherence: String,
+    pub interpret_underrating: String,
+}
+
+/// Chaines de l'email de fin d'audit. `subject` interpole `{reference}`,
+/// `expires` interpole `{date}`.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmailStrings {
+    pub subject: String,
+    pub greeting: String,
+    pub intro: String,
+    pub cta: String,
+    pub expires: String,
+    pub signature: String,
+}
+
+/// Chaines de la page de resultats et de son selecteur de langue.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultsPageStrings {
+    pub title: String,
+    pub language_selector_label: String,
+    pub language_option_fr: String,
+    pub language_option_en: String,
+    pub download_button: String,
+}
+
+/// Chaines de la section "Prochaines etapes avec Lunatech".
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CtaStrings {
+    pub title: String,
+    pub intro: String,
+    pub modality1_label: String,
+    pub modality1_desc: String,
+    pub modality2_label: String,
+    pub modality2_desc: String,
+    pub modality3_label: String,
+    pub modality3_desc: String,
+    pub contact_line: String,
+    pub reference_line: String,
+    pub legal_note: String,
+}
+
+/// Messages d'erreur destines a l'utilisateur final.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ErrorStrings {
+    pub audit_incomplete: String,
+    pub token_expired: String,
+    pub token_not_found: String,
+}
+
+/// Catalogue bilingue charge une seule fois au demarrage.
+#[derive(Debug)]
+pub struct Catalog {
+    fr: Strings,
+    en: Strings,
+}
+
+static CATALOG: OnceLock<Catalog> = OnceLock::new();
+
+impl Catalog {
+    /// Renvoie le catalogue global, charge a la premiere invocation.
+    ///
+    /// Le parsing TOML se fait depuis les fichiers embarques via `include_str!`.
+    /// En cas de TOML invalide, la fonction panique avec un message clair : il
+    /// s'agit d'une erreur d'initialisation au demarrage, seul cas ou la panique
+    /// est toleree par les conventions du projet.
+    pub fn global() -> &'static Catalog {
+        CATALOG.get_or_init(|| {
+            let fr: Strings = toml::from_str(include_str!("../../locales/fr.toml"))
+                .expect("catalogue locales/fr.toml invalide ou incomplet");
+            let en: Strings = toml::from_str(include_str!("../../locales/en.toml"))
+                .expect("catalogue locales/en.toml invalide ou incomplet");
+            Catalog { fr, en }
+        })
+    }
+
+    /// Renvoie le jeu de chaines correspondant a la locale demandee.
+    pub fn get(&self, locale: Locale) -> &Strings {
+        match locale {
+            Locale::Fr => &self.fr,
+            Locale::En => &self.en,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_loads_without_panic() {
+        let catalog = Catalog::global();
+        assert_eq!(catalog.get(Locale::Fr).report.filename_prefix, "rapport");
+        assert_eq!(catalog.get(Locale::En).report.filename_prefix, "report");
+    }
+
+    /// Parite des cles entre FR et EN : la structure est garantie par le
+    /// compilateur (memes structs), ce test verifie en plus qu'aucune valeur
+    /// chaine n'est vide, ce qui attrape les traductions oubliees.
+    #[test]
+    fn no_empty_string_in_either_locale() {
+        let catalog = Catalog::global();
+        for locale in [Locale::Fr, Locale::En] {
+            let value = serde_json::to_value(catalog.get(locale))
+                .expect("serialisation du catalogue impossible");
+            let mut empty_paths = Vec::new();
+            collect_empty_strings(&value, String::new(), &mut empty_paths);
+            assert!(
+                empty_paths.is_empty(),
+                "chaines vides en locale {locale} : {empty_paths:?}"
+            );
+        }
+    }
+
+    /// Parcourt recursivement la valeur JSON et collecte le chemin de toute
+    /// chaine vide rencontree.
+    fn collect_empty_strings(value: &serde_json::Value, path: String, out: &mut Vec<String>) {
+        match value {
+            serde_json::Value::String(s) => {
+                if s.trim().is_empty() {
+                    out.push(path);
+                }
+            }
+            serde_json::Value::Object(map) => {
+                for (key, child) in map {
+                    let child_path = if path.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{path}.{key}")
+                    };
+                    collect_empty_strings(child, child_path, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Parite structurelle explicite : les deux locales serialisent exactement
+    /// le meme ensemble de chemins de cles.
+    #[test]
+    fn fr_and_en_share_the_same_keys() {
+        let catalog = Catalog::global();
+        let fr = serde_json::to_value(catalog.get(Locale::Fr)).unwrap();
+        let en = serde_json::to_value(catalog.get(Locale::En)).unwrap();
+
+        let mut fr_keys = Vec::new();
+        let mut en_keys = Vec::new();
+        collect_key_paths(&fr, String::new(), &mut fr_keys);
+        collect_key_paths(&en, String::new(), &mut en_keys);
+        fr_keys.sort();
+        en_keys.sort();
+
+        let only_fr: Vec<_> = fr_keys.iter().filter(|k| !en_keys.contains(k)).collect();
+        let only_en: Vec<_> = en_keys.iter().filter(|k| !fr_keys.contains(k)).collect();
+        assert!(
+            only_fr.is_empty() && only_en.is_empty(),
+            "cles seulement FR : {only_fr:?} ; cles seulement EN : {only_en:?}"
+        );
+    }
+
+    fn collect_key_paths(value: &serde_json::Value, path: String, out: &mut Vec<String>) {
+        if let serde_json::Value::Object(map) = value {
+            for (key, child) in map {
+                let child_path = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                collect_key_paths(child, child_path.clone(), out);
+                if !matches!(child, serde_json::Value::Object(_)) {
+                    out.push(child_path);
+                }
+            }
+        }
+    }
+}

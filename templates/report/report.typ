@@ -14,9 +14,11 @@
 #import "/sections/cover.typ": cover
 #import "/sections/summary.typ": summary
 #import "/sections/score.typ": score
+#import "/sections/perception.typ": perception
 #import "/sections/dimensions.typ": dimensions
 #import "/sections/usecase.typ": usecase
 #import "/sections/action_plan.typ": action-plan
+#import "/sections/cta.typ": cta
 #import "/sections/data_provenance.typ": data-provenance
 #import "/sections/methodology.typ": methodology
 
@@ -42,7 +44,7 @@
   margin: (x: 2.2cm, y: 2.4cm),
   fill: page-fill,
   header: header(data.meta.company_name),
-  footer: footer(data.branding.footer),
+  footer: footer(data.branding.footer, reference: data.reference),
 )
 
 // Corps en DM Sans, encre sur fond papier. Les titres passent en serif via les
@@ -63,7 +65,12 @@
 #score(data, brand)
 #pagebreak()
 
-// Section 4 : analyse par dimension (radar, barres, paragraphes). Dense, peut
+// Section 4 : gap de perception (AC 22 a 24). Placee juste apres le score : le
+// gap d'auto-evaluation prolonge naturellement la lecture du score.
+#perception(data, brand)
+#pagebreak()
+
+// Section 5 : analyse par dimension (radar, barres, paragraphes). Dense, peut
 // s'etaler sur deux pages.
 #dimensions(data, brand)
 #pagebreak()
@@ -79,6 +86,13 @@
 // Section 7 : provenance des donnees (spec 06). Prolonge le plan d'action en
 // detaillant les sources publiques sur lesquelles l'audit repose.
 #data-provenance(data, brand)
+#pagebreak()
+
+// Section "Prochaines etapes avec Lunatech" (spec 03, AC 28). Demi-page placee
+// juste avant la methodologie, conformement a l'AC 28 : elle cloture la partie
+// operationnelle sur une ouverture, la methodologie restant le materiau de
+// confiance en fin de document.
+#cta(data, brand)
 #pagebreak()
 
 // Section 8 : methodologie et sources.

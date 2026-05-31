@@ -78,9 +78,12 @@ Cette page liste les sources qui fondent la méthodologie de l'outil. Elles sont
 - Source : https://www.digit.fyi/uk-ai-readiness/
 
 ### METR Randomized Controlled Trial 2025
+- Becker, Rush, Barnes, Rein, 2025, "Measuring the Impact of Early-2025 AI on Experienced Open-Source Developer Productivity".
 - Développeurs open source pensaient être +20% plus rapides avec AI, mesurés à -19%.
 - Gap de 40 points.
-- Usage : argumentaire dans le rapport pour expliquer pourquoi la triangulation est essentielle.
+- URL : https://arxiv.org/abs/2507.09089
+- Billet officiel : https://metr.org/blog/2025-07-10-early-2025-ai-experienced-os-dev-study/
+- Usage : argumentaire dans le rapport (section Gap de perception, AC 24) pour expliquer pourquoi la triangulation est essentielle.
 
 ### Virtasant - 70% of AI Projects Fail
 - URL : https://www.virtasant.com/ai-today/ai-readiness-assessment

@@ -10,10 +10,12 @@ use serde::Serialize;
 
 use crate::config::AppConfig;
 use crate::error::AppError;
+use crate::i18n::{Catalog, Locale};
 use crate::models::company_profile::{naf_label, size_label};
 use crate::models::{Assessment, CompanyProfile, DimensionScores, Score};
-use crate::report::charts::{comparison_bars_svg, radar_svg, ChartTheme};
+use crate::report::charts::{comparison_bars_svg, radar_svg, ChartTheme, DimensionLabels};
 use crate::report::provenance::DataSource;
+use crate::report::reference::audit_reference;
 use crate::scoring::Recommendations;
 
 /// Libellés FR des 6 dimensions du Cisco AI Readiness Index, dans l'ordre
@@ -50,6 +52,22 @@ const USE_CASE_ANSWER_KEYS: [&str; 4] = ["q12_usecase", "q13_data", "q14_sponsor
 /// [`ReportData::build`].
 #[derive(Debug, Clone, Serialize)]
 pub struct ReportData {
+    /// Locale du rendu, propagee de bout en bout (spec 03). Selectionne les
+    /// chaines du catalogue injectees dans le payload Typst (`strings`/`locale`)
+    /// et les libellés des charts. Rendu epingle FR tant que la prose analytique
+    /// n'est pas traduite (decision tasks.md).
+    pub locale: Locale,
+    /// Numero de reference d'audit `LUNA-YYYYMMDD-XXXXXX` (spec 03, AC 25).
+    /// Serialise en chaine simple pour etre lu tel quel par le template Typst
+    /// (`data.reference`).
+    pub reference: String,
+    /// Email de contact Lunatech affiche dans la section "Prochaines etapes"
+    /// (spec 03, AC 28), peuple depuis `config.lunatech_contact_email`. Place au
+    /// niveau racine (comme `reference`) plutot que dans `branding` : c'est une
+    /// coordonnee de contact destinee au lecteur, pas un jeton de presentation de
+    /// marque. Lu cote Typst via `data.contact_email`. N'est jamais l'email du
+    /// client : l'invariant AC 27 (aucun email client dans le payload) tient.
+    pub contact_email: String,
     /// Entreprise, SIREN, NAF, effectif, date de l'audit.
     pub meta: ReportMeta,
     /// Faits entreprise consolides (colonnes puis repli enrichment) : secteur,
@@ -65,6 +83,9 @@ pub struct ReportData {
     pub summary: ExecutiveSummary,
     /// Score global, niveau AI-CAM et zone de gap.
     pub score: ScoreBlock,
+    /// Section "Gap de perception" : intro, methode, interpretation de la zone
+    /// effective et sources academiques (spec 03, AC 22 a 24).
+    pub perception: crate::report::perception::PerceptionBlock,
     /// Les 6 dimensions : score, médiane sectorielle, paragraphe.
     pub dimensions: Vec<DimensionBlock>,
     /// Radar des 6 dimensions (SVG plotters).
@@ -118,10 +139,15 @@ pub enum GapZone {
 
 impl GapZone {
     /// Détermine la zone a partir du gap de perception (SCORING.md).
-    fn from_gap(gap: f32) -> Self {
-        if gap > 15.0 {
+    ///
+    /// Le seuil +/- 15 n'est PAS duplique ici : il provient de
+    /// [`crate::report::perception::PERCEPTION_THRESHOLD`], source de verite
+    /// unique, compare en f32 sur le gap interne.
+    pub fn from_gap(gap: f32) -> Self {
+        let threshold = crate::report::perception::PERCEPTION_THRESHOLD as f32;
+        if gap > threshold {
             Self::Surevaluation
-        } else if gap < -15.0 {
+        } else if gap < -threshold {
             Self::SousEvaluation
         } else {
             Self::Coherent
@@ -200,29 +226,54 @@ impl ReportData {
         score: &Score,
         recs: &Recommendations,
         medians: Option<&DimensionScores>,
+        locale: Locale,
     ) -> Result<Self, AppError> {
+        // Chaines du catalogue pour la locale du rendu. Le rendu reste epingle FR
+        // au site d'appel de production tant que la prose analytique n'est pas
+        // traduite (decision tasks.md).
+        let strings = Catalog::global().get(locale);
+
         // SVG générés en interne : le radar n'utilise que les scores client, les
         // barres comparent a la médiane (None géré par charts en dégradation).
         // Theme ivoire et bordeaux (spec 08) : palette claire du design system
         // (fond papier, profil bordeaux, encre) pour s'accorder au fond papier de
-        // la page PDF.
+        // la page PDF. Libellés d'axe issus du catalogue de la locale (FR par
+        // defaut), construits une fois avant le dessin.
         let theme = ChartTheme::light_paper();
-        let radar = radar_svg(&score.by_dimension, &theme)?;
-        let comparison = comparison_bars_svg(&score.by_dimension, medians, &theme)?;
+        let labels = DimensionLabels::from_catalog(&strings.report.dimensions);
+        let radar = radar_svg(&score.by_dimension, &theme, &labels)?;
+        let comparison = comparison_bars_svg(&score.by_dimension, medians, &theme, &labels)?;
 
         let dimensions = build_dimensions(&score.by_dimension, medians);
         let score_block = build_score_block(score);
+
+        // Bloc gap de perception (spec 03, AC 22 a 24), lu dans la locale propagee.
+        let perception = crate::report::perception::build_perception_block(score, strings);
         let summary = build_summary(&dimensions, medians, recs);
         let use_case = build_use_case(assessment, score);
         let partial = is_partial(assessment);
+
+        // Date d'audit stable (spec 03, AC 25/26) : finalisation si connue, sinon
+        // creation, sinon l'instant courant. Cette MEME date alimente la portion
+        // YYYYMMDD de la reference LUNA et le libelle `meta.audit_date`, pour que
+        // la reference imprimee dans l'email (a la finalisation) et celle d'un
+        // telechargement ulterieur soient identiques.
+        let audit_instant = resolve_audit_instant(assessment);
 
         let meta = ReportMeta {
             company_name: assessment.company_name.clone(),
             siren: assessment.siren.clone(),
             naf_label: assessment.naf_code.as_deref().map(naf_label),
             size_label: assessment.size_bucket.as_deref().map(size_label),
-            audit_date: today_fr(),
+            audit_date: format_date_fr(audit_instant),
         };
+
+        // Numero de reference LUNA (spec 03, AC 25). La portion date est derivee
+        // de `audit_instant` ; la partie XXXXXX reste deterministe sur
+        // assessment.id.
+        let reference = audit_reference(&assessment.id, audit_instant)
+            .as_str()
+            .to_string();
 
         // Annee courante derivee comme today_fr : year() renvoie un i32, borne en
         // u16 pour le calcul d'age (derive traite proprement l'annee aberrante).
@@ -247,12 +298,16 @@ impl ReportData {
         };
 
         Ok(ReportData {
+            locale,
+            reference,
+            contact_email: config.lunatech_contact_email.clone(),
             meta,
             company,
             data_sources,
             partial,
             summary,
             score: score_block,
+            perception,
             dimensions,
             radar_svg: radar,
             comparison_svg: comparison,
@@ -459,10 +514,34 @@ fn is_partial(assessment: &Assessment) -> bool {
     present * 2 < DIMENSION_ANSWER_KEYS.len()
 }
 
-/// Date du jour au format FR "JJ mois AAAA" (ex "30 mai 2026").
-fn today_fr() -> String {
+/// Resout l'instant d'audit servant a la fois a la portion date de la reference
+/// LUNA et au libelle `meta.audit_date` (spec 03, AC 25/26).
+///
+/// Cascade : `completed_at` (finalisation) si parsable, sinon `created_at`, sinon
+/// l'instant courant. Le parsing ISO est tolerant : un champ illisible retombe
+/// sur la source suivante sans paniquer (pas d'`unwrap`).
+fn resolve_audit_instant(assessment: &Assessment) -> chrono::DateTime<chrono::Utc> {
+    assessment
+        .completed_at
+        .as_deref()
+        .and_then(parse_iso)
+        .or_else(|| assessment.created_at.as_deref().and_then(parse_iso))
+        .unwrap_or_else(chrono::Utc::now)
+}
+
+/// Parse une date ISO 8601 (RFC 3339) stockee en TEXT vers `DateTime<Utc>`.
+///
+/// Tolerante : renvoie `None` (jamais de panic) si la chaine n'est pas une date
+/// RFC 3339 valide, ce qui permet le repli sur la source suivante.
+fn parse_iso(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .map(|d| d.with_timezone(&chrono::Utc))
+        .ok()
+}
+
+/// Formate une date au format FR "JJ mois AAAA" (ex "30 mai 2026").
+fn format_date_fr(now: chrono::DateTime<chrono::Utc>) -> String {
     use chrono::Datelike;
-    let now = chrono::Utc::now();
     let mois = match now.month() {
         1 => "janvier",
         2 => "février",
@@ -533,24 +612,7 @@ mod tests {
     use crate::scoring::{ActionItem, Effort};
 
     fn config() -> AppConfig {
-        AppConfig {
-            binding_address: "0.0.0.0:3000".parse().expect("adresse de test valide"),
-            database_url: "sqlite::memory:".into(),
-            insee_api_base: String::new(),
-            insee_api_key: None,
-            recherche_entreprises_base: String::new(),
-            annuaire_entreprises_base: String::new(),
-            france_travail_base: String::new(),
-            france_travail_auth_base: String::new(),
-            france_travail_client_id: None,
-            france_travail_client_secret: None,
-            bodacc_base: String::new(),
-            github_api_base: String::new(),
-            github_token: None,
-            company_name: "Lunatech".into(),
-            company_primary_color: "#0B5FFF".into(),
-            company_secondary_color: "#FFD43B".into(),
-        }
+        AppConfig::for_tests()
     }
 
     fn dims() -> DimensionScores {
@@ -614,6 +676,11 @@ mod tests {
             enrichment: serde_json::json!({}),
             email: None,
             consent_recontact: false,
+            created_at: None,
+            completed_at: None,
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
         }
     }
 
@@ -628,7 +695,74 @@ mod tests {
             enrichment: serde_json::json!({}),
             email: None,
             consent_recontact: false,
+            created_at: None,
+            completed_at: None,
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
         }
+    }
+
+    #[test]
+    fn reference_et_date_derivent_de_completed_at() {
+        // completed_at fixe -> portion date LUNA et libelle audit_date stables et
+        // identiques d'un build a l'autre (AC 25/26 : reference reproductible).
+        let mut a = complete_assessment();
+        a.completed_at = Some("2026-05-30T12:00:00+00:00".to_string());
+        a.created_at = Some("2026-01-01T00:00:00+00:00".to_string());
+
+        let d1 = ReportData::build(&config(), &a, &score_with(0.0), &recs(), None, Locale::Fr)
+            .expect("build 1");
+        let d2 = ReportData::build(&config(), &a, &score_with(0.0), &recs(), None, Locale::Fr)
+            .expect("build 2");
+
+        // completed_at prime sur created_at : portion date du 30 mai 2026.
+        assert!(
+            d1.reference.starts_with("LUNA-20260530-"),
+            "reference attendue sur le 30 mai 2026, obtenu {}",
+            d1.reference
+        );
+        assert_eq!(d1.meta.audit_date, "30 mai 2026");
+        // Determinisme : deux builds donnent exactement la meme reference.
+        assert_eq!(d1.reference, d2.reference);
+    }
+
+    #[test]
+    fn contact_email_est_peuple_depuis_la_config() {
+        // L'email de contact de la section "Prochaines etapes" (spec 03, AC 28)
+        // est repris tel quel de config.lunatech_contact_email, jamais de l'email
+        // du client.
+        let data = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+            Locale::Fr,
+        )
+        .expect("build avec contact_email");
+        assert_eq!(data.contact_email, config().lunatech_contact_email);
+        assert_eq!(data.contact_email, "ai-audit@lunatech.com");
+    }
+
+    #[test]
+    fn date_repli_sur_created_at_puis_now() {
+        // completed_at absent : on retombe sur created_at.
+        let mut a = complete_assessment();
+        a.completed_at = None;
+        a.created_at = Some("2026-01-15T00:00:00+00:00".to_string());
+        let d = ReportData::build(&config(), &a, &score_with(0.0), &recs(), None, Locale::Fr)
+            .expect("build repli created_at");
+        assert!(d.reference.starts_with("LUNA-20260115-"));
+        assert_eq!(d.meta.audit_date, "15 janvier 2026");
+
+        // Les deux absents : la fonction reste construisible (repli sur now), sans
+        // assertion de valeur (now n'est pas deterministe).
+        let mut b = complete_assessment();
+        b.completed_at = None;
+        b.created_at = None;
+        let _ = ReportData::build(&config(), &b, &score_with(0.0), &recs(), None, Locale::Fr)
+            .expect("build repli now");
     }
 
     #[test]
@@ -639,6 +773,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build complet");
 
@@ -658,6 +793,7 @@ mod tests {
             &score_with(16.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert_eq!(d.score.gap_zone, GapZone::Surevaluation);
@@ -669,6 +805,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert_eq!(d.score.gap_zone, GapZone::Coherent);
@@ -680,6 +817,7 @@ mod tests {
             &score_with(-16.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert_eq!(d.score.gap_zone, GapZone::SousEvaluation);
@@ -694,6 +832,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert_eq!(d.score.level_label, "Niveau 2 - Reproductible");
@@ -711,6 +850,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build incomplet");
         assert!(d.partial);
@@ -749,6 +889,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build complet sans nouvelles questions");
         assert!(
@@ -765,6 +906,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         let json = serde_json::to_string(&d).expect("sérialisation JSON");
@@ -780,6 +922,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         let labels: Vec<&str> = d.dimensions.iter().map(|x| x.label_fr.as_str()).collect();
@@ -804,6 +947,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert!(d.methodology.len() >= 7);
@@ -833,6 +977,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             Some(&medians),
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert!(d.dimensions.iter().all(|x| x.median.is_some()));
@@ -843,6 +988,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert!(d_sans.dimensions.iter().all(|x| x.median.is_none()));
@@ -856,6 +1002,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         let json = serde_json::to_string(&d).expect("json");
@@ -891,6 +1038,7 @@ mod tests {
             &score_with(15.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert_eq!(
@@ -905,6 +1053,7 @@ mod tests {
             &score_with(-15.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert_eq!(
@@ -924,6 +1073,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         let v = serde_json::to_value(&d).expect("to_value");
@@ -1011,8 +1161,15 @@ mod tests {
             "sirene": { "naf_code": "62.01Z", "size_bucket": "PE" }
         });
 
-        let d = ReportData::build(&config(), &assessment, &score_with(0.0), &recs(), None)
-            .expect("build avec repli enrichment");
+        let d = ReportData::build(
+            &config(),
+            &assessment,
+            &score_with(0.0),
+            &recs(),
+            None,
+            crate::i18n::Locale::Fr,
+        )
+        .expect("build avec repli enrichment");
 
         // ReportMeta ne lit que les colonnes : reste vide.
         assert!(d.meta.naf_label.is_none());
@@ -1035,6 +1192,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         let v = serde_json::to_value(&d.action_plan).expect("to_value action_plan");
@@ -1060,6 +1218,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         let v = serde_json::to_value(&d.methodology).expect("to_value methodology");
@@ -1089,6 +1248,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert!(
@@ -1125,6 +1285,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             Some(&medians),
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert!(
@@ -1140,6 +1301,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert!(
@@ -1166,6 +1328,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             Some(&medians),
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         let by_key: std::collections::HashMap<&str, Option<u8>> =
@@ -1195,6 +1358,7 @@ mod tests {
             &score_with(0.0),
             &recs_vides,
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build ne doit pas paniquer en mode dégradé");
 
@@ -1214,5 +1378,56 @@ mod tests {
             }
         });
         assert!(!had_em_dash, "em dash détecté en mode dégradé");
+    }
+
+    // AC 27 (property-based deterministe) : quel que soit l'email renseigne sur
+    // l'assessment, il ne doit JAMAIS fuir dans la serialisation JSON du
+    // ReportData (le payload injecte tel quel dans le template Typst). On balaie
+    // 50 emails fictifs varies (formes simples, points, plus, tirets, sous-
+    // domaines) plutot qu'un seul, pour couvrir les variantes de formatage sans
+    // dependance a proptest. Boucle deterministe : reproductible a l'identique.
+    #[test]
+    fn ac27_email_ne_fuit_jamais_dans_la_serialisation_json() {
+        // Genere 50 emails varies et deterministes.
+        let mut emails: Vec<String> = (0..40).map(|i| format!("user{i}@domain{i}.test")).collect();
+        // Quelques formes particulieres : point, plus, tiret, sous-domaine, casse.
+        emails.extend(
+            [
+                "prenom.nom@example.test",
+                "prenom+tag@example.test",
+                "prenom-nom@sub.example.test",
+                "p.r.e.n.o.m@example.test",
+                "MAJUSCULES@Example.Test",
+                "chiffre123@domaine-456.test",
+                "a@b.test",
+                "tres.long.identifiant.client@service.interne.example.test",
+                "nom+audit+2026@example.test",
+                "client_underscore@example.test",
+            ]
+            .iter()
+            .map(|s| s.to_string()),
+        );
+        assert_eq!(emails.len(), 50, "on doit balayer exactement 50 emails");
+
+        for email in &emails {
+            let mut assessment = complete_assessment();
+            assessment.email = Some(email.clone());
+
+            let data = ReportData::build(
+                &config(),
+                &assessment,
+                &score_with(0.0),
+                &recs(),
+                None,
+                crate::i18n::Locale::Fr,
+            )
+            .expect("build ReportData avec email");
+
+            let json = serde_json::to_string(&data).expect("serialisation JSON du ReportData");
+            assert!(
+                !json.contains(email.as_str()),
+                "l'email {email} ne doit pas apparaitre dans la serialisation JSON du ReportData (AC 27)"
+            );
+        }
     }
 }

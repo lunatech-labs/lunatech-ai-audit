@@ -23,14 +23,22 @@
   )
 }
 
-// Pied de page : mention legale Lunatech sur filet bordeaux fin, centree. Sans em
-// dash (regle Lunatech). A passer a `set page(footer: ...)`.
-#let footer(mention) = {
+// Pied de page : mention legale Lunatech centree sur filet bordeaux fin, et
+// reference d'audit LUNA (spec 03, AC 26) en zone gauche. La reference par defaut
+// est vide pour rester retro-compatible avec les appels qui ne la passent pas.
+// Sans em dash (regle Lunatech). A passer a `set page(footer: ...)`.
+#let footer(mention, reference: "") = {
   block(
     width: 100%,
     stroke: (top: 0.5pt + bordeaux),
     inset: (top: 4pt),
-    align(center, caption-text(mention)),
+    grid(
+      columns: (1fr, auto, 1fr),
+      align: (left, center, right),
+      caption-text(reference),
+      caption-text(mention),
+      [],
+    ),
   )
 }
 

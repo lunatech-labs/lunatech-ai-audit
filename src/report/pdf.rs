@@ -10,6 +10,8 @@
 //! ils sont concaténés en une chaine lisible cote serveur, loggés via
 //! `tracing::error!`, et renvoyés enveloppés dans [`AppError::Pdf`].
 
+use std::time::Duration;
+
 use typst::diag::SourceDiagnostic;
 use typst::eval::Tracer;
 use typst::foundations::Smart;
@@ -17,6 +19,25 @@ use typst::foundations::Smart;
 use crate::error::AppError;
 use crate::report::typst_env::{self, LunatechWorld, REPORT_MAIN_TYP};
 use crate::report::ReportData;
+
+/// Delai maximal accorde au rendu d'un PDF (compilation Typst + export).
+///
+/// Au-dela, [`render_pdf`] renvoie [`AppError::PdfTimeout`] (AC #16). L'enveloppe
+/// 5 s est plus stricte que le SLA spec : le compilateur Typst tourne en local,
+/// le timeout 3 s des appels externes ne s'applique pas ici. Voir
+/// specs/03-rapport-pdf-client/plan.md, section "Flux principal".
+const PDF_RENDER_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Age maximal conserve dans le cache memoize global de comemo apres un rendu.
+///
+/// `typst::compile` alimente un cache memoize GLOBAL (partage entre tous les
+/// rendus). Sans purge, ce cache croit indefiniment en service long et fuit la
+/// memoire. On appelle `comemo::evict(PDF_CACHE_MAX_AGE)` apres CHAQUE rendu
+/// (succes ou echec) : tout resultat dont l'age depasse ce seuil est evince, ce
+/// qui borne l'empreinte memoire tout en gardant un cache utile pour les rendus
+/// rapproches. La valeur 10 est un compromis empirique recommande par Typst.
+/// Voir specs/03-rapport-pdf-client/plan.md, decision 9 (crate `comemo`).
+const PDF_CACHE_MAX_AGE: usize = 10;
 
 /// Compile le rapport Typst et exporte le PDF.
 ///
@@ -29,10 +50,7 @@ use crate::report::ReportData;
 /// diagnostics Typst sont concaténés en une chaine lisible et loggés, jamais
 /// propagés bruts au client.
 pub fn build(data: &ReportData) -> Result<Vec<u8>, AppError> {
-    let json = serde_json::to_string(data).map_err(|e| {
-        tracing::error!(error = %e, "sérialisation JSON du ReportData échouée");
-        AppError::Pdf(format!("sérialisation des données du rapport : {e}"))
-    })?;
+    let json = report_payload_json(data)?;
 
     // Construction du World ET compilation dans la meme section critique : le
     // cache memoize global de comemo (interning des FileId virtuels inclus) n'est
@@ -57,6 +75,80 @@ pub fn build(data: &ReportData) -> Result<Vec<u8>, AppError> {
     // (pas d'horodatage courant injecté). pdf() renvoie directement les octets.
     let bytes = typst_pdf::pdf(&document, Smart::Auto, None);
     Ok(bytes)
+}
+
+/// Rend le PDF du rapport de facon asynchrone, avec timeout et purge du cache.
+///
+/// Le rendu ([`build`]) est CPU-bound (compilation Typst), il est donc execute
+/// dans `tokio::task::spawn_blocking` pour ne pas affamer le runtime async. Le
+/// resultat est enveloppe dans un timeout de [`PDF_RENDER_TIMEOUT`] : un
+/// depassement renvoie [`AppError::PdfTimeout`] (AC #16). `data` est pris par
+/// valeur car la closure `spawn_blocking` exige un futur `'static` + `Send`
+/// (`ReportData` possede toutes ses donnees, il l'est).
+///
+/// Apres CHAQUE rendu, succes comme echec, `comemo::evict` purge le cache
+/// memoize global de Typst pour borner l'empreinte memoire en service long
+/// (voir [`PDF_CACHE_MAX_AGE`]). L'eviction tourne SOUS le meme verrou que la
+/// compilation (`typst_env::with_compile_lock`) : `comemo::evict` mute le cache
+/// memoize GLOBAL, donc l'executer pendant qu'un autre rendu compile corromprait
+/// ce cache (echecs "file not found" intermittents en charge concurrente, et en
+/// prod sur deux requetes simultanees). Le verrou serialise donc compile ET
+/// evict, sans jamais les laisser se chevaucher.
+///
+/// Ce pipeline est le point d'entree unique du rendu, reutilisable tel quel par
+/// la route de telechargement et par la route publique tokenisee.
+pub async fn render_pdf(data: ReportData) -> Result<Vec<u8>, AppError> {
+    let rendu = tokio::task::spawn_blocking(move || build(&data));
+
+    let resultat = match tokio::time::timeout(PDF_RENDER_TIMEOUT, rendu).await {
+        Ok(join_result) => join_result.map_err(|e| {
+            // Erreur de join (tache annulee ou paniquee) : on la trace et on la
+            // mappe proprement, jamais d'unwrap sur le JoinHandle.
+            tracing::error!(error = %e, "join de la tache de rendu PDF échoué");
+            AppError::PdfRender(format!("échec de la tâche de rendu : {e}"))
+        }),
+        Err(_) => {
+            tracing::error!(timeout_s = PDF_RENDER_TIMEOUT.as_secs(), "rendu PDF expiré");
+            Err(AppError::PdfTimeout)
+        }
+    };
+
+    // Purge du cache memoize global apres chaque tentative de rendu (y compris
+    // timeout et erreur de compilation), SOUS le verrou de compilation pour ne
+    // jamais evincer pendant qu'un autre rendu compile (course = corruption du
+    // cache comemo global).
+    typst_env::with_compile_lock(|| comemo::evict(PDF_CACHE_MAX_AGE));
+
+    // En cas de timeout, la tache spawn_blocking peut survivre en arriere-plan :
+    // l'evict ci-dessus, repris au prochain rendu, finira par evincer son cache.
+    resultat?
+}
+
+/// Construit la chaine JSON injectee dans le World Typst (`sys.inputs.at("data")`).
+///
+/// Sérialise le [`ReportData`] en `Value` puis greffe le nœud `strings` (le
+/// catalogue de la locale du rendu, `data.locale`). Le template lit ainsi
+/// `data.company`, `data.score` comme avant, plus `data.strings.report.*` pour le
+/// chrome localisable et `data.locale` (deja un champ du `ReportData`). Le bloc
+/// `strings` ne porte que des libellés de chrome, jamais d'email ni de donnee
+/// client : l'invariant AC 27 (aucune fuite d'email dans le payload) est preserve.
+pub(crate) fn report_payload_json(data: &ReportData) -> Result<String, AppError> {
+    let mut payload = serde_json::to_value(data).map_err(|e| {
+        tracing::error!(error = %e, "sérialisation JSON du ReportData échouée");
+        AppError::Pdf(format!("sérialisation des données du rapport : {e}"))
+    })?;
+    if let Some(obj) = payload.as_object_mut() {
+        let strings = crate::i18n::Catalog::global().get(data.locale);
+        let strings_value = serde_json::to_value(strings).map_err(|e| {
+            tracing::error!(error = %e, "sérialisation JSON du catalogue échouée");
+            AppError::Pdf(format!("sérialisation du catalogue : {e}"))
+        })?;
+        obj.insert("strings".to_string(), strings_value);
+    }
+    serde_json::to_string(&payload).map_err(|e| {
+        tracing::error!(error = %e, "sérialisation JSON du payload échouée");
+        AppError::Pdf(format!("sérialisation du payload du rapport : {e}"))
+    })
 }
 
 /// Concatène une liste de diagnostics Typst en une chaine lisible cote serveur.
@@ -88,24 +180,7 @@ mod tests {
     use crate::scoring::{ActionItem, Effort, Recommendations};
 
     fn config_test() -> AppConfig {
-        AppConfig {
-            binding_address: "0.0.0.0:3000".parse().expect("adresse de test valide"),
-            database_url: "sqlite::memory:".into(),
-            insee_api_base: String::new(),
-            insee_api_key: None,
-            recherche_entreprises_base: String::new(),
-            annuaire_entreprises_base: String::new(),
-            france_travail_base: String::new(),
-            france_travail_auth_base: String::new(),
-            france_travail_client_id: None,
-            france_travail_client_secret: None,
-            bodacc_base: String::new(),
-            github_api_base: String::new(),
-            github_token: None,
-            company_name: "Lunatech".into(),
-            company_primary_color: "#0B5FFF".into(),
-            company_secondary_color: "#FFD43B".into(),
-        }
+        AppConfig::for_tests()
     }
 
     fn dims_test() -> DimensionScores {
@@ -172,6 +247,11 @@ mod tests {
             enrichment: serde_json::json!({}),
             email: None,
             consent_recontact: false,
+            created_at: None,
+            completed_at: None,
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
         }
     }
 
@@ -186,6 +266,11 @@ mod tests {
             enrichment: serde_json::json!({}),
             email: None,
             consent_recontact: false,
+            created_at: None,
+            completed_at: None,
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
         }
     }
 
@@ -196,6 +281,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData complet")
     }
@@ -203,6 +289,7 @@ mod tests {
     // build sur un ReportData complet doit renvoyer un Vec<u8> non vide commençant
     // par les octets %PDF- (en-tete PDF valide).
     #[test]
+    #[serial_test::serial(typst)]
     fn build_complet_renvoie_un_pdf_valide() {
         let pdf = build(&report_data_complet()).expect("build PDF complet");
         assert!(!pdf.is_empty(), "le PDF ne doit pas etre vide");
@@ -212,11 +299,29 @@ mod tests {
         );
     }
 
+    // render_pdf (chemin nominal) : le pipeline async doit renvoyer des octets
+    // commençant par l'en-tete %PDF-, prouvant que spawn_blocking + timeout +
+    // evict du cache comemo n'altere pas la sortie de build. data est pris par
+    // valeur (move dans la closure spawn_blocking).
+    #[tokio::test]
+    #[serial_test::serial(typst)]
+    async fn render_pdf_renvoie_un_pdf_valide() {
+        let pdf = render_pdf(report_data_complet())
+            .await
+            .expect("render_pdf doit reussir sur un ReportData complet");
+        assert!(!pdf.is_empty(), "le PDF ne doit pas etre vide");
+        assert!(
+            pdf.starts_with(b"%PDF-"),
+            "render_pdf doit produire un PDF commençant par %PDF-"
+        );
+    }
+
     // Aperçu manuel : ecrit un PDF d'exemple a la racine du projet pour
     // inspection visuelle (Apercu, Acrobat, Chrome). Ignore par defaut, lancer
     // avec : cargo test ecrit_un_pdf_exemple -- --ignored --nocapture
     #[test]
     #[ignore]
+    #[serial_test::serial(typst)]
     fn ecrit_un_pdf_exemple() {
         let pdf = build(&report_data_complet()).expect("build PDF exemple");
         let chemin = concat!(env!("CARGO_MANIFEST_DIR"), "/sample-report.pdf");
@@ -230,6 +335,7 @@ mod tests {
     // embarquées. Si cette assertion devait sauter, ce serait le signe d'une
     // source de non-déterminisme a documenter (aucune observée ici).
     #[test]
+    #[serial_test::serial(typst)]
     fn build_est_idempotent() {
         let data = report_data_complet();
         let a = build(&data).expect("premier export");
@@ -243,6 +349,7 @@ mod tests {
     // Cas dégradé : un ReportData partiel (partial = true, use_case None) doit
     // produire un PDF valide non vide, sans erreur.
     #[test]
+    #[serial_test::serial(typst)]
     fn build_partiel_renvoie_un_pdf_valide() {
         let data = ReportData::build(
             &config_test(),
@@ -250,6 +357,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData partiel");
         assert!(data.partial, "l'assessment vide doit etre marque partiel");
@@ -272,6 +380,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData partiel")
     }
@@ -298,6 +407,7 @@ mod tests {
     // terminer par le marqueur de fin de fichier %%EOF. Garantit un fichier non
     // tronque (un export coupe en plein milieu n'aurait pas son trailer).
     #[test]
+    #[serial_test::serial(typst)]
     fn build_complet_est_structurellement_complet() {
         let pdf = build(&report_data_complet()).expect("build PDF complet");
         assert!(
@@ -319,6 +429,7 @@ mod tests {
     // de compilation). Si la valeur sort de [8, 12], c'est un vrai defaut de mise
     // en page a remonter, pas a corriger ici.
     #[test]
+    #[serial_test::serial(typst)]
     fn build_complet_fait_huit_a_douze_pages() {
         let pdf = build(&report_data_complet()).expect("build PDF complet");
         let pages = pages_dans_pdf(&pdf);
@@ -331,6 +442,7 @@ mod tests {
     // NOMBRE DE PAGES, cas degrade (AC 2 + AC 14) : meme le PDF partiel doit
     // rester dans la borne 8 a 12 pages.
     #[test]
+    #[serial_test::serial(typst)]
     fn build_partiel_fait_huit_a_douze_pages() {
         let pdf = build(&report_data_partiel()).expect("build PDF partiel");
         let pages = pages_dans_pdf(&pdf);
@@ -344,6 +456,7 @@ mod tests {
     // taille fichier) et plus qu'un plancher de 2 Ko. Un PDF sous le plancher
     // trahirait un document vide ou degenere (en-tete + trailer sans contenu).
     #[test]
+    #[serial_test::serial(typst)]
     fn build_complet_taille_dans_les_bornes() {
         let pdf = build(&report_data_complet()).expect("build PDF complet");
         const PLANCHER: usize = 2 * 1024;
@@ -367,6 +480,7 @@ mod tests {
     // (build_est_idempotent). Une divergence ici signalerait une source de
     // non-determinisme (ordre de map, horodatage) a documenter, pas a masquer.
     #[test]
+    #[serial_test::serial(typst)]
     fn build_deterministe_sur_deux_objets_egaux_independants() {
         let a = report_data_complet();
         let b = report_data_complet();
@@ -392,6 +506,7 @@ mod tests {
     // de comemo se corromprait et certains build echoueraient en "file not found"
     // de facon non deterministe. Ce test doit passer de facon stable.
     #[test]
+    #[serial_test::serial(typst)]
     fn build_concurrent_huit_threads_tous_valides() {
         use std::sync::Arc;
         use std::thread;
@@ -424,5 +539,629 @@ mod tests {
             h.join()
                 .unwrap_or_else(|_| panic!("le thread {i} a panique pendant le build concurrent"));
         }
+    }
+
+    // --- Numero de reference LUNA et confidentialite de l'email (spec 03) -----
+
+    // Extrait tout le texte rendu d'un PDF (toutes pages) via lopdf. Sert aux
+    // tests qui verifient la PRESENCE d'un motif visible (reference) ou son
+    // ABSENCE (email client). On concatene le texte de chaque page : la
+    // reference apparait sur deux pages distinctes (couverture + pied de page).
+    //
+    // NOTE : lopdf::extract_text echoue sur la sortie de typst-pdf
+    // (ToUnicodeCMap(Parse(Error)) dans get_font_encoding) car il ne sait pas
+    // parser les CMaps Identity-H emises par Typst. On contourne en lisant nous
+    // memes la table /ToUnicode (que lopdf expose comme un flux brut, lui, sans
+    // erreur) et en decodant les codes glyphe 2 octets des operandes de texte.
+    // Le decodage est cible sur ce dont les tests ont besoin : la reference et
+    // l'email sont de l'ASCII pur, parfaitement restitue par les blocs bfchar.
+    fn texte_pdf(pdf: &[u8]) -> String {
+        use lopdf::content::Content;
+        use lopdf::Object;
+
+        let doc = lopdf::Document::load_mem(pdf).expect("PDF lisible par lopdf");
+        let pages = doc.get_pages();
+        assert!(!pages.is_empty(), "le PDF doit avoir au moins une page");
+
+        let mut texte = String::new();
+        for (_num, page_id) in pages {
+            // Table de decodage par nom de police de la page : code glyphe (u16)
+            // vers chaine Unicode, derivee du /ToUnicode de chaque police.
+            let fonts = doc
+                .get_page_fonts(page_id)
+                .expect("polices de la page lisibles");
+            let mut cmaps: std::collections::HashMap<
+                Vec<u8>,
+                std::collections::HashMap<u16, String>,
+            > = std::collections::HashMap::new();
+            for (nom, font) in fonts {
+                if let Some(map) = to_unicode_cmap(&doc, font) {
+                    cmaps.insert(nom, map);
+                }
+            }
+
+            let content_data = doc
+                .get_page_content(page_id)
+                .expect("contenu de la page lisible");
+            let content = Content::decode(&content_data).expect("contenu decodable");
+
+            let mut courante: Option<&std::collections::HashMap<u16, String>> = None;
+            for op in &content.operations {
+                match op.operator.as_str() {
+                    "Tf" => {
+                        // Premier operande : nom de la police selectionnee.
+                        courante = op
+                            .operands
+                            .first()
+                            .and_then(|o| o.as_name().ok())
+                            .and_then(|nom| cmaps.get(nom));
+                    }
+                    "Tj" | "TJ" => {
+                        if let Some(map) = courante {
+                            decode_operands(&mut texte, map, &op.operands);
+                        }
+                    }
+                    "ET" => {
+                        if !texte.ends_with('\n') {
+                            texte.push('\n');
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        return texte;
+
+        // Decode les operandes d'un operateur Tj/TJ (chaines et tableaux) en
+        // codes glyphe 2 octets (Identity-H), traduits via la CMap fournie.
+        fn decode_operands(
+            out: &mut String,
+            map: &std::collections::HashMap<u16, String>,
+            operands: &[Object],
+        ) {
+            for operand in operands {
+                match operand {
+                    Object::String(bytes, _) => {
+                        for paire in bytes.chunks_exact(2) {
+                            let code = u16::from_be_bytes([paire[0], paire[1]]);
+                            if let Some(s) = map.get(&code) {
+                                out.push_str(s);
+                            }
+                        }
+                    }
+                    Object::Array(arr) => decode_operands(out, map, arr),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // Suit le /ToUnicode d'un dictionnaire de police et renvoie la table
+    // code glyphe (u16) vers chaine Unicode. `None` si la police n'a pas de
+    // /ToUnicode lisible.
+    fn to_unicode_cmap(
+        doc: &lopdf::Document,
+        font: &lopdf::Dictionary,
+    ) -> Option<std::collections::HashMap<u16, String>> {
+        let to_unicode = font.get(b"ToUnicode").ok()?;
+        let id = to_unicode.as_reference().ok()?;
+        let stream = doc.get_object(id).ok()?.as_stream().ok()?;
+        // get_plain_content gere les deux cas : flux filtre (decompresse) ou flux
+        // brut sans /Filter (cas des CMaps typst-pdf, non compressees).
+        let bytes = stream.get_plain_content().ok()?;
+        Some(parse_bfchar(&bytes))
+    }
+
+    // Parse les blocs beginbfchar/endbfchar et beginbfrange/endbfrange d'un flux
+    // CMap /ToUnicode (texte ASCII), en une table code -> chaine Unicode.
+    //
+    // On ne supporte que les codes et destinations sur 2 octets (UTF-16BE BMP),
+    // ce qui couvre la sortie typst-pdf observee (codespace <0000> <FFFF>,
+    // destinations sur 1 unite UTF-16). Suffisant pour de l'ASCII (reference,
+    // email). Les destinations multi-unites sont ignorees (hors champ des tests).
+    fn parse_bfchar(bytes: &[u8]) -> std::collections::HashMap<u16, String> {
+        let texte = String::from_utf8_lossy(bytes);
+        let mut map = std::collections::HashMap::new();
+
+        // Tous les tokens <....> du flux, dans l'ordre. Les blocs bfchar
+        // alternent <src> <dst>, les blocs bfrange enchainent <lo> <hi> <dst>.
+        // On rejoue l'analyse bloc par bloc pour ne pas melanger les deux formes.
+        let mut reste = texte.as_ref();
+        while let Some(pos) = reste.find("beginbf") {
+            let apres = &reste[pos..];
+            let est_range = apres.starts_with("beginbfrange");
+            let fin_token = if est_range { "endbfrange" } else { "endbfchar" };
+            let Some(fin) = apres.find(fin_token) else {
+                break;
+            };
+            let corps = &apres[..fin];
+            let hexs: Vec<u16> = hex_tokens(corps);
+
+            if est_range {
+                // Triplets <lo> <hi> <dst> : code de lo a hi mappe vers dst, dst+1, ...
+                for triplet in hexs.chunks_exact(3) {
+                    let (lo, hi, dst) = (triplet[0], triplet[1], triplet[2]);
+                    if hi >= lo {
+                        for (i, code) in (lo..=hi).enumerate() {
+                            if let Some(c) = char::from_u32(dst as u32 + i as u32) {
+                                map.insert(code, c.to_string());
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Paires <src> <dst>.
+                for paire in hexs.chunks_exact(2) {
+                    if let Some(c) = char::from_u32(paire[1] as u32) {
+                        map.insert(paire[0], c.to_string());
+                    }
+                }
+            }
+
+            reste = &apres[fin + fin_token.len()..];
+        }
+        map
+    }
+
+    // Extrait les tokens hexadecimaux <....> d'un fragment CMap, tronques aux 16
+    // bits de poids fort (les destinations UTF-16BE et les codes 2 octets tiennent
+    // sur un u16 ; les valeurs hors champ sont ignorees plutot que de paniquer).
+    fn hex_tokens(fragment: &str) -> Vec<u16> {
+        let mut out = Vec::new();
+        let mut reste = fragment;
+        while let Some(debut) = reste.find('<') {
+            let apres = &reste[debut + 1..];
+            let Some(fin) = apres.find('>') else { break };
+            let hex = &apres[..fin];
+            // On ne garde que les 4 premiers chiffres hex (2 octets) : suffisant
+            // pour le BMP, les destinations plus longues sont rares et hors tests.
+            let tronque: String = hex
+                .chars()
+                .filter(|c| c.is_ascii_hexdigit())
+                .take(4)
+                .collect();
+            if !tronque.is_empty() {
+                if let Ok(v) = u16::from_str_radix(&tronque, 16) {
+                    out.push(v);
+                }
+            }
+            reste = &apres[fin + 1..];
+        }
+        out
+    }
+
+    // Concatene toutes les chaines (string objects) du dictionnaire /Info du
+    // PDF (Title, Author, Subject, Keywords, Creator, Producer, ...). Renvoie une
+    // chaine vide si le document n'expose pas de bloc /Info. Sert au test de
+    // non-fuite de l'email dans les metadonnees (AC 27).
+    fn metadonnees_pdf(pdf: &[u8]) -> String {
+        let doc = lopdf::Document::load_mem(pdf).expect("PDF lisible par lopdf");
+        // Le bloc /Info est reference depuis le trailer. Absent -> pas de
+        // metadonnees a inspecter, on renvoie une chaine vide (l'assertion
+        // d'absence reste vraie trivialement).
+        let info_ref = match doc.trailer.get(b"Info") {
+            Ok(obj) => obj,
+            Err(_) => return String::new(),
+        };
+        let info_id = info_ref
+            .as_reference()
+            .expect("/Info doit etre une reference d'objet");
+        let info = doc
+            .get_object(info_id)
+            .and_then(|o| o.as_dict())
+            .expect("/Info doit pointer vers un dictionnaire");
+
+        // On agrege la valeur de chaque entree string du dictionnaire. Les
+        // valeurs PDF sont des octets : on les decode en lossy pour la recherche
+        // de sous-chaine (l'email canary est de l'ASCII pur, insensible au
+        // decodage).
+        let mut buffer = String::new();
+        for (_clef, valeur) in info.iter() {
+            if let Ok(bytes) = valeur.as_str() {
+                buffer.push_str(&String::from_utf8_lossy(bytes));
+                buffer.push('\n');
+            }
+        }
+        buffer
+    }
+
+    // Valide manuellement le format `^LUNA-\d{8}-[A-Z0-9]{6}$` (pas de crate
+    // regex dans le projet). Copie deliberee du helper de reference.rs : on teste
+    // ici le motif tel qu'il ressort du PDF rendu, sans coupler les deux modules.
+    fn respecte_le_format_luna(reference: &str) -> bool {
+        let mut parts = reference.split('-');
+        let prefixe = parts.next();
+        let date = parts.next();
+        let suffixe = parts.next();
+        if prefixe != Some("LUNA") || parts.next().is_some() {
+            return false;
+        }
+        let date_ok = date.is_some_and(|d| d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit()));
+        let suffixe_ok = suffixe.is_some_and(|s| {
+            s.len() == 6
+                && s.bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        });
+        date_ok && suffixe_ok
+    }
+
+    // AC 25 : le numero de reference LUNA doit apparaitre dans le PDF rendu au
+    // moins DEUX fois (couverture + pied de page). On verifie en plus que la
+    // valeur extraite respecte le format `LUNA-\d{8}-[A-Z0-9]{6}` ET que sa
+    // portion deterministe XXXXXX correspond bien a celle calculee par
+    // audit_reference pour le meme assessment.id. La portion date depend de
+    // Utc::now() cote build : on ne la fige donc PAS dans le test, on n'asserte
+    // que sa forme.
+    #[test]
+    #[serial_test::serial(typst)]
+    fn ac25_reference_luna_presente_au_moins_deux_fois_dans_le_pdf() {
+        use crate::report::reference::audit_reference;
+
+        let assessment = assessment_complet();
+        let data = ReportData::build(
+            &config_test(),
+            &assessment,
+            &score_test(),
+            &recs_test(),
+            Some(&dims_test()),
+            crate::i18n::Locale::Fr,
+        )
+        .expect("build ReportData complet");
+
+        // La reference portee par ReportData est la source de verite injectee
+        // dans le template. On la relit pour cibler la recherche dans le texte.
+        let reference = data.reference.clone();
+        assert!(
+            respecte_le_format_luna(&reference),
+            "la reference du ReportData doit respecter le format LUNA, obtenu : {reference}"
+        );
+
+        // La portion deterministe XXXXXX (apres le second tiret) doit coincider
+        // avec ce que audit_reference derive de assessment.id, independamment de
+        // la date. On compare donc les suffixes, pas la reference complete (la
+        // date vient de Utc::now() dans build).
+        let suffixe_attendu = {
+            let r = audit_reference(&assessment.id, chrono::Utc::now());
+            r.as_str()
+                .rsplit('-')
+                .next()
+                .expect("suffixe present")
+                .to_string()
+        };
+        let suffixe_obtenu = reference
+            .rsplit('-')
+            .next()
+            .expect("suffixe present dans la reference du ReportData")
+            .to_string();
+        assert_eq!(
+            suffixe_obtenu, suffixe_attendu,
+            "la portion deterministe de la reference doit deriver de assessment.id"
+        );
+
+        let pdf = build(&data).expect("build PDF complet");
+        let texte = texte_pdf(&pdf);
+
+        // Comptage des occurrences de la reference complete dans le texte rendu.
+        let occurrences = texte.matches(reference.as_str()).count();
+        assert!(
+            occurrences >= 2,
+            "la reference {reference} doit apparaitre au moins 2 fois (couverture + \
+             pied de page), trouvee {occurrences} fois. Texte extrait : {texte}"
+        );
+
+        // Garde-fou complementaire : le motif litteral LUNA- doit lui aussi
+        // apparaitre au moins deux fois (detecte une eventuelle troncature du
+        // prefixe sans la valeur complete).
+        assert!(
+            texte.matches("LUNA-").count() >= 2,
+            "le prefixe LUNA- doit apparaitre au moins 2 fois dans le PDF"
+        );
+    }
+
+    // --- Section "Gap de perception" rendue dans le PDF (spec 03, T-03-10) ------
+
+    // Construit un score de fixture en ne faisant varier QUE le gap de perception.
+    // Le reste (global, dimensions, sous-scores) reste celui de score_test() :
+    // seul gap_perception pilote la zone et la valeur affichee dans la section.
+    fn score_with_gap(gap: f32) -> Score {
+        Score {
+            gap_perception: gap,
+            ..score_test()
+        }
+    }
+
+    // Construit le ReportData complet pour un gap donne (assessment + recos +
+    // medianes de fixture), tel qu'il sera serialise puis compile en PDF.
+    fn report_data_avec_gap(gap: f32) -> ReportData {
+        ReportData::build(
+            &config_test(),
+            &assessment_complet(),
+            &score_with_gap(gap),
+            &recs_test(),
+            Some(&dims_test()),
+            crate::i18n::Locale::Fr,
+        )
+        .expect("build ReportData avec gap")
+    }
+
+    // AC 22 + AC 23 : pour chacune des trois zones (surevaluation +25, coherence 0,
+    // sous-evaluation -25), le PDF rendu doit porter, dans son TEXTE extrait :
+    //   - la valeur du gap avec son signe tel que Typst le typographie (le moins
+    //     d'un nombre negatif est le signe mathematique U+2212, pas le tiret ASCII ;
+    //     le plus est l'ASCII U+002B ; zero n'a pas de signe) ;
+    //   - le libelle exact de la zone effective (zone_overrating / coherence /
+    //     underrating du catalogue FR, cf. locales/fr.toml) ;
+    //   - le paragraphe pedagogique : presence du mot "calcul" et des bornes "+15"
+    //     et "-15" (texte litteral de la methode, donc tirets ASCII).
+    // On prouve ainsi que le bloc atteint reellement le PDF compile, pas seulement
+    // la struct serialisee.
+    #[test]
+    #[serial_test::serial(typst)]
+    fn perception_les_trois_zones_atteignent_le_pdf() {
+        // (gap, valeur signee attendue dans le texte, libelle de zone attendu).
+        // Le moins de -25 est U+2212 (minus sign typographique de Typst).
+        let cas: &[(f32, &str, &str)] = &[
+            (25.0, "+25 points", "surevaluation"),
+            (0.0, "0 points", "coherence"),
+            (-25.0, "\u{2212}25 points", "sous-evaluation"),
+        ];
+
+        for &(gap, valeur_attendue, zone_attendue) in cas {
+            let pdf = build(&report_data_avec_gap(gap)).expect("build PDF");
+            let texte = texte_pdf(&pdf);
+
+            // Le titre de la section est present (la section est bien rendue).
+            assert!(
+                texte.contains("Gap de perception"),
+                "gap {gap} : titre de section absent du PDF"
+            );
+
+            // AC 22 : la valeur signee du gap apparait telle que rendue par Typst.
+            assert!(
+                texte.contains(valeur_attendue),
+                "gap {gap} : valeur signee {valeur_attendue:?} absente du PDF rendu.\n\
+                 Texte extrait : {texte}"
+            );
+
+            // AC 22 : le libelle de la zone effective apparait.
+            assert!(
+                texte.contains(zone_attendue),
+                "gap {gap} : libelle de zone {zone_attendue:?} absent du PDF rendu.\n\
+                 Texte extrait : {texte}"
+            );
+
+            // AC 23 : paragraphe pedagogique present (mot calcul + bornes +/- 15).
+            // Les bornes sont du texte litteral i18n, donc en tirets ASCII.
+            assert!(
+                texte.contains("calcul"),
+                "gap {gap} : le paragraphe pedagogique (mot 'calcul') est absent du PDF"
+            );
+            assert!(
+                texte.contains("+15"),
+                "gap {gap} : la borne +15 du paragraphe pedagogique est absente du PDF"
+            );
+            assert!(
+                texte.contains("-15"),
+                "gap {gap} : la borne -15 du paragraphe pedagogique est absente du PDF"
+            );
+        }
+    }
+
+    // AC 23, garde-fou anti-confusion de zone : le PDF d'un gap donne ne doit PAS
+    // afficher le libelle d'une AUTRE zone. Sans ce controle negatif, un template
+    // qui afficherait les trois libelles passerait le test de presence ci-dessus.
+    // Note : "surevaluation" est sous-chaine d'aucune autre, "sous-evaluation"
+    // contient "evaluation" mais pas "surevaluation" ; on compare donc les trois
+    // libelles entiers.
+    #[test]
+    #[serial_test::serial(typst)]
+    fn perception_zone_effective_exclut_les_autres_libelles() {
+        let pdf = build(&report_data_avec_gap(25.0)).expect("build PDF surevaluation");
+        let texte = texte_pdf(&pdf);
+        assert!(
+            texte.contains("surevaluation"),
+            "zone surevaluation attendue"
+        );
+        assert!(
+            !texte.contains("sous-evaluation"),
+            "le PDF d'une surevaluation ne doit pas afficher 'sous-evaluation'"
+        );
+
+        let pdf = build(&report_data_avec_gap(-25.0)).expect("build PDF sous-evaluation");
+        let texte = texte_pdf(&pdf);
+        assert!(
+            texte.contains("sous-evaluation"),
+            "zone sous-evaluation attendue"
+        );
+        // "surevaluation" n'est pas sous-chaine de "sous-evaluation".
+        assert!(
+            !texte.contains("surevaluation"),
+            "le PDF d'une sous-evaluation ne doit pas afficher 'surevaluation'"
+        );
+    }
+
+    // AC 24 : la section gap de perception cite ses sources academiques, et le PDF
+    // rendu mentionne au moins DEUX des trois sources attendues (libelles exacts
+    // de perception_sources()). On verifie sur la fixture de coherence.
+    #[test]
+    #[serial_test::serial(typst)]
+    fn perception_sources_academiques_dans_le_pdf() {
+        let pdf = build(&report_data_avec_gap(0.0)).expect("build PDF");
+        let texte = texte_pdf(&pdf);
+
+        let attendues = ["Sopra Steria", "METR", "arXiv 2502.15870"];
+        let presentes = attendues.iter().filter(|s| texte.contains(**s)).count();
+        assert!(
+            presentes >= 2,
+            "au moins deux des sources {attendues:?} doivent apparaitre dans le PDF, \
+             trouve {presentes}.\nTexte extrait : {texte}"
+        );
+    }
+
+    // AC 27 : l'email du client ne doit JAMAIS apparaitre dans le PDF, ni dans le
+    // texte rendu (couverture, corps, pied de page), ni dans les metadonnees du
+    // document (/Info : Title, Author, Subject, Keywords, ...). On injecte un
+    // email canary unique et improbable pour eviter tout faux negatif par
+    // collision avec un autre contenu.
+    #[test]
+    #[serial_test::serial(typst)]
+    fn ac27_email_client_absent_du_texte_et_des_metadonnees_du_pdf() {
+        const CANARY: &str = "unique-canary-xyz@example.test";
+
+        let mut assessment = assessment_complet();
+        assessment.email = Some(CANARY.to_string());
+
+        let data = ReportData::build(
+            &config_test(),
+            &assessment,
+            &score_test(),
+            &recs_test(),
+            Some(&dims_test()),
+            crate::i18n::Locale::Fr,
+        )
+        .expect("build ReportData complet");
+
+        let pdf = build(&data).expect("build PDF complet");
+
+        let texte = texte_pdf(&pdf);
+        assert!(
+            !texte.contains(CANARY),
+            "l'email client ne doit pas apparaitre dans le texte du PDF (AC 27)"
+        );
+
+        let metadonnees = metadonnees_pdf(&pdf);
+        assert!(
+            !metadonnees.contains(CANARY),
+            "l'email client ne doit pas apparaitre dans les metadonnees /Info du PDF (AC 27)"
+        );
+
+        // Filet de securite supplementaire : meme une fuite hors texte/metadonnees
+        // (commentaire PDF, flux non rendu) serait captee en scannant les octets
+        // bruts. L'email canary est de l'ASCII, donc detectable tel quel dans le
+        // buffer si jamais il y figurait en clair.
+        assert!(
+            !pdf.windows(CANARY.len()).any(|w| w == CANARY.as_bytes()),
+            "l'email client ne doit apparaitre nulle part dans les octets du PDF (AC 27)"
+        );
+    }
+
+    // --- Section CTA "Prochaines etapes avec Lunatech" (spec 03, T-03-18, AC 28) ---
+
+    // AC 28 : la section CTA doit reellement atteindre le PDF compile. On rend un
+    // PDF complet, on extrait le texte et on verifie la presence de tous les
+    // elements porteurs de la section : le titre (valeur exacte du catalogue FR
+    // [cta].title), les libelles des trois modalites, l'email de contact
+    // (config.lunatech_contact_email, ai-audit@lunatech.com par defaut), la
+    // mention legale "offert et sans engagement", et le prefixe de reference
+    // LUNA-. On lit les valeurs exactes depuis le catalogue plutot que de les
+    // coder en dur, pour rester aligne avec locales/fr.toml.
+    //
+    // Canary de sobriete (AC 28, rapport sobre, pas de discours commercial) :
+    // aucun superlatif marketing dans le texte rendu de tout le PDF.
+    #[test]
+    #[serial_test::serial(typst)]
+    fn ac28_section_cta_atteint_le_pdf_avec_contact_et_sans_superlatif() {
+        let config = config_test();
+        let data = report_data_complet();
+        let texte = texte_pdf(&build(&data).expect("build PDF complet"));
+
+        let cta = &crate::i18n::Catalog::global()
+            .get(crate::i18n::Locale::Fr)
+            .cta;
+
+        // Titre de la section (valeur exacte du catalogue FR).
+        assert!(
+            texte.contains(&cta.title),
+            "le titre de la section CTA {:?} doit apparaitre dans le PDF.\nTexte extrait : {texte}",
+            cta.title
+        );
+
+        // Libelles des trois modalites d'accompagnement.
+        for label in [
+            &cta.modality1_label,
+            &cta.modality2_label,
+            &cta.modality3_label,
+        ] {
+            assert!(
+                texte.contains(label),
+                "le libelle de modalite {label:?} doit apparaitre dans le PDF"
+            );
+        }
+
+        // Email de contact Lunatech, injecte depuis la config (jamais l'email du
+        // client). Defaut ai-audit@lunatech.com en config de test.
+        assert_eq!(
+            config.lunatech_contact_email, "ai-audit@lunatech.com",
+            "pre-condition : l'email de contact de test est celui par defaut"
+        );
+        assert!(
+            texte.contains(&config.lunatech_contact_email),
+            "l'email de contact {:?} doit apparaitre dans le PDF (AC 28)",
+            config.lunatech_contact_email
+        );
+
+        // Mention legale "offert et sans engagement" (valeur exacte du catalogue).
+        assert!(
+            texte.contains(&cta.legal_note),
+            "la mention legale {:?} doit apparaitre dans le PDF",
+            cta.legal_note
+        );
+        // Garde explicite sur la formulation attendue par la spec.
+        assert!(
+            texte.contains("offert et sans engagement"),
+            "la mention 'offert et sans engagement' doit apparaitre litteralement"
+        );
+
+        // Numero de reference present dans la section (rappel LUNA-).
+        assert!(
+            texte.contains("LUNA-"),
+            "la reference LUNA- doit apparaitre dans le PDF (rappel CTA)"
+        );
+
+        // Canary de sobriete : aucun superlatif commercial dans tout le PDF.
+        // On compare en minuscules pour attraper les variantes de casse.
+        let texte_min = texte.to_lowercase();
+        for superlatif in ["exceptionnel", "incontournable", "leader", "revolutionnaire"] {
+            assert!(
+                !texte_min.contains(superlatif),
+                "superlatif commercial interdit dans le PDF : {superlatif:?}"
+            );
+        }
+    }
+
+    // --- T-03-26 (b) : canary em dash / en dash / emoji sur le PDF FR rendu ----
+
+    // Indique si un caractere est un emoji a interdire dans la sortie utilisateur.
+    // Plages couvertes (cf. T-03-26) : symboles supplementaires et pictogrammes
+    // U+1F300..=U+1FAFF, et symboles divers / dingbats U+2600..=U+27BF. Le signe
+    // moins typographique U+2212 (rendu par Typst pour les nombres negatifs) n'est
+    // PAS un emoji et n'est PAS dans ces plages : il reste autorise.
+    fn est_emoji(c: char) -> bool {
+        let u = c as u32;
+        (0x1_F300..=0x1_FAFF).contains(&u) || (0x2600..=0x27BF).contains(&u)
+    }
+
+    // T-03-26 (b) : le PDF FR rendu ne doit contenir AUCUN em dash (U+2014), en
+    // dash (U+2013) ni emoji. Le signe moins typographique U+2212, lui, reste
+    // autorise (Typst l'emet pour les nombres negatifs, ex le gap -25). On rend un
+    // PDF complet, on extrait le texte via l'extracteur /ToUnicode et on scanne.
+    #[test]
+    #[serial_test::serial(typst)]
+    fn t0326_pdf_fr_sans_em_dash_en_dash_ni_emoji() {
+        let texte = texte_pdf(&build(&report_data_complet()).expect("build PDF complet"));
+
+        assert!(
+            !texte.contains('\u{2014}'),
+            "em dash (U+2014) interdit dans le PDF rendu"
+        );
+        assert!(
+            !texte.contains('\u{2013}'),
+            "en dash (U+2013) interdit dans le PDF rendu"
+        );
+        let emoji: Vec<char> = texte.chars().filter(|c| est_emoji(*c)).collect();
+        assert!(
+            emoji.is_empty(),
+            "emoji(s) interdit(s) dans le PDF rendu : {emoji:?}"
+        );
     }
 }

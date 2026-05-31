@@ -7,7 +7,7 @@
 #import "/components.typ": *
 
 #let methodology(data, brand) = {
-  section-title("Methodologie et sources")
+  section-title(data.strings.report.section_methodology)
 
   text(
     size: size-body,
@@ -17,7 +17,7 @@
 
   v(12pt)
 
-  subsection-title("References")
+  subsection-title(data.strings.report.section_methodology_references)
 
   for src in data.methodology {
     block(

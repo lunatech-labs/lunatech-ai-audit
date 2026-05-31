@@ -101,6 +101,10 @@ pub const REPORT_TEMPLATE_SOURCES: &[(&str, &str)] = &[
         include_str!("../../templates/report/sections/score.typ"),
     ),
     (
+        "/sections/perception.typ",
+        include_str!("../../templates/report/sections/perception.typ"),
+    ),
+    (
         "/sections/dimensions.typ",
         include_str!("../../templates/report/sections/dimensions.typ"),
     ),
@@ -111,6 +115,10 @@ pub const REPORT_TEMPLATE_SOURCES: &[(&str, &str)] = &[
     (
         "/sections/action_plan.typ",
         include_str!("../../templates/report/sections/action_plan.typ"),
+    ),
+    (
+        "/sections/cta.typ",
+        include_str!("../../templates/report/sections/cta.typ"),
     ),
     (
         "/sections/data_provenance.typ",
@@ -667,24 +675,7 @@ mod tests {
     }
 
     fn config_test() -> AppConfig {
-        AppConfig {
-            binding_address: "0.0.0.0:3000".parse().expect("adresse de test valide"),
-            database_url: "sqlite::memory:".into(),
-            insee_api_base: String::new(),
-            insee_api_key: None,
-            recherche_entreprises_base: String::new(),
-            annuaire_entreprises_base: String::new(),
-            france_travail_base: String::new(),
-            france_travail_auth_base: String::new(),
-            france_travail_client_id: None,
-            france_travail_client_secret: None,
-            bodacc_base: String::new(),
-            github_api_base: String::new(),
-            github_token: None,
-            company_name: "Lunatech".into(),
-            company_primary_color: "#0B5FFF".into(),
-            company_secondary_color: "#FFD43B".into(),
-        }
+        AppConfig::for_tests()
     }
 
     fn dims_test() -> DimensionScores {
@@ -751,6 +742,11 @@ mod tests {
             enrichment: serde_json::json!({}),
             email: None,
             consent_recontact: false,
+            created_at: None,
+            completed_at: None,
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
         }
     }
 
@@ -765,11 +761,19 @@ mod tests {
             enrichment: serde_json::json!({}),
             email: None,
             consent_recontact: false,
+            created_at: None,
+            completed_at: None,
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
         }
     }
 
     fn json_de(data: &ReportData) -> String {
-        serde_json::to_string(data).expect("serialisation JSON du ReportData")
+        // Meme payload que la production (report::pdf::build) : on greffe le nœud
+        // `strings` (catalogue de data.locale) que les templates lisent via
+        // data.strings.*. Serialiser le seul ReportData ne suffirait plus.
+        crate::report::pdf::report_payload_json(data).expect("serialisation du payload du rapport")
     }
 
     fn diagnostics(diags: &[typst::diag::SourceDiagnostic]) -> String {
@@ -799,6 +803,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&medians),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData complet");
 
@@ -871,6 +876,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData complet");
 
@@ -898,6 +904,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData partiel");
         assert!(data.partial, "l'assessment vide doit etre marque partiel");
@@ -1049,6 +1056,7 @@ mod tests {
             &score,
             &recs_riches(),
             Some(&medians),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData riche");
         assert!(
@@ -1083,6 +1091,7 @@ mod tests {
             &score_test(),
             &recs_vides,
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData minimal");
         assert!(data.partial, "l'assessment vide doit etre marque partiel");
@@ -1108,6 +1117,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData complet");
 
@@ -1192,6 +1202,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData complet");
 
@@ -1214,6 +1225,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build complet");
         let partiel = ReportData::build(
@@ -1222,6 +1234,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build partiel");
 
@@ -1255,7 +1268,7 @@ mod tests {
     // donc evalue a la compilation des tests).
     #[test]
     fn templates_report_sans_em_dash() {
-        let sources: [(&str, &str); 9] = [
+        let sources: [(&str, &str); 11] = [
             (
                 "report.typ",
                 include_str!("../../templates/report/report.typ"),
@@ -1273,6 +1286,10 @@ mod tests {
                 include_str!("../../templates/report/sections/score.typ"),
             ),
             (
+                "sections/perception.typ",
+                include_str!("../../templates/report/sections/perception.typ"),
+            ),
+            (
                 "sections/dimensions.typ",
                 include_str!("../../templates/report/sections/dimensions.typ"),
             ),
@@ -1283,6 +1300,10 @@ mod tests {
             (
                 "sections/action_plan.typ",
                 include_str!("../../templates/report/sections/action_plan.typ"),
+            ),
+            (
+                "sections/cta.typ",
+                include_str!("../../templates/report/sections/cta.typ"),
             ),
             (
                 "sections/data_provenance.typ",
@@ -1334,6 +1355,11 @@ mod tests {
             }),
             email: None,
             consent_recontact: false,
+            created_at: None,
+            completed_at: None,
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
         }
     }
 
@@ -1352,6 +1378,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData enrichi");
 
@@ -1410,6 +1437,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData enrichment vide");
 
@@ -1471,6 +1499,7 @@ mod tests {
             &score_test(),
             &recs_riches(),
             Some(&dims_moyennes()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData enrichi riche");
 
@@ -1503,6 +1532,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData adresse accentuee");
 
@@ -1577,6 +1607,11 @@ mod tests {
             }),
             email: None,
             consent_recontact: false,
+            created_at: None,
+            completed_at: None,
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
         }
     }
 
@@ -1598,6 +1633,11 @@ mod tests {
             }),
             email: None,
             consent_recontact: false,
+            created_at: None,
+            completed_at: None,
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
         }
     }
 
@@ -1614,6 +1654,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData provenance matched");
 
@@ -1663,6 +1704,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData provenance trois etats");
 
@@ -1715,6 +1757,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData enrichment vide");
 
@@ -1777,6 +1820,7 @@ mod tests {
             &score_test(),
             &recs_riches(),
             Some(&dims_moyennes()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData riche provenance + couverture");
 

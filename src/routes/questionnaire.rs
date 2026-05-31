@@ -286,12 +286,63 @@ pub async fn submit_step(
         .execute(&state.db)
         .await?;
 
+    // Etape finale : on finalise l'audit (pose completed_at une seule fois) puis
+    // on declenche l'envoi du lien de rapport en arriere-plan (fire and forget).
+    if n == 3 {
+        finalize_audit(&state, &id).await?;
+    }
+
     let next = match n {
         1 | 2 => format!("/audit/{}/step/{}", id, n + 1),
         3 => format!("/audit/{}/result", id),
         _ => return Err(AppError::NotFound),
     };
     Ok(Redirect::to(&next))
+}
+
+/// Finalise l'audit a la derniere etape : pose `completed_at` et declenche
+/// l'envoi du lien de rapport en arriere-plan (spec 03, T-03-24, AC 21).
+///
+/// `completed_at` est ecrit en ISO 8601 (RFC 3339) une seule fois, via un
+/// `UPDATE ... WHERE completed_at IS NULL` : un re-POST de l'etape finale ne
+/// l'ecrase pas, ce qui preserve l'idempotence du numero de reference LUNA et de
+/// la date d'audit imprimee dans l'email comme dans un telechargement ulterieur.
+///
+/// L'envoi de l'email est `tokio::spawn`e (fire and forget) : un echec est trace
+/// en `error!` sans jamais interrompre la reponse utilisateur (graceful
+/// degradation). Le telechargement direct du PDF reste possible quoi qu'il
+/// arrive.
+async fn finalize_audit(state: &AppState, id: &str) -> AppResult<()> {
+    // Idempotence : on ne (re)pose completed_at que s'il est encore NULL.
+    let result =
+        sqlx::query("UPDATE assessment SET completed_at = ? WHERE id = ? AND completed_at IS NULL")
+            .bind(chrono::Utc::now().to_rfc3339())
+            .bind(id)
+            .execute(&state.db)
+            .await?;
+
+    // On n'envoie l'email QUE si CET appel a reellement finalise l'audit (une
+    // ligne affectee). Un re-POST de l'etape finale (completed_at deja pose)
+    // n'affecte aucune ligne : pas de doublon d'email, et pas de course de
+    // generation de token entre deux finalisations concurrentes (MIN-03).
+    if result.rows_affected() == 0 {
+        return Ok(());
+    }
+
+    // Envoi fire and forget : on clone l'etat (AppState: Clone) et l'id dans une
+    // tache 'static. L'erreur est tracee, jamais propagee a la reponse (AC 21).
+    let state_clone = state.clone();
+    let id_owned = id.to_string();
+    tokio::spawn(async move {
+        // Email en FR tant que le rapport est epingle FR (charpente EN prete).
+        if let Err(error) =
+            crate::email::send_report_link(&state_clone, &id_owned, crate::i18n::Locale::Fr).await
+        {
+            tracing::error!(audit_id = %id_owned, %error, "echec de l'envoi du lien de rapport");
+        }
+    });
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -526,6 +577,11 @@ mod tests {
             enrichment,
             email: None,
             consent_recontact: false,
+            created_at: None,
+            completed_at: None,
+            report_token: None,
+            report_token_expires_at: None,
+            report_token_locale: None,
         }
     }
 
@@ -744,6 +800,174 @@ mod tests {
                 bucket
             );
         }
+    }
+
+    // --- T-03-24 : finalisation de l'audit (completed_at + idempotence) ---
+
+    /// AppState de test avec une SQLite en memoire (une seule connexion) et un
+    /// StubProvider email, suffisant pour exercer finalize_audit.
+    async fn state_finalize() -> AppState {
+        use std::sync::Arc;
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("ouverture SQLite memoire");
+        sqlx::query(
+            "CREATE TABLE assessment (\
+                 id TEXT PRIMARY KEY, siren TEXT NOT NULL, company_name TEXT NOT NULL, \
+                 naf_code TEXT, size_bucket TEXT, created_at TEXT, answers TEXT, \
+                 enrichment TEXT, email TEXT, consent_recontact INTEGER, completed_at TEXT, \
+                 report_token TEXT, report_token_expires_at TEXT, report_token_locale TEXT)",
+        )
+        .execute(&db)
+        .await
+        .expect("creation table assessment");
+        sqlx::query(
+            "INSERT INTO assessment (id, siren, company_name, answers, enrichment, email, consent_recontact, created_at, completed_at) \
+             VALUES ('fin-1', '123456789', 'Acme', '{}', '{}', NULL, 0, datetime('now'), NULL)",
+        )
+        .execute(&db)
+        .await
+        .expect("insertion audit");
+        AppState {
+            config: crate::config::AppConfig::for_tests(),
+            db,
+            http: reqwest::Client::new(),
+            token_cache: Arc::new(tokio::sync::RwLock::new(None)),
+            email: Arc::new(crate::email::StubProvider::new()),
+        }
+    }
+
+    async fn completed_at(state: &AppState) -> Option<String> {
+        let row: (Option<String>,) =
+            sqlx::query_as("SELECT completed_at FROM assessment WHERE id = 'fin-1'")
+                .fetch_one(&state.db)
+                .await
+                .expect("lecture completed_at");
+        row.0
+    }
+
+    // --- T-03-24 / AC 21 : graceful degradation sur echec d'envoi email -------
+
+    /// Provider email qui echoue systematiquement, pour exercer la degradation
+    /// gracieuse (AC 21) : tout envoi renvoie une `AppError::EmailSend`.
+    #[derive(Clone, Default)]
+    struct FailingProvider;
+
+    #[axum::async_trait]
+    impl crate::email::EmailProvider for FailingProvider {
+        async fn send(&self, _msg: &crate::email::OutgoingEmail) -> AppResult<()> {
+            Err(AppError::EmailSend("provider de test en echec".to_string()))
+        }
+    }
+
+    /// `AppState` de test base sur la meme SQLite memoire que `state_finalize`,
+    /// mais cable sur un provider email donne (ici `FailingProvider`). L'audit
+    /// insere porte une adresse email, condition pour que `send_report_link`
+    /// tente reellement un envoi (et donc echoue avec le provider en echec).
+    async fn state_finalize_avec_provider(
+        provider: std::sync::Arc<dyn crate::email::EmailProvider>,
+    ) -> AppState {
+        let base = state_finalize().await;
+        // L'audit doit porter une adresse pour que l'envoi soit tente.
+        sqlx::query("UPDATE assessment SET email = 'client@example.test' WHERE id = 'fin-1'")
+            .execute(&base.db)
+            .await
+            .expect("ajout email sur l'audit");
+        AppState {
+            email: provider,
+            ..base
+        }
+    }
+
+    // AC 21 : meme si l'envoi du lien echoue cote provider, send_report_link doit
+    // remonter une AppError::EmailSend PROPRE (pas une panique), de sorte que la
+    // tache fire and forget de finalize_audit puisse la tracer sans casser le
+    // parcours. On verifie ici le contrat de l'etape atteignable directement.
+    #[tokio::test]
+    async fn send_report_link_remonte_une_erreur_propre_si_le_provider_echoue() {
+        let state = state_finalize_avec_provider(std::sync::Arc::new(FailingProvider)).await;
+
+        let resultat =
+            crate::email::send_report_link(&state, "fin-1", crate::i18n::Locale::Fr).await;
+
+        match resultat {
+            Err(AppError::EmailSend(_)) => {}
+            autre => panic!("EmailSend attendue sur provider en echec, obtenu {autre:?}"),
+        }
+    }
+
+    // AC 21 : finalize_audit ne doit JAMAIS echouer a cause de l'envoi email.
+    // L'envoi est fire and forget (tokio::spawn) : meme avec un provider qui
+    // echoue systematiquement, finalize_audit retourne Ok ET pose completed_at.
+    // Le parcours utilisateur n'est pas interrompu (graceful degradation).
+    #[tokio::test]
+    async fn finalize_audit_reste_ok_si_le_provider_email_echoue() {
+        let state = state_finalize_avec_provider(std::sync::Arc::new(FailingProvider)).await;
+        assert!(
+            completed_at(&state).await.is_none(),
+            "completed_at nul au depart"
+        );
+
+        // La finalisation doit reussir independamment de l'echec d'envoi.
+        finalize_audit(&state, "fin-1")
+            .await
+            .expect("finalize_audit doit rester Ok malgre l'echec d'envoi (AC 21)");
+
+        // completed_at est bien pose : le parcours est mene a son terme.
+        let posed = completed_at(&state)
+            .await
+            .expect("completed_at doit etre pose meme si l'email echoue");
+        assert!(
+            chrono::DateTime::parse_from_rfc3339(&posed).is_ok(),
+            "completed_at doit etre une date RFC 3339, obtenu {posed:?}"
+        );
+
+        // La tache d'envoi est spawnee (fire and forget) : on lui laisse une
+        // occasion de s'executer pour que l'echec soit reellement declenche,
+        // sans dependre d'un delai (yield cooperatif, pas de sleep).
+        tokio::task::yield_now().await;
+    }
+
+    #[tokio::test]
+    async fn finalize_audit_pose_completed_at() {
+        let state = state_finalize().await;
+        assert!(
+            completed_at(&state).await.is_none(),
+            "completed_at nul au depart"
+        );
+
+        finalize_audit(&state, "fin-1").await.expect("finalisation");
+
+        let posed = completed_at(&state).await.expect("completed_at pose");
+        // ISO 8601 (RFC 3339) : on doit pouvoir le reparser sans perte.
+        assert!(
+            chrono::DateTime::parse_from_rfc3339(&posed).is_ok(),
+            "completed_at doit etre une date RFC 3339, obtenu {posed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn finalize_audit_est_idempotent_sur_completed_at() {
+        let state = state_finalize().await;
+        finalize_audit(&state, "fin-1")
+            .await
+            .expect("1ere finalisation");
+        let premier = completed_at(&state).await.expect("completed_at pose");
+
+        // Deuxieme appel : ne doit PAS ecraser la date (WHERE completed_at IS NULL).
+        finalize_audit(&state, "fin-1")
+            .await
+            .expect("2eme finalisation");
+        let second = completed_at(&state)
+            .await
+            .expect("completed_at toujours pose");
+
+        assert_eq!(
+            premier, second,
+            "completed_at ne doit jamais etre ecrase (idempotence de la reference)"
+        );
     }
 
     // --- Pont parse_answers -> scoring (le coeur du bug, de bout en bout) ---
