@@ -6,6 +6,7 @@
 //! - Persiste l'audit en SQLite et redirige vers /audit/:id/step/1.
 
 use crate::enrichment;
+use crate::models::Company;
 use crate::{
     error::{AppError, AppResult},
     AppState,
@@ -32,11 +33,25 @@ pub async fn start_audit(
         ));
     }
 
-    // 1. Identifier l'entreprise
+    // 1. Identifier l'entreprise.
     let company =
         enrichment::recherche_entreprises::find(&state.http, &state.config, query).await?;
 
-    // 2. Lancer en parallèle les enrichissements (graceful degradation : on continue si une source échoue).
+    // 2. Enrichir et persister, puis rediriger vers le questionnaire.
+    let id = create_audit(&state, company).await?;
+    Ok(Redirect::to(&format!("/audit/{}/step/1", id)))
+}
+
+/// Enrichit une entreprise déjà identifiée et persiste l'audit, renvoyant son id.
+///
+/// Lance en parallèle les appels d'enrichissement (INSEE, France Travail, GitHub,
+/// BODACC, scraping) en dégradation gracieuse (on continue si une source échoue,
+/// `null` dans le blob), puis insère la ligne `assessment`. Extraite de
+/// `start_audit` pour être réutilisée par tous les chemins d'identification
+/// (SIREN/SIRET direct, entité choisie, établissement choisi) sans dupliquer la
+/// logique et sans changer le comportement du chemin existant.
+async fn create_audit(state: &AppState, company: Company) -> AppResult<Uuid> {
+    // Enrichissements en parallèle (graceful degradation : on continue si une source échoue).
     let (sirene, france_travail, github, bodacc, website) = tokio::join!(
         enrichment::insee_sirene::lookup(&state.http, &state.config, &company.siren),
         enrichment::france_travail::offers_for(
@@ -51,7 +66,6 @@ pub async fn start_audit(
         enrichment::website_scraper::scrape(&state.http, company.website.as_deref()),
     );
 
-    // 3. Persister l'audit
     let id = Uuid::new_v4();
     let enrichment_blob = serde_json::json!({
         "company": company,
@@ -75,5 +89,5 @@ pub async fn start_audit(
     .execute(&state.db)
     .await?;
 
-    Ok(Redirect::to(&format!("/audit/{}/step/1", id)))
+    Ok(id)
 }

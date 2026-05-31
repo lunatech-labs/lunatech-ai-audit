@@ -93,6 +93,7 @@ Ordre exécutable, dépendances en premier. Chaque tâche est atomique (moins de
 **Dépend de** : T-12-03
 **Critère d'acceptation** : `cargo test` vert, les tests existants de `start_audit` (chemin SIREN) passent sans modification de comportement (AC 13).
 **Effort estimé** : ~30 min
+- [x] Réalisée
 
 ---
 
