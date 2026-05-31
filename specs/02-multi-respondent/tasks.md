@@ -155,7 +155,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Tests unitaires : trois 80 => std_dev 0 ; 60/80/100 => std_dev calculé à la main ; Decideur 90 / terrain 50 => cette dimension en tête des frictions ; n<=3 => `low_sample_warning` true. Couvre AC #8 et le risque qualité.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -167,7 +167,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test unitaire : extraction de 3 à 6 citations, association au rôle. Property-test : un email injecté dans un champ libre n'apparaît pas dans le verbatim publié.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -203,7 +203,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test unitaire : `heatmap_svg` sur une matrice fixture produit un SVG valide contenant les 6 libellés de dimension et 4 libellés de profil. Le SVG contient le fond papier `#F4EEE4` et au moins une teinte de bordeaux pour l'intensité, et ne contient aucune couleur de l'ancien thème (pas de `#C9A961`, pas de fond encre `#0E0F13`). Couvre une partie d'AC #8.
 **Effort estimé** : ~45 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

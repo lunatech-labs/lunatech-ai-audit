@@ -15,13 +15,17 @@
 
 pub mod antiabuse;
 pub mod campaign;
+pub mod consensus;
 pub mod invitation;
 pub mod purge;
 pub mod questionnaire;
 pub mod response;
 pub mod trigger;
+pub mod verbatim;
 
 pub use campaign::{Campaign, CampaignState};
+pub use consensus::{compute_consensus, ConsensusScores, DimensionConsensus, Friction};
 pub use invitation::{Invitation, Role};
 pub use questionnaire::{InviteeQuestion, QuestionKind, INVITEE_QUESTIONS};
 pub use response::ExtendedResponse;
+pub use verbatim::{extract_verbatims, Verbatim};

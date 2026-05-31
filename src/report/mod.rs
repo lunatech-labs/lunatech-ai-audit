@@ -3,6 +3,7 @@
 pub mod canary;
 pub mod charts;
 pub mod data;
+pub mod extended_charts;
 pub mod filename;
 pub mod fonts;
 pub mod pdf;

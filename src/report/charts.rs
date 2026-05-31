@@ -54,6 +54,14 @@ impl<'a> DimensionLabels<'a> {
             ],
         }
     }
+
+    /// Les 6 libellés dans l'ordre canonique Cisco (Stratégie ... Culture).
+    ///
+    /// Expose le tableau interne pour les graphiques tiers qui partagent l'ordre
+    /// canonique des dimensions (ex. la carte de chaleur de `extended_charts`).
+    pub fn ordered(&self) -> [&'a str; 6] {
+        self.ordered
+    }
 }
 
 // Le PDF utilise desormais ChartTheme::light_paper() par defaut (theme ivoire
