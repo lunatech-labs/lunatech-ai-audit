@@ -130,8 +130,7 @@ fn to_entity_choice(result: &ApiResult, locale: Locale) -> EntityChoice {
         is_active: result
             .etat_administratif
             .as_deref()
-            .map(|e| e == "A")
-            .unwrap_or(true),
+            .is_none_or(|e| e == "A"),
     }
 }
 
