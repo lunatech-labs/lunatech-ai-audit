@@ -64,6 +64,42 @@ interpret_overrating = "Votre auto-evaluation depasse les signaux objectifs de p
 interpret_coherence = "Votre auto-evaluation et les signaux objectifs sont alignes a moins de 15 points pres. Cette coherence est un bon point d'appui pour prioriser les actions."
 interpret_underrating = "Votre auto-evaluation est en retrait de plus de 15 points par rapport aux signaux objectifs. Vous disposez probablement d'atouts sous-estimes sur lesquels capitaliser."
 
+# Paragraphe explicatif d'une dimension (src/report/data.rs), aligne au
+# caractere pres sur le texte FR actuel. {label} = nom de la dimension,
+# {median} = mediane sectorielle. Les suffixes median_* sont concatenes apres la
+# phrase de base avec une espace.
+[report.dimension_paragraph]
+low = "La dimension {label} est en retrait. Elle constitue un point d'attention prioritaire pour progresser sur votre maturité AI."
+medium = "La dimension {label} est a un niveau intermédiaire. Des marges de progression existent pour la consolider durablement."
+high = "La dimension {label} est un point fort. Elle soutient solidement votre démarche AI et peut servir de levier."
+median_above = "Vous vous situez au-dessus de la médiane sectorielle ({median} sur 100)."
+median_below = "Vous vous situez en dessous de la médiane sectorielle ({median} sur 100)."
+median_in = "Vous vous situez dans la médiane sectorielle ({median} sur 100)."
+
+# Resume executif (src/report/data.rs). {label} = dimension, {score} = score sur
+# 100, {action} = titre de la premiere reco a 30 jours.
+[report.summary]
+strength = "Votre point fort est la dimension {label} (score {score} sur 100)."
+strength_pending = "Votre point fort sera identifié une fois l'audit complété."
+gap = "Votre principal écart concerne la dimension {label} (score {score} sur 100)."
+gap_pending = "Votre principal écart sera identifié une fois l'audit complété."
+action = "Action prioritaire a 30 jours : {action}."
+action_pending = "Action prioritaire : complétez votre audit pour débloquer le plan d'action."
+
+# Bloc cas d'usage (src/report/data.rs).
+[report.use_case]
+default_description = "Cas d'usage non précisé."
+
+# Conditions generiques d'un cas d'usage livrable (src/report/data.rs).
+[report.defaults]
+action1 = "Sécuriser un sponsor exécutif et un budget dédié."
+action2 = "Garantir l'accès a des données de qualité suffisante."
+action3 = "Définir une métrique de succès business mesurable."
+
+# Mention de pied de page, concatenee apres le nom de societe.
+[report.branding]
+footer_suffix = " - Audit AI-Readiness. Document confidentiel."
+
 [email]
 subject = "Votre rapport AI Readiness {reference}"
 greeting = "Bonjour,"

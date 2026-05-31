@@ -244,13 +244,13 @@ impl ReportData {
         let radar = radar_svg(&score.by_dimension, &theme, &labels)?;
         let comparison = comparison_bars_svg(&score.by_dimension, medians, &theme, &labels)?;
 
-        let dimensions = build_dimensions(&score.by_dimension, medians);
+        let dimensions = build_dimensions(&score.by_dimension, medians, locale);
         let score_block = build_score_block(score, locale);
 
         // Bloc gap de perception (spec 03, AC 22 a 24), lu dans la locale propagee.
         let perception = crate::report::perception::build_perception_block(score, strings);
-        let summary = build_summary(&dimensions, medians, recs);
-        let use_case = build_use_case(assessment, score);
+        let summary = build_summary(&dimensions, medians, recs, locale);
+        let use_case = build_use_case(assessment, score, locale);
         let partial = is_partial(assessment);
 
         // Date d'audit stable (spec 03, AC 25/26) : finalisation si connue, sinon
@@ -292,8 +292,8 @@ impl ReportData {
             primary_color: config.company_primary_color.clone(),
             secondary_color: config.company_secondary_color.clone(),
             footer: format!(
-                "{} - Audit AI-Readiness. Document confidentiel.",
-                config.company_name
+                "{}{}",
+                config.company_name, strings.report.branding.footer_suffix
             ),
         };
 
@@ -324,13 +324,21 @@ fn to_u8(value: f32) -> u8 {
     value.round().clamp(0.0, 100.0) as u8
 }
 
+/// Interpole un placeholder `{name}` du catalogue par sa valeur. Le motif est
+/// remplace tel quel ; absent du gabarit, le remplacement est sans effet.
+fn interp(template: &str, name: &str, value: &str) -> String {
+    template.replace(&format!("{{{name}}}"), value)
+}
+
 /// Construit les 6 blocs de dimension dans l'ordre canonique.
 fn build_dimensions(
     scores: &DimensionScores,
     medians: Option<&DimensionScores>,
+    locale: Locale,
 ) -> Vec<DimensionBlock> {
     let client = ordered(scores);
     let median = medians.map(ordered);
+    let dim_strings = &Catalog::global().get(locale).report.dimensions;
 
     DIMENSION_LABELS
         .iter()
@@ -338,12 +346,16 @@ fn build_dimensions(
         .map(|(i, (key, label))| {
             let value = to_u8(client[i]);
             let median_value = median.map(|m| to_u8(m[i]));
+            // `label_fr` reste le libelle FR canonique (consomme tel quel par le
+            // template et verrouille par les tests). Le nom interpole dans la
+            // prose suit la locale du rendu.
+            let localized_label = localized_dimension_label(dim_strings, key);
             DimensionBlock {
                 key,
                 label_fr: (*label).to_string(),
                 score: value,
                 median: median_value,
-                paragraph: dimension_paragraph(label, value, median_value),
+                paragraph: dimension_paragraph(localized_label, value, median_value, locale),
             }
         })
         .collect()
@@ -361,31 +373,42 @@ fn ordered(scores: &DimensionScores) -> [f32; 6] {
     ]
 }
 
-/// Paragraphe FR expliquant le score d'une dimension, par paliers (faible < 40,
-/// moyen 40-69, fort >= 70). Sans em dash.
-fn dimension_paragraph(label: &str, score: u8, median: Option<u8>) -> String {
-    let base = if score < 40 {
-        format!(
-            "La dimension {label} est en retrait. Elle constitue un point d'attention prioritaire pour progresser sur votre maturité AI."
-        )
+/// Renvoie le libelle d'une dimension dans la locale du catalogue, par clé
+/// canonique. La clé provient de [`DIMENSION_LABELS`], donc le `_` est inatteignable.
+fn localized_dimension_label<'a>(dims: &'a crate::i18n::DimensionStrings, key: &str) -> &'a str {
+    match key {
+        "strategy" => &dims.strategy,
+        "data" => &dims.data,
+        "infrastructure" => &dims.infrastructure,
+        "talent" => &dims.talent,
+        "governance" => &dims.governance,
+        _ => &dims.culture,
+    }
+}
+
+/// Paragraphe expliquant le score d'une dimension, par paliers (faible < 40,
+/// moyen 40-69, fort >= 70), dans la locale donnée. Chaines tirees du catalogue.
+/// Sans em dash.
+fn dimension_paragraph(label: &str, score: u8, median: Option<u8>, locale: Locale) -> String {
+    let p = &Catalog::global().get(locale).report.dimension_paragraph;
+    let template = if score < 40 {
+        &p.low
     } else if score < 70 {
-        format!(
-            "La dimension {label} est a un niveau intermédiaire. Des marges de progression existent pour la consolider durablement."
-        )
+        &p.medium
     } else {
-        format!(
-            "La dimension {label} est un point fort. Elle soutient solidement votre démarche AI et peut servir de levier."
-        )
+        &p.high
+    };
+    let base = interp(template, "label", label);
+
+    let suffix = match median {
+        Some(m) if score > m => Some(interp(&p.median_above, "median", &m.to_string())),
+        Some(m) if score < m => Some(interp(&p.median_below, "median", &m.to_string())),
+        Some(m) => Some(interp(&p.median_in, "median", &m.to_string())),
+        None => None,
     };
 
-    match median {
-        Some(m) if score > m => {
-            format!("{base} Vous vous situez au-dessus de la médiane sectorielle ({m} sur 100).")
-        }
-        Some(m) if score < m => {
-            format!("{base} Vous vous situez en dessous de la médiane sectorielle ({m} sur 100).")
-        }
-        Some(m) => format!("{base} Vous vous situez dans la médiane sectorielle ({m} sur 100)."),
+    match suffix {
+        Some(s) => format!("{base} {s}"),
         None => base,
     }
 }
@@ -410,19 +433,24 @@ fn build_summary(
     dimensions: &[DimensionBlock],
     medians: Option<&DimensionScores>,
     recs: &Recommendations,
+    locale: Locale,
 ) -> ExecutiveSummary {
+    let strings = Catalog::global().get(locale);
+    let s = &strings.report.summary;
+    let dims = &strings.report.dimensions;
+
     let force = dimensions
         .iter()
         .max_by_key(|d| d.score)
         .map(|d| {
-            format!(
-                "Votre point fort est la dimension {} (score {} sur 100).",
-                d.label_fr, d.score
+            let label = localized_dimension_label(dims, d.key);
+            interp(
+                &interp(&s.strength, "label", label),
+                "score",
+                &d.score.to_string(),
             )
         })
-        .unwrap_or_else(|| {
-            "Votre point fort sera identifié une fois l'audit complété.".to_string()
-        });
+        .unwrap_or_else(|| s.strength_pending.clone());
 
     // Écart : si une médiane est disponible, on prend la dimension dont l'écart a
     // la médiane est le plus négatif ; sinon la dimension la plus basse.
@@ -439,23 +467,20 @@ fn build_summary(
 
     let ecart = weakest
         .map(|d| {
-            format!(
-                "Votre principal écart concerne la dimension {} (score {} sur 100).",
-                d.label_fr, d.score
+            let label = localized_dimension_label(dims, d.key);
+            interp(
+                &interp(&s.gap, "label", label),
+                "score",
+                &d.score.to_string(),
             )
         })
-        .unwrap_or_else(|| {
-            "Votre principal écart sera identifié une fois l'audit complété.".to_string()
-        });
+        .unwrap_or_else(|| s.gap_pending.clone());
 
     let action = recs
         .thirty_days
         .first()
-        .map(|a| format!("Action prioritaire a 30 jours : {}.", a.title))
-        .unwrap_or_else(|| {
-            "Action prioritaire : complétez votre audit pour débloquer le plan d'action."
-                .to_string()
-        });
+        .map(|a| interp(&s.action, "action", &a.title))
+        .unwrap_or_else(|| s.action_pending.clone());
 
     ExecutiveSummary {
         force,
@@ -466,7 +491,7 @@ fn build_summary(
 
 /// Construit le bloc cas d'usage, `None` si les réponses Q12 a Q15 sont
 /// absentes. Les 3 conditions sont dérivées du score de faisabilité.
-fn build_use_case(assessment: &Assessment, score: &Score) -> Option<UseCaseBlock> {
+fn build_use_case(assessment: &Assessment, score: &Score, locale: Locale) -> Option<UseCaseBlock> {
     let answered = USE_CASE_ANSWER_KEYS
         .iter()
         .any(|k| has_answer(&assessment.answers, k));
@@ -474,29 +499,27 @@ fn build_use_case(assessment: &Assessment, score: &Score) -> Option<UseCaseBlock
         return None;
     }
 
+    let uc = &Catalog::global().get(locale).report.use_case;
     let description = assessment
         .answers
         .get("q12_usecase")
         .and_then(|v| v.as_str())
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or("Cas d'usage non précisé.")
-        .to_string();
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| uc.default_description.clone());
 
     Some(UseCaseBlock {
         description,
         feasibility: to_u8(score.score_usecase),
-        conditions: use_case_conditions(),
+        conditions: use_case_conditions(locale),
     })
 }
 
 /// Trois conditions génériques mais pertinentes pour rendre un cas d'usage
-/// livrable. Sans em dash.
-fn use_case_conditions() -> Vec<String> {
-    vec![
-        "Sécuriser un sponsor exécutif et un budget dédié.".to_string(),
-        "Garantir l'accès a des données de qualité suffisante.".to_string(),
-        "Définir une métrique de succès business mesurable.".to_string(),
-    ]
+/// livrable, dans la locale donnée. Sans em dash.
+fn use_case_conditions(locale: Locale) -> Vec<String> {
+    let d = &Catalog::global().get(locale).report.defaults;
+    vec![d.action1.clone(), d.action2.clone(), d.action3.clone()]
 }
 
 /// Vrai si une clé de réponse est présente et non nulle.
@@ -1236,6 +1259,57 @@ mod tests {
                 "url non absolue : {url}"
             );
         }
+    }
+
+    #[test]
+    fn prose_en_traduite_sans_fr_residuelle() {
+        // En locale En, la prose analytique (dimensions, resume, cas d'usage,
+        // footer) doit etre traduite : aucune phrase FR caracteristique ne doit
+        // subsister, et les marqueurs EN attendus doivent apparaitre.
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+            Locale::En,
+        )
+        .expect("build En");
+
+        let para = d
+            .dimensions
+            .iter()
+            .map(|x| x.paragraph.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            !para.contains("La dimension"),
+            "prose de dimension non traduite en En : {para}"
+        );
+        assert!(
+            para.contains("dimension is"),
+            "marqueur EN attendu dans la prose de dimension : {para}"
+        );
+
+        assert!(!d.summary.force.contains("point fort"));
+        assert!(d.summary.force.contains("Your strength"));
+        assert!(!d.summary.ecart.contains("écart"));
+        assert!(d.summary.action.contains("Priority action"));
+
+        let uc = d.use_case.expect("use case present");
+        assert!(uc.conditions.iter().all(|c| !c.contains("Sécuriser")));
+        assert!(uc
+            .conditions
+            .iter()
+            .any(|c| c.contains("executive sponsor")));
+
+        assert!(
+            d.branding
+                .footer
+                .contains("AI-Readiness Audit. Confidential"),
+            "footer EN attendu : {}",
+            d.branding.footer
+        );
     }
 
     #[test]

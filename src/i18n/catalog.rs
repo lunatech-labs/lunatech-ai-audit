@@ -48,6 +48,68 @@ pub struct ReportStrings {
     pub aicam: AicamStrings,
     pub effort: EffortStrings,
     pub perception: PerceptionStrings,
+    pub dimension_paragraph: DimensionParagraphStrings,
+    pub summary: SummaryStrings,
+    pub use_case: UseCaseStrings,
+    pub defaults: DefaultsStrings,
+    pub branding: BrandingStrings,
+}
+
+/// Phrases du paragraphe explicatif d'une dimension (voir `data.rs`).
+///
+/// `low`/`medium`/`high` sont les trois bandes de score (interpolent `{label}`).
+/// `median_above`/`median_below`/`median_in` sont les suffixes de positionnement
+/// face a la mediane sectorielle (interpolent `{median}`), `median_none`
+/// n'ajoute rien.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DimensionParagraphStrings {
+    pub low: String,
+    pub medium: String,
+    pub high: String,
+    pub median_above: String,
+    pub median_below: String,
+    pub median_in: String,
+}
+
+/// Phrases du resume executif (force, ecart, action) et leurs replis.
+///
+/// `strength`/`gap` interpolent `{label}` et `{score}`, `action` interpole
+/// `{action}` ; les variantes `*_pending` sont les replis sans donnee.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummaryStrings {
+    pub strength: String,
+    pub strength_pending: String,
+    pub gap: String,
+    pub gap_pending: String,
+    pub action: String,
+    pub action_pending: String,
+}
+
+/// Libelle du bloc cas d'usage : description par defaut quand la reponse Q12 est
+/// vide. Les 3 conditions generiques vivent dans [`DefaultsStrings`].
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UseCaseStrings {
+    pub default_description: String,
+}
+
+/// Actions par defaut : les 3 conditions generiques d'un cas d'usage livrable.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DefaultsStrings {
+    pub action1: String,
+    pub action2: String,
+    pub action3: String,
+}
+
+/// Chaines de marque non couvertes par la config : suffixe de pied de page,
+/// concatene apres le nom de societe (qui reste tel quel).
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrandingStrings {
+    pub footer_suffix: String,
 }
 
 /// Libelles des 6 dimensions Cisco AI Readiness Index.

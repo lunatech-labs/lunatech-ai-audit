@@ -56,6 +56,41 @@ interpret_overrating = "Your self assessment exceeds the objective signals by mo
 interpret_coherence = "Your self assessment and the objective signals are aligned within 15 points. This coherence is a solid basis for prioritizing actions."
 interpret_underrating = "Your self assessment trails the objective signals by more than 15 points. You likely hold underestimated strengths to build on."
 
+# Dimension explanation paragraph (src/report/data.rs). {label} = dimension name,
+# {median} = sector median. The median_* suffixes are appended after the base
+# sentence with a space.
+[report.dimension_paragraph]
+low = "The {label} dimension is lagging. It is a priority area to address in order to advance your AI maturity."
+medium = "The {label} dimension is at an intermediate level. There is room to consolidate it durably."
+high = "The {label} dimension is a strength. It firmly supports your AI journey and can act as a lever."
+median_above = "You are above the sector median ({median} out of 100)."
+median_below = "You are below the sector median ({median} out of 100)."
+median_in = "You are at the sector median ({median} out of 100)."
+
+# Executive summary (src/report/data.rs). {label} = dimension, {score} = score out
+# of 100, {action} = title of the first 30 day recommendation.
+[report.summary]
+strength = "Your strength is the {label} dimension (score {score} out of 100)."
+strength_pending = "Your strength will be identified once the audit is complete."
+gap = "Your main gap concerns the {label} dimension (score {score} out of 100)."
+gap_pending = "Your main gap will be identified once the audit is complete."
+action = "Priority action within 30 days: {action}."
+action_pending = "Priority action: complete your audit to unlock the action plan."
+
+# Use case block (src/report/data.rs).
+[report.use_case]
+default_description = "Use case not specified."
+
+# Generic conditions for a deliverable use case (src/report/data.rs).
+[report.defaults]
+action1 = "Secure an executive sponsor and a dedicated budget."
+action2 = "Ensure access to data of sufficient quality."
+action3 = "Define a measurable business success metric."
+
+# Footer mention, appended after the company name.
+[report.branding]
+footer_suffix = " - AI-Readiness Audit. Confidential document."
+
 [email]
 subject = "Your AI Readiness report {reference}"
 greeting = "Hello,"
