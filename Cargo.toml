@@ -69,6 +69,9 @@ strip = true
 
 [dev-dependencies]
 wiremock = "0.6.5"
+# ServiceExt::oneshot pour piloter un Router Axum dans les tests d'integration
+# (la dependance de prod `tower` reste sans feature). Spec 03, T-03-06.
+tower = { version = "0.4", features = ["util"] }
 # Extraction texte + metadonnees des PDF rendus pour les tests (spec 03)
 lopdf = "0.34"
 # Snapshots des sources Typst generes et des templates email (spec 03)

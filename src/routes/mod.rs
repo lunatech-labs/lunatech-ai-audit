@@ -7,6 +7,7 @@ use axum::{
     routing::{get, post},
     Router,
 };
+use tower_sessions::{MemoryStore, SessionManagerLayer};
 
 mod enrich;
 mod home;
@@ -14,6 +15,10 @@ mod questionnaire;
 mod report;
 
 pub fn router(state: AppState) -> Router {
+    // Session signee cote serveur pour persister la locale courante (spec 03).
+    // Store memoire pour la V1, cookie non-secure en dev (HTTP local).
+    let session_layer = SessionManagerLayer::new(MemoryStore::default()).with_secure(false);
+
     Router::new()
         // Accueil + démarrage
         .route("/", get(home::index))
@@ -28,5 +33,6 @@ pub fn router(state: AppState) -> Router {
         .route("/audit/:id/report.pdf", get(report::download_pdf))
         // API health
         .route("/health", get(|| async { "ok" }))
+        .layer(session_layer)
         .with_state(state)
 }

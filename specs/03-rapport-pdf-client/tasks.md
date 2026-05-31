@@ -74,7 +74,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : table de cas `from_str` (`fr`, `FR`, `fr-FR`, `en-US`, `de`, vide) passe, le rejet renvoie `LocaleInvalid`.
 **Effort estimé** : ~30 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -86,7 +86,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : test unitaire de parité qui charge les deux TOML et échoue si l'ensemble des clés diffère ; `Catalog::global()` charge sans panic au démarrage.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -98,7 +98,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : tests sur `resolve_from_accept_language` (table de cas avec `q=`) ; test d'intégration de l'extracteur : session `en` -> En, header `en` sans session -> En, rien -> Fr, session `fr` + header `en` -> Fr (la session prime).
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

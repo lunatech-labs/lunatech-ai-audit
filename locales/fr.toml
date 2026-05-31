@@ -1,0 +1,81 @@
+# Catalogue de chaines FR.
+# Aucun em dash (U+2014), aucun en dash (U+2013), aucun emoji.
+
+[report]
+title = "Audit AI Readiness"
+cover_subtitle = "Diagnostic de maturite AI"
+section_score = "Score global"
+section_radar = "Maturite par dimension"
+section_benchmark = "Comparaison sectorielle"
+section_perception = "Gap de perception"
+section_strengths = "Forces"
+section_gaps = "Ecarts a combler"
+section_plan = "Plan d'action 30 60 90 jours"
+section_cta = "Prochaines etapes avec Lunatech"
+section_methodology = "Methodologie et sources"
+footer_reference = "Reference"
+footer_page = "Page"
+filename_prefix = "rapport"
+
+[report.dimensions]
+strategy = "Strategie"
+data = "Donnees"
+infrastructure = "Infrastructure"
+talent = "Talents"
+governance = "Gouvernance"
+culture = "Culture"
+
+[report.aicam]
+level_0 = "Ad-hoc"
+level_1 = "Initial"
+level_2 = "Reproductible"
+level_3 = "Defini"
+level_4 = "Optimise"
+
+[report.effort]
+low = "faible"
+medium = "moyen"
+high = "eleve"
+
+[report.perception]
+zone_overrating = "surevaluation"
+zone_coherence = "coherence"
+zone_underrating = "sous-evaluation"
+intro = "Le gap de perception compare votre auto-evaluation aux signaux objectifs collectes sur des sources publiques."
+method = "Il est calcule comme la difference entre le score declaratif et le score issu des signaux externes. Une difference comprise entre moins 15 et plus 15 points est consideree comme une zone de coherence."
+interpret_overrating = "Votre auto-evaluation depasse les signaux objectifs de plus de 15 points. Cet ecart est frequent et invite simplement a confronter les perceptions internes aux indicateurs mesurables."
+interpret_coherence = "Votre auto-evaluation et les signaux objectifs sont alignes a moins de 15 points pres. Cette coherence est un bon point d'appui pour prioriser les actions."
+interpret_underrating = "Votre auto-evaluation est en retrait de plus de 15 points par rapport aux signaux objectifs. Vous disposez probablement d'atouts sous-estimes sur lesquels capitaliser."
+
+[email]
+subject = "Votre rapport AI Readiness {reference}"
+greeting = "Bonjour,"
+intro = "Votre audit AI Readiness est pret."
+cta = "Telecharger le rapport"
+expires = "Lien valable 30 jours, jusqu'au {date}."
+signature = "L'equipe Lunatech AI Audit"
+
+[results_page]
+title = "Vos resultats"
+language_selector_label = "Langue du rapport"
+language_option_fr = "Francais"
+language_option_en = "English"
+download_button = "Telecharger le rapport"
+
+[cta]
+title = "Prochaines etapes avec Lunatech"
+intro = "Lunatech vous accompagne pour transformer ce diagnostic en resultats concrets."
+modality1_label = "Atelier de cadrage"
+modality1_desc = "Une demi-journee pour prioriser un cas d'usage AI et definir les premiers livrables."
+modality2_label = "Preuve de concept"
+modality2_desc = "Un prototype fonctionnel en quelques semaines pour valider la faisabilite technique et la valeur metier."
+modality3_label = "Mise a l'echelle"
+modality3_desc = "Un accompagnement sur la mise en production, la gouvernance et la montee en competence des equipes."
+contact_line = "Pour echanger, contactez-nous."
+reference_line = "Mentionnez votre numero de reference pour un suivi rapide."
+legal_note = "L'audit AI Readiness est offert et sans engagement."
+
+[errors]
+audit_incomplete = "Votre audit n'est pas encore termine. Completez le questionnaire pour acceder au rapport."
+token_expired = "Ce lien de rapport a expire. Relancez un audit pour generer un nouveau rapport."
+token_not_found = "Ce lien de rapport est introuvable. Verifiez l'adresse ou relancez un audit."

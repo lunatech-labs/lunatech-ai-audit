@@ -18,6 +18,11 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 mod config;
 mod enrichment;
 mod error;
+// API i18n introduite par la spec 03, consommee par les taches suivantes
+// (rendu Typst, charts, emails, routes). Les avertissements de code mort
+// disparaitront a mesure que ces consommateurs sont branches.
+#[allow(dead_code)]
+mod i18n;
 mod models;
 mod report;
 mod routes;
