@@ -12,6 +12,7 @@ use tower_sessions::{MemoryStore, SessionManagerLayer};
 mod enrich;
 mod home;
 mod preferences;
+mod public_report;
 mod questionnaire;
 mod report;
 
@@ -32,6 +33,8 @@ pub fn router(state: AppState) -> Router {
         // Résultats
         .route("/audit/:id/result", get(report::show_result))
         .route("/audit/:id/report.pdf", get(report::download_pdf))
+        // Acces public au rapport par token de partage (spec 03, T-03-25)
+        .route("/rapport/:token", get(public_report::serve_pdf_by_token))
         // Preference de langue (spec 03)
         .route("/preferences/locale", post(preferences::set_locale))
         // API health

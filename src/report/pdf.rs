@@ -88,10 +88,12 @@ pub fn build(data: &ReportData) -> Result<Vec<u8>, AppError> {
 ///
 /// Apres CHAQUE rendu, succes comme echec, `comemo::evict` purge le cache
 /// memoize global de Typst pour borner l'empreinte memoire en service long
-/// (voir [`PDF_CACHE_MAX_AGE`]). L'eviction tourne HORS de la section critique
-/// du verrou de compilation (`typst_env::with_compile_lock`, interne a `build`) :
-/// elle gere sa propre synchronisation cote comemo et n'a pas besoin du verrou,
-/// qui ne protege que la construction du World et la compilation.
+/// (voir [`PDF_CACHE_MAX_AGE`]). L'eviction tourne SOUS le meme verrou que la
+/// compilation (`typst_env::with_compile_lock`) : `comemo::evict` mute le cache
+/// memoize GLOBAL, donc l'executer pendant qu'un autre rendu compile corromprait
+/// ce cache (echecs "file not found" intermittents en charge concurrente, et en
+/// prod sur deux requetes simultanees). Le verrou serialise donc compile ET
+/// evict, sans jamais les laisser se chevaucher.
 ///
 /// Ce pipeline est le point d'entree unique du rendu, reutilisable tel quel par
 /// la route de telechargement et par la route publique tokenisee.
@@ -112,8 +114,10 @@ pub async fn render_pdf(data: ReportData) -> Result<Vec<u8>, AppError> {
     };
 
     // Purge du cache memoize global apres chaque tentative de rendu (y compris
-    // timeout et erreur de compilation), hors du verrou de compilation.
-    comemo::evict(PDF_CACHE_MAX_AGE);
+    // timeout et erreur de compilation), SOUS le verrou de compilation pour ne
+    // jamais evincer pendant qu'un autre rendu compile (course = corruption du
+    // cache comemo global).
+    typst_env::with_compile_lock(|| comemo::evict(PDF_CACHE_MAX_AGE));
 
     // En cas de timeout, la tache spawn_blocking peut survivre en arriere-plan :
     // l'evict ci-dessus, repris au prochain rendu, finira par evincer son cache.
@@ -285,6 +289,7 @@ mod tests {
     // build sur un ReportData complet doit renvoyer un Vec<u8> non vide commençant
     // par les octets %PDF- (en-tete PDF valide).
     #[test]
+    #[serial_test::serial(typst)]
     fn build_complet_renvoie_un_pdf_valide() {
         let pdf = build(&report_data_complet()).expect("build PDF complet");
         assert!(!pdf.is_empty(), "le PDF ne doit pas etre vide");
@@ -299,6 +304,7 @@ mod tests {
     // evict du cache comemo n'altere pas la sortie de build. data est pris par
     // valeur (move dans la closure spawn_blocking).
     #[tokio::test]
+    #[serial_test::serial(typst)]
     async fn render_pdf_renvoie_un_pdf_valide() {
         let pdf = render_pdf(report_data_complet())
             .await
@@ -315,6 +321,7 @@ mod tests {
     // avec : cargo test ecrit_un_pdf_exemple -- --ignored --nocapture
     #[test]
     #[ignore]
+    #[serial_test::serial(typst)]
     fn ecrit_un_pdf_exemple() {
         let pdf = build(&report_data_complet()).expect("build PDF exemple");
         let chemin = concat!(env!("CARGO_MANIFEST_DIR"), "/sample-report.pdf");
@@ -328,6 +335,7 @@ mod tests {
     // embarquées. Si cette assertion devait sauter, ce serait le signe d'une
     // source de non-déterminisme a documenter (aucune observée ici).
     #[test]
+    #[serial_test::serial(typst)]
     fn build_est_idempotent() {
         let data = report_data_complet();
         let a = build(&data).expect("premier export");
@@ -341,6 +349,7 @@ mod tests {
     // Cas dégradé : un ReportData partiel (partial = true, use_case None) doit
     // produire un PDF valide non vide, sans erreur.
     #[test]
+    #[serial_test::serial(typst)]
     fn build_partiel_renvoie_un_pdf_valide() {
         let data = ReportData::build(
             &config_test(),
@@ -398,6 +407,7 @@ mod tests {
     // terminer par le marqueur de fin de fichier %%EOF. Garantit un fichier non
     // tronque (un export coupe en plein milieu n'aurait pas son trailer).
     #[test]
+    #[serial_test::serial(typst)]
     fn build_complet_est_structurellement_complet() {
         let pdf = build(&report_data_complet()).expect("build PDF complet");
         assert!(
@@ -419,6 +429,7 @@ mod tests {
     // de compilation). Si la valeur sort de [8, 12], c'est un vrai defaut de mise
     // en page a remonter, pas a corriger ici.
     #[test]
+    #[serial_test::serial(typst)]
     fn build_complet_fait_huit_a_douze_pages() {
         let pdf = build(&report_data_complet()).expect("build PDF complet");
         let pages = pages_dans_pdf(&pdf);
@@ -431,6 +442,7 @@ mod tests {
     // NOMBRE DE PAGES, cas degrade (AC 2 + AC 14) : meme le PDF partiel doit
     // rester dans la borne 8 a 12 pages.
     #[test]
+    #[serial_test::serial(typst)]
     fn build_partiel_fait_huit_a_douze_pages() {
         let pdf = build(&report_data_partiel()).expect("build PDF partiel");
         let pages = pages_dans_pdf(&pdf);
@@ -444,6 +456,7 @@ mod tests {
     // taille fichier) et plus qu'un plancher de 2 Ko. Un PDF sous le plancher
     // trahirait un document vide ou degenere (en-tete + trailer sans contenu).
     #[test]
+    #[serial_test::serial(typst)]
     fn build_complet_taille_dans_les_bornes() {
         let pdf = build(&report_data_complet()).expect("build PDF complet");
         const PLANCHER: usize = 2 * 1024;
@@ -467,6 +480,7 @@ mod tests {
     // (build_est_idempotent). Une divergence ici signalerait une source de
     // non-determinisme (ordre de map, horodatage) a documenter, pas a masquer.
     #[test]
+    #[serial_test::serial(typst)]
     fn build_deterministe_sur_deux_objets_egaux_independants() {
         let a = report_data_complet();
         let b = report_data_complet();
@@ -492,6 +506,7 @@ mod tests {
     // de comemo se corromprait et certains build echoueraient en "file not found"
     // de facon non deterministe. Ce test doit passer de facon stable.
     #[test]
+    #[serial_test::serial(typst)]
     fn build_concurrent_huit_threads_tous_valides() {
         use std::sync::Arc;
         use std::thread;
@@ -778,6 +793,7 @@ mod tests {
     // Utc::now() cote build : on ne la fige donc PAS dans le test, on n'asserte
     // que sa forme.
     #[test]
+    #[serial_test::serial(typst)]
     fn ac25_reference_luna_presente_au_moins_deux_fois_dans_le_pdf() {
         use crate::report::reference::audit_reference;
 
@@ -880,6 +896,7 @@ mod tests {
     // On prouve ainsi que le bloc atteint reellement le PDF compile, pas seulement
     // la struct serialisee.
     #[test]
+    #[serial_test::serial(typst)]
     fn perception_les_trois_zones_atteignent_le_pdf() {
         // (gap, valeur signee attendue dans le texte, libelle de zone attendu).
         // Le moins de -25 est U+2212 (minus sign typographique de Typst).
@@ -937,6 +954,7 @@ mod tests {
     // contient "evaluation" mais pas "surevaluation" ; on compare donc les trois
     // libelles entiers.
     #[test]
+    #[serial_test::serial(typst)]
     fn perception_zone_effective_exclut_les_autres_libelles() {
         let pdf = build(&report_data_avec_gap(25.0)).expect("build PDF surevaluation");
         let texte = texte_pdf(&pdf);
@@ -966,6 +984,7 @@ mod tests {
     // rendu mentionne au moins DEUX des trois sources attendues (libelles exacts
     // de perception_sources()). On verifie sur la fixture de coherence.
     #[test]
+    #[serial_test::serial(typst)]
     fn perception_sources_academiques_dans_le_pdf() {
         let pdf = build(&report_data_avec_gap(0.0)).expect("build PDF");
         let texte = texte_pdf(&pdf);
@@ -985,6 +1004,7 @@ mod tests {
     // email canary unique et improbable pour eviter tout faux negatif par
     // collision avec un autre contenu.
     #[test]
+    #[serial_test::serial(typst)]
     fn ac27_email_client_absent_du_texte_et_des_metadonnees_du_pdf() {
         const CANARY: &str = "unique-canary-xyz@example.test";
 

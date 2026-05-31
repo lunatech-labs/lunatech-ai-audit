@@ -78,3 +78,8 @@ lopdf = "0.34"
 insta = "1"
 # Capture des logs tracing dans les tests de graceful degradation (spec 03)
 tracing-test = "0.2"
+# Serialise les tests de rendu Typst qui partagent le verrou global de
+# compilation (COMPILE_LOCK dans report::typst_env). En parallele, l'attente en
+# file sur ce verrou peut depasser le timeout de render_pdf et fausser le test
+# de perf ; #[serial(typst)] garantit un seul rendu PDF a la fois par process.
+serial_test = "3"

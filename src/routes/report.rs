@@ -71,7 +71,7 @@ pub async fn show_result(
 /// construction du `ReportData` (SVG plotters) est CPU-bound : elle tourne dans
 /// son propre `spawn_blocking`. Le rendu Typst, son timeout et la purge du cache
 /// comemo sont delegues a [`pdf::render_pdf`].
-async fn render_audit_pdf(
+pub(crate) async fn render_audit_pdf(
     config: AppConfig,
     assessment: Assessment,
     score: Score,
@@ -107,10 +107,10 @@ async fn render_audit_pdf(
 /// Sortie du pipeline de rendu : octets du PDF, indicateur d'audit partiel et
 /// numero de reference d'audit (pour nommer le fichier de maniere coherente avec
 /// le contenu du PDF, AC 25/26).
-struct RenderedReport {
-    bytes: Vec<u8>,
-    partial: bool,
-    reference: String,
+pub(crate) struct RenderedReport {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) partial: bool,
+    pub(crate) reference: String,
 }
 
 /// Point UNIQUE de selection de la locale de rendu du rapport.
@@ -122,7 +122,7 @@ struct RenderedReport {
 /// locale demandee est resolue par `LocaleExt`), mais on la neutralise ici. Le
 /// jour ou la prose EN existe, il suffira de renvoyer `_requested` pour activer
 /// EN, sans toucher aux appelants.
-fn render_locale(_requested: crate::i18n::Locale) -> crate::i18n::Locale {
+pub(crate) fn render_locale(_requested: crate::i18n::Locale) -> crate::i18n::Locale {
     crate::i18n::Locale::Fr
 }
 
@@ -353,6 +353,7 @@ mod integration {
     // exact `attachment; filename="audit-ai-<siren>-<YYYYMMDD>.pdf"`, un corps PDF
     // valide (%PDF- ... %%EOF) et 8 a 12 pages.
     #[tokio::test]
+    #[serial_test::serial(typst)]
     async fn route_audit_complet_renvoie_un_pdf_conforme() {
         let state = state_de_test().await;
         // Session FR (defaut LocaleExt) : le nom de fichier doit etre prefixe
@@ -445,6 +446,7 @@ mod integration {
     // route renvoie 200 (PAS 404, PAS 409) avec un PDF valide marque d'un bandeau.
     // Le controle de completude est reserve a la route tokenisee (T-03-25).
     #[tokio::test]
+    #[serial_test::serial(typst)]
     async fn route_audit_partiel_renvoie_200_et_pdf_valide() {
         let state = state_de_test().await;
         let response = download_pdf(
@@ -518,6 +520,7 @@ mod integration {
     // depassement reel est un defaut a remonter, pas a masquer en relachant le
     // seuil.
     #[tokio::test]
+    #[serial_test::serial(typst)]
     async fn generation_pdf_complet_sous_trois_secondes() {
         use crate::models::Assessment;
         use crate::report::ReportData;
