@@ -26,6 +26,32 @@ pub struct Strings {
     pub date: DateStrings,
     pub company: CompanyStrings,
     pub extended: ExtendedStrings,
+    pub disambiguation: DisambiguationStrings,
+}
+
+/// Chaines des pages de desambiguisation d'entreprise (spec 12) : selection
+/// d'entite et selection d'etablissement a la recherche par nom.
+///
+/// Ces chaines alimentent des PAGES WEB (HTML), elles sont donc redigees en
+/// francais avec les accents corrects, contrairement aux sections du PDF. Le
+/// rendu reste epingle FR (coherent specs 02/03). `establishments_suffix`
+/// s'affiche apres le nombre d'etablissements ouverts. Sans em dash ni emoji.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DisambiguationStrings {
+    pub entity_title: String,
+    pub entity_intro: String,
+    pub entity_truncated: String,
+    pub no_result_title: String,
+    pub no_result_body: String,
+    pub label_siren: String,
+    pub label_activity: String,
+    pub establishments_suffix: String,
+    pub establishment_title: String,
+    pub establishment_intro: String,
+    pub establishment_siege_label: String,
+    pub establishment_degraded: String,
+    pub submit_button: String,
 }
 
 /// Chaines de l'audit etendu multi-repondants (spec 02) : titres et intros des

@@ -114,6 +114,7 @@ Ordre exécutable, dépendances en premier. Chaque tâche est atomique (moins de
 **Dépend de** : aucune
 **Critère d'acceptation** : `cargo test` vert (le test de chargement du catalogue valide la parité FR/EN et l'absence de clé inconnue) ; aucun em dash.
 **Effort estimé** : ~30 min
+- [x] Réalisée
 
 ---
 
