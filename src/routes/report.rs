@@ -1,12 +1,13 @@
 //! Page résultats + génération PDF.
 
+use crate::config::AppConfig;
 use crate::error::{AppError, AppResult};
-use crate::models::Assessment;
+use crate::models::{Assessment, DimensionScores, Score};
 use crate::report::pdf;
 use crate::report::ReportData;
 use crate::scoring;
 use crate::scoring::benchmark::median_scores_for;
-use crate::scoring::ActionItem;
+use crate::scoring::{ActionItem, Recommendations};
 use crate::AppState;
 use askama::Template;
 use askama_axum::IntoResponse;
@@ -81,14 +82,50 @@ pub fn pdf_filename(siren: &str, date_yyyymmdd: &str) -> String {
     format!("audit-ai-{}-{}.pdf", siren_safe, date_yyyymmdd)
 }
 
+/// Construit le `ReportData` puis rend le PDF de l'audit, en renvoyant les
+/// octets et l'indicateur `partial` (audit incomplet -> bandeau, AC 14).
+///
+/// Pipeline reutilisable a partir des ingredients deja charges (config, audit,
+/// score, recos, medianes, locale) : la route de telechargement et la future
+/// route publique tokenisee (T-03-25) partagent ce meme chemin de rendu. La
+/// construction du `ReportData` (SVG plotters) est CPU-bound : elle tourne dans
+/// son propre `spawn_blocking`. Le rendu Typst, son timeout et la purge du cache
+/// comemo sont delegues a [`pdf::render_pdf`].
+async fn render_audit_pdf(
+    config: AppConfig,
+    assessment: Assessment,
+    score: Score,
+    recs: Recommendations,
+    medians: Option<DimensionScores>,
+    locale: crate::i18n::Locale,
+) -> AppResult<(Vec<u8>, bool)> {
+    let data = tokio::task::spawn_blocking(move || -> AppResult<ReportData> {
+        ReportData::build(
+            &config,
+            &assessment,
+            &score,
+            &recs,
+            medians.as_ref(),
+            locale,
+        )
+    })
+    .await
+    .map_err(|e| AppError::Internal(anyhow::anyhow!("echec du join spawn_blocking : {e}")))??;
+
+    let partial = data.partial;
+    let bytes = pdf::render_pdf(data).await?;
+    Ok((bytes, partial))
+}
+
 /// Genere et renvoie le PDF de l'audit (`GET /audit/:id/report.pdf`).
 ///
 /// Le travail CPU-bound (generation des SVG via plotters dans `ReportData::build`
-/// puis compilation Typst dans `pdf::build`) est isole dans `spawn_blocking` pour
-/// ne pas affamer le runtime async (decision (c) du plan). Un audit partiel
-/// produit toujours un PDF marque d'un bandeau, jamais un 404 (decision (a),
-/// AC 14). Le nom de fichier est date et le SIREN est sanitize avant insertion
-/// dans l'en-tete (AC 13).
+/// puis compilation Typst dans `pdf::render_pdf`) est isole dans `spawn_blocking`
+/// pour ne pas affamer le runtime async (decision (c) du plan), avec un timeout
+/// global et une purge du cache comemo (AC 16). Un audit partiel produit toujours
+/// un PDF marque d'un bandeau, jamais un 404 (decision (a), AC 14). Le nom de
+/// fichier est date et le SIREN est sanitize avant insertion dans l'en-tete
+/// (AC 13).
 pub async fn download_pdf(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -101,19 +138,17 @@ pub async fn download_pdf(
     // Recupere avant le move : le SIREN sert a nommer le fichier dans le handler.
     let siren = assessment.siren.clone();
 
-    // Donnees clonees/deplacees dans la closure pour etre 'static. La construction
-    // de ReportData (SVG plotters) et la compilation Typst sont toutes deux
-    // CPU-bound et restent donc dans le meme bloc isole.
-    let config = state.config.clone();
-    let (pdf_bytes, partial) =
-        tokio::task::spawn_blocking(move || -> AppResult<(Vec<u8>, bool)> {
-            let data = ReportData::build(&config, &assessment, &score, &recs, medians.as_ref())?;
-            let partial = data.partial;
-            let bytes = pdf::build(&data)?;
-            Ok((bytes, partial))
-        })
-        .await
-        .map_err(|e| AppError::Internal(anyhow::anyhow!("echec du join spawn_blocking : {e}")))??;
+    // Rendu epingle FR tant que la prose analytique n'est pas traduite (decision
+    // tasks.md). LocaleExt cablera la locale en T-03-15.
+    let (pdf_bytes, partial) = render_audit_pdf(
+        state.config.clone(),
+        assessment,
+        score,
+        recs,
+        medians,
+        crate::i18n::Locale::Fr,
+    )
+    .await?;
 
     if partial {
         tracing::info!(audit_id = %id, "rapport PDF genere pour un audit partiel");
@@ -506,8 +541,15 @@ mod integration {
         // Mesure du chemin CPU-bound complet (build des SVG + compilation Typst +
         // export PDF), execute en bloquant sur le thread de test.
         let debut = Instant::now();
-        let data = ReportData::build(&state.config, &assessment, &score, &recs, medians.as_ref())
-            .expect("build ReportData");
+        let data = ReportData::build(
+            &state.config,
+            &assessment,
+            &score,
+            &recs,
+            medians.as_ref(),
+            crate::i18n::Locale::Fr,
+        )
+        .expect("build ReportData");
         let pdf = crate::report::pdf::build(&data).expect("build PDF");
         let ecoule = debut.elapsed();
 

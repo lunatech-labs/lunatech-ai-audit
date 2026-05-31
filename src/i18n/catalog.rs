@@ -28,7 +28,9 @@ pub struct Strings {
 pub struct ReportStrings {
     pub title: String,
     pub cover_subtitle: String,
+    pub section_summary: String,
     pub section_score: String,
+    pub section_score_subtitle: String,
     pub section_radar: String,
     pub section_benchmark: String,
     pub section_perception: String,
@@ -37,6 +39,7 @@ pub struct ReportStrings {
     pub section_plan: String,
     pub section_cta: String,
     pub section_methodology: String,
+    pub section_methodology_references: String,
     pub footer_reference: String,
     pub footer_page: String,
     pub filename_prefix: String,

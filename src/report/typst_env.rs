@@ -756,7 +756,10 @@ mod tests {
     }
 
     fn json_de(data: &ReportData) -> String {
-        serde_json::to_string(data).expect("serialisation JSON du ReportData")
+        // Meme payload que la production (report::pdf::build) : on greffe le nœud
+        // `strings` (catalogue de data.locale) que les templates lisent via
+        // data.strings.*. Serialiser le seul ReportData ne suffirait plus.
+        crate::report::pdf::report_payload_json(data).expect("serialisation du payload du rapport")
     }
 
     fn diagnostics(diags: &[typst::diag::SourceDiagnostic]) -> String {
@@ -786,6 +789,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&medians),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData complet");
 
@@ -858,6 +862,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData complet");
 
@@ -885,6 +890,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData partiel");
         assert!(data.partial, "l'assessment vide doit etre marque partiel");
@@ -1036,6 +1042,7 @@ mod tests {
             &score,
             &recs_riches(),
             Some(&medians),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData riche");
         assert!(
@@ -1070,6 +1077,7 @@ mod tests {
             &score_test(),
             &recs_vides,
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData minimal");
         assert!(data.partial, "l'assessment vide doit etre marque partiel");
@@ -1095,6 +1103,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData complet");
 
@@ -1179,6 +1188,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData complet");
 
@@ -1201,6 +1211,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build complet");
         let partiel = ReportData::build(
@@ -1209,6 +1220,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build partiel");
 
@@ -1343,6 +1355,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData enrichi");
 
@@ -1401,6 +1414,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData enrichment vide");
 
@@ -1462,6 +1476,7 @@ mod tests {
             &score_test(),
             &recs_riches(),
             Some(&dims_moyennes()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData enrichi riche");
 
@@ -1494,6 +1509,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData adresse accentuee");
 
@@ -1605,6 +1621,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData provenance matched");
 
@@ -1654,6 +1671,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData provenance trois etats");
 
@@ -1706,6 +1724,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData enrichment vide");
 
@@ -1768,6 +1787,7 @@ mod tests {
             &score_test(),
             &recs_riches(),
             Some(&dims_moyennes()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData riche provenance + couverture");
 

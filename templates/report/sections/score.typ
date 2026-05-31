@@ -7,14 +7,14 @@
 #import "/components.typ": *
 
 #let score(data, brand) = {
-  section-title("Votre score de maturite AI")
+  section-title(data.strings.report.section_score)
 
   // Jauge de score sur 100, bordeaux sur fond clair.
   score-gauge(data.score.global)
 
   v(14pt)
 
-  subsection-title("Niveau de maturite")
+  subsection-title(data.strings.report.section_score_subtitle)
   text(size: size-body, weight: "semibold", fill: ink, data.score.level_label)
   v(3pt)
   text(size: size-body, fill: ink, data.score.level_description)

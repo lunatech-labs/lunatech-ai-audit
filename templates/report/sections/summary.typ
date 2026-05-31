@@ -25,7 +25,7 @@
 }
 
 #let summary(data, brand) = {
-  section-title("Resume executif")
+  section-title(data.strings.report.section_summary)
 
   // Grand chiffre du score en serif bordeaux, niveau AI-CAM a cote.
   grid(

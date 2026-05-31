@@ -66,6 +66,18 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 
 ## Internationalisation FR + EN (AC 13, 29, 30, 31, 32)
 
+> **Décision actée 2026-05-31 (portée EN)** : le rapport contient une prose analytique
+> générée en Rust et en français (plan 30-60-90 dans `scoring/recommendations.rs`,
+> paragraphes de dimensions et résumé dans `report/data.rs`), pas uniquement des libellés
+> de templates. Un rapport EN complet exige de traduire toute cette prose ; un EN partiel
+> violerait l'AC #13 (aucun mélange de langues) et échouerait au canary T-03-26.
+> **Choix : livrer FR seul, charpente EN prête.** On pose toute la plomberie i18n
+> (`Locale` propagée, `data.strings` injecté, libellés de chrome localisables) mais le
+> rendu reste épinglé sur FR via un point unique documenté tant que la prose analytique
+> n'est pas traduite. Les AC #13 et #31 sont **différés pour EN**. Les tâches dont le
+> critère asserte une SORTIE EN (nom de fichier EN, sélecteur, canary EN) implémentent le
+> mécanisme et testent le chemin FR ; l'assertion de sortie EN est marquée différée.
+
 ### T-03-04 Définir l'enum `Locale`
 
 **Description** : Créer `src/i18n/mod.rs` avec l'enum `Locale { Fr, En }`, ses impls `as_str`, `default`, `Display`, `FromStr` (acceptant `fr`, `fr-FR`, `en`, `en-US`, etc., rejetant le reste via `AppError::LocaleInvalid`), `serde::Serialize`/`Deserialize` en lowercase. Re-exporter depuis `lib`/`main`.
@@ -164,7 +176,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : test unitaire `radar_svg` en FR contient `Stratégie`, `Données`, etc. ; en EN contient `Strategy`, `Data`, etc. ; SVG parseable par `usvg`.
 **Effort estimé** : ~45 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -176,7 +188,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : le PDF rendu en FR est inchangé visuellement (snapshot `insta` du `.typ` généré relu en review) ; le PDF rendu en EN ne contient aucun mot de la liste canary FR.
 **Effort estimé** : ~55 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -188,7 +200,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : test d'intégration : `render_pdf` retourne un `Vec<u8>` commençant par `%PDF-1.`, taille 10 à 200 Ko ; le timeout déclenche `PdfTimeout`.
 **Effort estimé** : ~45 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

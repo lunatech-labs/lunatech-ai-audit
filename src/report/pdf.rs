@@ -10,6 +10,8 @@
 //! ils sont concaténés en une chaine lisible cote serveur, loggés via
 //! `tracing::error!`, et renvoyés enveloppés dans [`AppError::Pdf`].
 
+use std::time::Duration;
+
 use typst::diag::SourceDiagnostic;
 use typst::eval::Tracer;
 use typst::foundations::Smart;
@@ -17,6 +19,25 @@ use typst::foundations::Smart;
 use crate::error::AppError;
 use crate::report::typst_env::{self, LunatechWorld, REPORT_MAIN_TYP};
 use crate::report::ReportData;
+
+/// Delai maximal accorde au rendu d'un PDF (compilation Typst + export).
+///
+/// Au-dela, [`render_pdf`] renvoie [`AppError::PdfTimeout`] (AC #16). L'enveloppe
+/// 5 s est plus stricte que le SLA spec : le compilateur Typst tourne en local,
+/// le timeout 3 s des appels externes ne s'applique pas ici. Voir
+/// specs/03-rapport-pdf-client/plan.md, section "Flux principal".
+const PDF_RENDER_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Age maximal conserve dans le cache memoize global de comemo apres un rendu.
+///
+/// `typst::compile` alimente un cache memoize GLOBAL (partage entre tous les
+/// rendus). Sans purge, ce cache croit indefiniment en service long et fuit la
+/// memoire. On appelle `comemo::evict(PDF_CACHE_MAX_AGE)` apres CHAQUE rendu
+/// (succes ou echec) : tout resultat dont l'age depasse ce seuil est evince, ce
+/// qui borne l'empreinte memoire tout en gardant un cache utile pour les rendus
+/// rapproches. La valeur 10 est un compromis empirique recommande par Typst.
+/// Voir specs/03-rapport-pdf-client/plan.md, decision 9 (crate `comemo`).
+const PDF_CACHE_MAX_AGE: usize = 10;
 
 /// Compile le rapport Typst et exporte le PDF.
 ///
@@ -29,10 +50,7 @@ use crate::report::ReportData;
 /// diagnostics Typst sont concaténés en une chaine lisible et loggés, jamais
 /// propagés bruts au client.
 pub fn build(data: &ReportData) -> Result<Vec<u8>, AppError> {
-    let json = serde_json::to_string(data).map_err(|e| {
-        tracing::error!(error = %e, "sérialisation JSON du ReportData échouée");
-        AppError::Pdf(format!("sérialisation des données du rapport : {e}"))
-    })?;
+    let json = report_payload_json(data)?;
 
     // Construction du World ET compilation dans la meme section critique : le
     // cache memoize global de comemo (interning des FileId virtuels inclus) n'est
@@ -57,6 +75,76 @@ pub fn build(data: &ReportData) -> Result<Vec<u8>, AppError> {
     // (pas d'horodatage courant injecté). pdf() renvoie directement les octets.
     let bytes = typst_pdf::pdf(&document, Smart::Auto, None);
     Ok(bytes)
+}
+
+/// Rend le PDF du rapport de facon asynchrone, avec timeout et purge du cache.
+///
+/// Le rendu ([`build`]) est CPU-bound (compilation Typst), il est donc execute
+/// dans `tokio::task::spawn_blocking` pour ne pas affamer le runtime async. Le
+/// resultat est enveloppe dans un timeout de [`PDF_RENDER_TIMEOUT`] : un
+/// depassement renvoie [`AppError::PdfTimeout`] (AC #16). `data` est pris par
+/// valeur car la closure `spawn_blocking` exige un futur `'static` + `Send`
+/// (`ReportData` possede toutes ses donnees, il l'est).
+///
+/// Apres CHAQUE rendu, succes comme echec, `comemo::evict` purge le cache
+/// memoize global de Typst pour borner l'empreinte memoire en service long
+/// (voir [`PDF_CACHE_MAX_AGE`]). L'eviction tourne HORS de la section critique
+/// du verrou de compilation (`typst_env::with_compile_lock`, interne a `build`) :
+/// elle gere sa propre synchronisation cote comemo et n'a pas besoin du verrou,
+/// qui ne protege que la construction du World et la compilation.
+///
+/// Ce pipeline est le point d'entree unique du rendu, reutilisable tel quel par
+/// la route de telechargement et par la route publique tokenisee.
+pub async fn render_pdf(data: ReportData) -> Result<Vec<u8>, AppError> {
+    let rendu = tokio::task::spawn_blocking(move || build(&data));
+
+    let resultat = match tokio::time::timeout(PDF_RENDER_TIMEOUT, rendu).await {
+        Ok(join_result) => join_result.map_err(|e| {
+            // Erreur de join (tache annulee ou paniquee) : on la trace et on la
+            // mappe proprement, jamais d'unwrap sur le JoinHandle.
+            tracing::error!(error = %e, "join de la tache de rendu PDF échoué");
+            AppError::PdfRender(format!("échec de la tâche de rendu : {e}"))
+        }),
+        Err(_) => {
+            tracing::error!(timeout_s = PDF_RENDER_TIMEOUT.as_secs(), "rendu PDF expiré");
+            Err(AppError::PdfTimeout)
+        }
+    };
+
+    // Purge du cache memoize global apres chaque tentative de rendu (y compris
+    // timeout et erreur de compilation), hors du verrou de compilation.
+    comemo::evict(PDF_CACHE_MAX_AGE);
+
+    // En cas de timeout, la tache spawn_blocking peut survivre en arriere-plan :
+    // l'evict ci-dessus, repris au prochain rendu, finira par evincer son cache.
+    resultat?
+}
+
+/// Construit la chaine JSON injectee dans le World Typst (`sys.inputs.at("data")`).
+///
+/// Sérialise le [`ReportData`] en `Value` puis greffe le nœud `strings` (le
+/// catalogue de la locale du rendu, `data.locale`). Le template lit ainsi
+/// `data.company`, `data.score` comme avant, plus `data.strings.report.*` pour le
+/// chrome localisable et `data.locale` (deja un champ du `ReportData`). Le bloc
+/// `strings` ne porte que des libellés de chrome, jamais d'email ni de donnee
+/// client : l'invariant AC 27 (aucune fuite d'email dans le payload) est preserve.
+pub(crate) fn report_payload_json(data: &ReportData) -> Result<String, AppError> {
+    let mut payload = serde_json::to_value(data).map_err(|e| {
+        tracing::error!(error = %e, "sérialisation JSON du ReportData échouée");
+        AppError::Pdf(format!("sérialisation des données du rapport : {e}"))
+    })?;
+    if let Some(obj) = payload.as_object_mut() {
+        let strings = crate::i18n::Catalog::global().get(data.locale);
+        let strings_value = serde_json::to_value(strings).map_err(|e| {
+            tracing::error!(error = %e, "sérialisation JSON du catalogue échouée");
+            AppError::Pdf(format!("sérialisation du catalogue : {e}"))
+        })?;
+        obj.insert("strings".to_string(), strings_value);
+    }
+    serde_json::to_string(&payload).map_err(|e| {
+        tracing::error!(error = %e, "sérialisation JSON du payload échouée");
+        AppError::Pdf(format!("sérialisation du payload du rapport : {e}"))
+    })
 }
 
 /// Concatène une liste de diagnostics Typst en une chaine lisible cote serveur.
@@ -179,6 +267,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData complet")
     }
@@ -192,6 +281,22 @@ mod tests {
         assert!(
             pdf.starts_with(b"%PDF-"),
             "le PDF doit commencer par l'en-tete %PDF-"
+        );
+    }
+
+    // render_pdf (chemin nominal) : le pipeline async doit renvoyer des octets
+    // commençant par l'en-tete %PDF-, prouvant que spawn_blocking + timeout +
+    // evict du cache comemo n'altere pas la sortie de build. data est pris par
+    // valeur (move dans la closure spawn_blocking).
+    #[tokio::test]
+    async fn render_pdf_renvoie_un_pdf_valide() {
+        let pdf = render_pdf(report_data_complet())
+            .await
+            .expect("render_pdf doit reussir sur un ReportData complet");
+        assert!(!pdf.is_empty(), "le PDF ne doit pas etre vide");
+        assert!(
+            pdf.starts_with(b"%PDF-"),
+            "render_pdf doit produire un PDF commençant par %PDF-"
         );
     }
 
@@ -233,6 +338,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData partiel");
         assert!(data.partial, "l'assessment vide doit etre marque partiel");
@@ -255,6 +361,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData partiel")
     }
@@ -671,6 +778,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData complet");
 
@@ -745,6 +853,7 @@ mod tests {
             &score_with_gap(gap),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData avec gap")
     }
@@ -821,7 +930,10 @@ mod tests {
     fn perception_zone_effective_exclut_les_autres_libelles() {
         let pdf = build(&report_data_avec_gap(25.0)).expect("build PDF surevaluation");
         let texte = texte_pdf(&pdf);
-        assert!(texte.contains("surevaluation"), "zone surevaluation attendue");
+        assert!(
+            texte.contains("surevaluation"),
+            "zone surevaluation attendue"
+        );
         assert!(
             !texte.contains("sous-evaluation"),
             "le PDF d'une surevaluation ne doit pas afficher 'sous-evaluation'"
@@ -875,6 +987,7 @@ mod tests {
             &score_test(),
             &recs_test(),
             Some(&dims_test()),
+            crate::i18n::Locale::Fr,
         )
         .expect("build ReportData complet");
 

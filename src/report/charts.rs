@@ -15,6 +15,7 @@ use plotters::style::RGBColor;
 
 use crate::config::AppConfig;
 use crate::error::AppError;
+use crate::i18n::DimensionStrings;
 use crate::models::DimensionScores;
 
 /// Famille de police imposée dans les SVG (cohérence avec le PDF Typst).
@@ -25,16 +26,35 @@ use crate::models::DimensionScores;
 /// n'est plus embarque et tomberait sur une police de repli.
 const FONT_FAMILY: &str = "DM Sans";
 
-/// Libellés FR exacts des 6 dimensions du Cisco AI Readiness Index, dans l'ordre
-/// de dessin (Stratégie, Données, Infrastructure, Talents, Gouvernance, Culture).
-const DIMENSION_LABELS: [&str; 6] = [
-    "Stratégie",
-    "Données",
-    "Infrastructure",
-    "Talents",
-    "Gouvernance",
-    "Culture",
-];
+/// Libellés des 6 dimensions du Cisco AI Readiness Index, dans l'ordre de dessin
+/// (Stratégie, Données, Infrastructure, Talents, Gouvernance, Culture).
+///
+/// Construits une fois depuis le catalogue de la locale du rendu via
+/// [`DimensionLabels::from_catalog`], puis lus dans la boucle de dessin sans
+/// aucun lookup runtime. Les references empruntent au `Strings` global (statique
+/// au demarrage), d'ou la borne de vie `'a`.
+#[derive(Debug, Clone, Copy)]
+pub struct DimensionLabels<'a> {
+    /// Les 6 libellés dans l'ordre canonique (Stratégie ... Culture).
+    ordered: [&'a str; 6],
+}
+
+impl<'a> DimensionLabels<'a> {
+    /// Construit les libellés des axes depuis la section `report.dimensions` du
+    /// catalogue de la locale courante. L'ordre suit l'ordre canonique Cisco.
+    pub fn from_catalog(dims: &'a DimensionStrings) -> Self {
+        Self {
+            ordered: [
+                dims.strategy.as_str(),
+                dims.data.as_str(),
+                dims.infrastructure.as_str(),
+                dims.talent.as_str(),
+                dims.governance.as_str(),
+                dims.culture.as_str(),
+            ],
+        }
+    }
+}
 
 // Le PDF utilise desormais ChartTheme::light_paper() par defaut (theme ivoire
 // et bordeaux, spec 08). Les chemins sombres (ChartTheme::dark et ses constantes
@@ -228,7 +248,14 @@ fn ordered_scores(scores: &DimensionScores) -> [f32; 6] {
 ///
 /// Le SVG est écrit dans un `String` en mémoire (pas de fichier). La fonction est
 /// pure et déterministe : même entrée, même sortie octet pour octet.
-pub fn radar_svg(scores: &DimensionScores, theme: &ChartTheme) -> Result<String, AppError> {
+///
+/// Les 6 libellés d'axe sont fournis par `labels`, construits depuis le catalogue
+/// de la locale du rendu (FR par defaut). Aucun lookup runtime dans la boucle.
+pub fn radar_svg(
+    scores: &DimensionScores,
+    theme: &ChartTheme,
+    labels: &DimensionLabels,
+) -> Result<String, AppError> {
     const WIDTH: u32 = 480;
     const HEIGHT: u32 = 480;
     let cx = WIDTH as f64 / 2.0;
@@ -298,7 +325,7 @@ pub fn radar_svg(scores: &DimensionScores, theme: &ChartTheme) -> Result<String,
                 .map_err(|e| AppError::Chart(format!("échec d'un sommet : {e}")))?;
         }
 
-        // Libellés FR à l'extérieur de chaque axe.
+        // Libellés (locale du rendu) à l'extérieur de chaque axe.
         let label_style = (FONT_FAMILY, 14).into_font().color(&theme.text);
         for i in 0..6 {
             let (lx, ly) = point_at(i, 1.18);
@@ -317,7 +344,7 @@ pub fn radar_svg(scores: &DimensionScores, theme: &ChartTheme) -> Result<String,
                     anchor,
                     plotters::style::text_anchor::VPos::Center,
                 ));
-            area.draw_text(DIMENSION_LABELS[i], &style, (lx, ly))
+            area.draw_text(labels.ordered[i], &style, (lx, ly))
                 .map_err(|e| AppError::Chart(format!("échec d'un libellé : {e}")))?;
         }
 
@@ -337,10 +364,14 @@ pub fn radar_svg(scores: &DimensionScores, theme: &ChartTheme) -> Result<String,
 ///
 /// Le SVG est écrit dans un `String` en mémoire. La fonction est pure et
 /// déterministe.
+///
+/// Les 6 libellés de ligne sont fournis par `labels`, construits depuis le
+/// catalogue de la locale du rendu (FR par defaut). Aucun lookup runtime.
 pub fn comparison_bars_svg(
     scores: &DimensionScores,
     medians: Option<&DimensionScores>,
     theme: &ChartTheme,
+    labels: &DimensionLabels,
 ) -> Result<String, AppError> {
     const WIDTH: u32 = 520;
     const HEIGHT: u32 = 360;
@@ -387,14 +418,14 @@ pub fn comparison_bars_svg(
             let row_top = MARGIN_TOP + row_height * i as i32;
             let row_center = row_top + row_height / 2;
 
-            // Libellé FR de la dimension, à gauche.
+            // Libellé de la dimension (locale du rendu), à gauche.
             let style = label_style
                 .clone()
                 .pos(plotters::style::text_anchor::Pos::new(
                     plotters::style::text_anchor::HPos::Left,
                     plotters::style::text_anchor::VPos::Center,
                 ));
-            area.draw_text(DIMENSION_LABELS[i], &style, (8, row_center))
+            area.draw_text(labels.ordered[i], &style, (8, row_center))
                 .map_err(|e| AppError::Chart(format!("échec d'un libellé : {e}")))?;
 
             match median {
@@ -443,6 +474,23 @@ pub fn comparison_bars_svg(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{Catalog, Locale};
+
+    /// Libellés de dimensions FR issus du catalogue (ordre canonique), pour les
+    /// tests qui verifient la presence des 6 libellés FR dans les SVG.
+    const FR_LABELS: [&str; 6] = [
+        "Stratégie",
+        "Données",
+        "Infrastructure",
+        "Talents",
+        "Gouvernance",
+        "Culture",
+    ];
+
+    /// Construit les libellés d'axe FR depuis le catalogue global (locale FR).
+    fn fr_labels() -> DimensionLabels<'static> {
+        DimensionLabels::from_catalog(&Catalog::global().get(Locale::Fr).report.dimensions)
+    }
 
     fn theme() -> ChartTheme {
         ChartTheme {
@@ -474,7 +522,7 @@ mod tests {
     }
 
     fn contains_all_labels(svg: &str) -> bool {
-        DIMENSION_LABELS.iter().all(|l| svg.contains(l))
+        FR_LABELS.iter().all(|l| svg.contains(l))
     }
 
     /// Vrai si le code couleur hexadécimal apparait dans le SVG, sans tenir
@@ -486,12 +534,28 @@ mod tests {
 
     #[test]
     fn radar_svg_non_vide_avec_libelles_fr() {
-        let svg = radar_svg(&sample_scores(), &theme()).expect("radar");
+        let svg = radar_svg(&sample_scores(), &theme(), &fr_labels()).expect("radar");
         assert!(!svg.is_empty());
         assert!(svg.contains("<svg"));
         assert!(
             contains_all_labels(&svg),
             "les 6 libellés FR doivent être présents"
+        );
+    }
+
+    #[test]
+    fn radar_svg_libelles_en_quand_locale_en() {
+        // T-03-11 : avec les libellés du catalogue EN, le radar porte les axes EN
+        // (Strategy, Data, Governance) et aucun libellé FR accentue.
+        let en =
+            DimensionLabels::from_catalog(&Catalog::global().get(Locale::En).report.dimensions);
+        let svg = radar_svg(&sample_scores(), &theme(), &en).expect("radar EN");
+        for label in ["Strategy", "Data", "Governance", "Talent", "Culture"] {
+            assert!(svg.contains(label), "libellé EN attendu : {label}");
+        }
+        assert!(
+            !svg.contains("Stratégie") && !svg.contains("Données"),
+            "aucun libellé FR ne doit subsister dans le radar EN"
         );
     }
 
@@ -505,7 +569,8 @@ mod tests {
             governance: 40.0,
             culture: 52.0,
         };
-        let svg = comparison_bars_svg(&sample_scores(), Some(&medians), &theme()).expect("barres");
+        let svg = comparison_bars_svg(&sample_scores(), Some(&medians), &theme(), &fr_labels())
+            .expect("barres");
         assert!(!svg.is_empty());
         assert!(svg.contains("<svg"));
         assert!(contains_all_labels(&svg));
@@ -513,8 +578,8 @@ mod tests {
 
     #[test]
     fn radar_svg_deterministe() {
-        let a = radar_svg(&sample_scores(), &theme()).expect("a");
-        let b = radar_svg(&sample_scores(), &theme()).expect("b");
+        let a = radar_svg(&sample_scores(), &theme(), &fr_labels()).expect("a");
+        let b = radar_svg(&sample_scores(), &theme(), &fr_labels()).expect("b");
         assert_eq!(
             a, b,
             "même entrée doit donner la même sortie octet pour octet"
@@ -524,8 +589,10 @@ mod tests {
     #[test]
     fn comparison_bars_svg_deterministe() {
         let medians = sample_scores();
-        let a = comparison_bars_svg(&sample_scores(), Some(&medians), &theme()).expect("a");
-        let b = comparison_bars_svg(&sample_scores(), Some(&medians), &theme()).expect("b");
+        let a = comparison_bars_svg(&sample_scores(), Some(&medians), &theme(), &fr_labels())
+            .expect("a");
+        let b = comparison_bars_svg(&sample_scores(), Some(&medians), &theme(), &fr_labels())
+            .expect("b");
         assert_eq!(a, b);
     }
 
@@ -540,13 +607,18 @@ mod tests {
             governance: 100.0,
             culture: 100.0,
         };
-        assert!(!radar_svg(&zeros, &theme()).expect("zeros").is_empty());
-        assert!(!radar_svg(&hundreds, &theme()).expect("hundreds").is_empty());
+        assert!(!radar_svg(&zeros, &theme(), &fr_labels())
+            .expect("zeros")
+            .is_empty());
+        assert!(!radar_svg(&hundreds, &theme(), &fr_labels())
+            .expect("hundreds")
+            .is_empty());
     }
 
     #[test]
     fn comparison_bars_svg_mediane_absente_sans_panic() {
-        let svg = comparison_bars_svg(&sample_scores(), None, &theme()).expect("sans médiane");
+        let svg = comparison_bars_svg(&sample_scores(), None, &theme(), &fr_labels())
+            .expect("sans médiane");
         assert!(!svg.is_empty());
         assert!(contains_all_labels(&svg));
     }
@@ -562,9 +634,11 @@ mod tests {
             governance: 100.0,
             culture: 100.0,
         };
-        assert!(!comparison_bars_svg(&zeros, Some(&hundreds), &theme())
-            .expect("limites")
-            .is_empty());
+        assert!(
+            !comparison_bars_svg(&zeros, Some(&hundreds), &theme(), &fr_labels())
+                .expect("limites")
+                .is_empty()
+        );
     }
 
     #[test]
@@ -600,7 +674,7 @@ mod tests {
 
     #[test]
     fn radar_svg_bien_forme() {
-        let svg = radar_svg(&sample_scores(), &theme()).expect("radar");
+        let svg = radar_svg(&sample_scores(), &theme(), &fr_labels()).expect("radar");
         let trimmed = svg.trim();
         assert!(
             trimmed.contains("<svg"),
@@ -616,7 +690,8 @@ mod tests {
     #[test]
     fn comparison_bars_svg_bien_forme() {
         let medians = sample_scores();
-        let svg = comparison_bars_svg(&sample_scores(), Some(&medians), &theme()).expect("barres");
+        let svg = comparison_bars_svg(&sample_scores(), Some(&medians), &theme(), &fr_labels())
+            .expect("barres");
         let trimmed = svg.trim();
         assert!(
             trimmed.contains("<svg"),
@@ -630,7 +705,8 @@ mod tests {
 
     #[test]
     fn comparison_bars_svg_sans_mediane_bien_forme() {
-        let svg = comparison_bars_svg(&sample_scores(), None, &theme()).expect("sans médiane");
+        let svg = comparison_bars_svg(&sample_scores(), None, &theme(), &fr_labels())
+            .expect("sans médiane");
         let trimmed = svg.trim();
         assert!(trimmed.contains("<svg"));
         assert!(trimmed.ends_with("</svg>"));
@@ -690,7 +766,7 @@ mod tests {
     fn radar_svg_utilise_couleur_primaire() {
         // Le contour, les sommets et le remplissage du polygone client utilisent la
         // couleur primaire : son code hex doit apparaître dans la sortie.
-        let svg = radar_svg(&sample_scores(), &theme()).expect("radar");
+        let svg = radar_svg(&sample_scores(), &theme(), &fr_labels()).expect("radar");
         assert!(
             contains_color(&svg, "#0B5FFF"),
             "la couleur primaire du thème doit apparaître dans le SVG radar"
@@ -700,7 +776,8 @@ mod tests {
     #[test]
     fn comparison_bars_svg_utilise_couleurs_du_theme() {
         let medians = sample_scores();
-        let svg = comparison_bars_svg(&sample_scores(), Some(&medians), &theme()).expect("barres");
+        let svg = comparison_bars_svg(&sample_scores(), Some(&medians), &theme(), &fr_labels())
+            .expect("barres");
         assert!(
             contains_color(&svg, "#0B5FFF"),
             "la couleur primaire (barre client) doit apparaître"
@@ -725,8 +802,10 @@ mod tests {
             governance: 40.0,
             culture: 52.0,
         };
-        let avec = comparison_bars_svg(&sample_scores(), Some(&medians), &theme()).expect("avec");
-        let sans = comparison_bars_svg(&sample_scores(), None, &theme()).expect("sans");
+        let avec = comparison_bars_svg(&sample_scores(), Some(&medians), &theme(), &fr_labels())
+            .expect("avec");
+        let sans =
+            comparison_bars_svg(&sample_scores(), None, &theme(), &fr_labels()).expect("sans");
         assert_ne!(
             avec, sans,
             "le SVG avec médiane doit différer du SVG sans médiane"
@@ -758,8 +837,8 @@ mod tests {
             governance: 0.0,
             culture: 100.0,
         };
-        let svg_hors = radar_svg(&hors_bornes, &theme()).expect("hors bornes");
-        let svg_bornes = radar_svg(&bornes, &theme()).expect("bornes");
+        let svg_hors = radar_svg(&hors_bornes, &theme(), &fr_labels()).expect("hors bornes");
+        let svg_bornes = radar_svg(&bornes, &theme(), &fr_labels()).expect("bornes");
         assert!(!svg_hors.is_empty());
         assert_eq!(
             svg_hors, svg_bornes,
@@ -785,9 +864,10 @@ mod tests {
             governance: 0.0,
             culture: 100.0,
         };
-        let svg_hors =
-            comparison_bars_svg(&hors_bornes, Some(&bornes), &theme()).expect("hors bornes");
-        let svg_bornes = comparison_bars_svg(&bornes, Some(&bornes), &theme()).expect("bornes");
+        let svg_hors = comparison_bars_svg(&hors_bornes, Some(&bornes), &theme(), &fr_labels())
+            .expect("hors bornes");
+        let svg_bornes =
+            comparison_bars_svg(&bornes, Some(&bornes), &theme(), &fr_labels()).expect("bornes");
         assert!(!svg_hors.is_empty());
         assert_eq!(svg_hors, svg_bornes);
     }
@@ -822,7 +902,8 @@ mod tests {
 
     #[test]
     fn radar_svg_clair_utilise_bordeaux_et_encre() {
-        let svg = radar_svg(&sample_scores(), &ChartTheme::light_paper()).expect("radar clair");
+        let svg = radar_svg(&sample_scores(), &ChartTheme::light_paper(), &fr_labels())
+            .expect("radar clair");
         assert!(
             contains_color(&svg, "#7A2436"),
             "le bordeaux du design system doit apparaitre dans le radar clair"
@@ -835,7 +916,8 @@ mod tests {
 
     #[test]
     fn radar_svg_clair_a_un_fond_papier_et_pas_d_encre_pleine() {
-        let svg = radar_svg(&sample_scores(), &ChartTheme::light_paper()).expect("radar clair");
+        let svg = radar_svg(&sample_scores(), &ChartTheme::light_paper(), &fr_labels())
+            .expect("radar clair");
         assert!(
             contains_color(&svg, "#F4EEE4"),
             "le fond papier doit etre present dans le radar clair"
@@ -856,8 +938,13 @@ mod tests {
             governance: 40.0,
             culture: 52.0,
         };
-        let svg = comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::light_paper())
-            .expect("barres claires");
+        let svg = comparison_bars_svg(
+            &sample_scores(),
+            Some(&medians),
+            &ChartTheme::light_paper(),
+            &fr_labels(),
+        )
+        .expect("barres claires");
         assert!(
             contains_color(&svg, "#7A2436"),
             "la barre client doit etre en bordeaux"
@@ -876,19 +963,29 @@ mod tests {
     #[test]
     fn rendus_clairs_deterministes() {
         let medians = sample_scores();
-        let radar_a = radar_svg(&sample_scores(), &ChartTheme::light_paper()).expect("radar a");
-        let radar_b = radar_svg(&sample_scores(), &ChartTheme::light_paper()).expect("radar b");
+        let radar_a =
+            radar_svg(&sample_scores(), &ChartTheme::light_paper(), &fr_labels()).expect("radar a");
+        let radar_b =
+            radar_svg(&sample_scores(), &ChartTheme::light_paper(), &fr_labels()).expect("radar b");
         assert_eq!(
             radar_a, radar_b,
             "radar clair deterministe octet pour octet"
         );
 
-        let barres_a =
-            comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::light_paper())
-                .expect("barres a");
-        let barres_b =
-            comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::light_paper())
-                .expect("barres b");
+        let barres_a = comparison_bars_svg(
+            &sample_scores(),
+            Some(&medians),
+            &ChartTheme::light_paper(),
+            &fr_labels(),
+        )
+        .expect("barres a");
+        let barres_b = comparison_bars_svg(
+            &sample_scores(),
+            Some(&medians),
+            &ChartTheme::light_paper(),
+            &fr_labels(),
+        )
+        .expect("barres b");
         assert_eq!(
             barres_a, barres_b,
             "barres claires deterministes octet pour octet"
@@ -906,32 +1003,42 @@ mod tests {
             governance: 100.0,
             culture: 100.0,
         };
-        assert!(!radar_svg(&zeros, &ChartTheme::light_paper())
+        assert!(!radar_svg(&zeros, &ChartTheme::light_paper(), &fr_labels())
             .expect("zeros")
             .is_empty());
-        assert!(!radar_svg(&hundreds, &ChartTheme::light_paper())
-            .expect("hundreds")
-            .is_empty());
+        assert!(
+            !radar_svg(&hundreds, &ChartTheme::light_paper(), &fr_labels())
+                .expect("hundreds")
+                .is_empty()
+        );
         // Mediane absente : seules les barres client, sans panic.
         assert!(
-            !comparison_bars_svg(&zeros, None, &ChartTheme::light_paper())
+            !comparison_bars_svg(&zeros, None, &ChartTheme::light_paper(), &fr_labels())
                 .expect("sans mediane")
                 .is_empty()
         );
-        assert!(
-            !comparison_bars_svg(&hundreds, Some(&zeros), &ChartTheme::light_paper())
-                .expect("limites")
-                .is_empty()
-        );
+        assert!(!comparison_bars_svg(
+            &hundreds,
+            Some(&zeros),
+            &ChartTheme::light_paper(),
+            &fr_labels()
+        )
+        .expect("limites")
+        .is_empty());
     }
 
     #[test]
     fn rendus_clairs_conservent_les_libelles_fr() {
         let medians = sample_scores();
-        let radar = radar_svg(&sample_scores(), &ChartTheme::light_paper()).expect("radar");
-        let barres =
-            comparison_bars_svg(&sample_scores(), Some(&medians), &ChartTheme::light_paper())
-                .expect("barres");
+        let radar =
+            radar_svg(&sample_scores(), &ChartTheme::light_paper(), &fr_labels()).expect("radar");
+        let barres = comparison_bars_svg(
+            &sample_scores(),
+            Some(&medians),
+            &ChartTheme::light_paper(),
+            &fr_labels(),
+        )
+        .expect("barres");
         assert!(contains_all_labels(&radar), "libelles FR du radar clair");
         assert!(
             contains_all_labels(&barres),

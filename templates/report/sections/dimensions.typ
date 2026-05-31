@@ -7,7 +7,7 @@
 #import "/components.typ": *
 
 #let dimensions(data, brand) = {
-  section-title("Analyse par dimension")
+  section-title(data.strings.report.section_radar)
 
   text(
     size: size-body,

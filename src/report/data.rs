@@ -10,9 +10,10 @@ use serde::Serialize;
 
 use crate::config::AppConfig;
 use crate::error::AppError;
+use crate::i18n::{Catalog, Locale};
 use crate::models::company_profile::{naf_label, size_label};
 use crate::models::{Assessment, CompanyProfile, DimensionScores, Score};
-use crate::report::charts::{comparison_bars_svg, radar_svg, ChartTheme};
+use crate::report::charts::{comparison_bars_svg, radar_svg, ChartTheme, DimensionLabels};
 use crate::report::provenance::DataSource;
 use crate::report::reference::audit_reference;
 use crate::scoring::Recommendations;
@@ -51,6 +52,11 @@ const USE_CASE_ANSWER_KEYS: [&str; 4] = ["q12_usecase", "q13_data", "q14_sponsor
 /// [`ReportData::build`].
 #[derive(Debug, Clone, Serialize)]
 pub struct ReportData {
+    /// Locale du rendu, propagee de bout en bout (spec 03). Selectionne les
+    /// chaines du catalogue injectees dans le payload Typst (`strings`/`locale`)
+    /// et les libellés des charts. Rendu epingle FR tant que la prose analytique
+    /// n'est pas traduite (decision tasks.md).
+    pub locale: Locale,
     /// Numero de reference d'audit `LUNA-YYYYMMDD-XXXXXX` (spec 03, AC 25).
     /// Serialise en chaine simple pour etre lu tel quel par le template Typst
     /// (`data.reference`).
@@ -213,26 +219,29 @@ impl ReportData {
         score: &Score,
         recs: &Recommendations,
         medians: Option<&DimensionScores>,
+        locale: Locale,
     ) -> Result<Self, AppError> {
+        // Chaines du catalogue pour la locale du rendu. Le rendu reste epingle FR
+        // au site d'appel de production tant que la prose analytique n'est pas
+        // traduite (decision tasks.md).
+        let strings = Catalog::global().get(locale);
+
         // SVG générés en interne : le radar n'utilise que les scores client, les
         // barres comparent a la médiane (None géré par charts en dégradation).
         // Theme ivoire et bordeaux (spec 08) : palette claire du design system
         // (fond papier, profil bordeaux, encre) pour s'accorder au fond papier de
-        // la page PDF.
+        // la page PDF. Libellés d'axe issus du catalogue de la locale (FR par
+        // defaut), construits une fois avant le dessin.
         let theme = ChartTheme::light_paper();
-        let radar = radar_svg(&score.by_dimension, &theme)?;
-        let comparison = comparison_bars_svg(&score.by_dimension, medians, &theme)?;
+        let labels = DimensionLabels::from_catalog(&strings.report.dimensions);
+        let radar = radar_svg(&score.by_dimension, &theme, &labels)?;
+        let comparison = comparison_bars_svg(&score.by_dimension, medians, &theme, &labels)?;
 
         let dimensions = build_dimensions(&score.by_dimension, medians);
         let score_block = build_score_block(score);
 
-        // Bloc gap de perception (spec 03, AC 22 a 24). La locale n'est pas encore
-        // propagee jusqu'ici : on lit le catalogue FR par defaut.
-        // TODO T-03-12 : remplacer Locale::Fr par la locale propagee.
-        let perception = crate::report::perception::build_perception_block(
-            score,
-            crate::i18n::Catalog::global().get(crate::i18n::Locale::Fr),
-        );
+        // Bloc gap de perception (spec 03, AC 22 a 24), lu dans la locale propagee.
+        let perception = crate::report::perception::build_perception_block(score, strings);
         let summary = build_summary(&dimensions, medians, recs);
         let use_case = build_use_case(assessment, score);
         let partial = is_partial(assessment);
@@ -276,6 +285,7 @@ impl ReportData {
         };
 
         Ok(ReportData {
+            locale,
             reference,
             meta,
             company,
@@ -653,6 +663,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build complet");
 
@@ -672,6 +683,7 @@ mod tests {
             &score_with(16.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert_eq!(d.score.gap_zone, GapZone::Surevaluation);
@@ -683,6 +695,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert_eq!(d.score.gap_zone, GapZone::Coherent);
@@ -694,6 +707,7 @@ mod tests {
             &score_with(-16.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert_eq!(d.score.gap_zone, GapZone::SousEvaluation);
@@ -708,6 +722,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert_eq!(d.score.level_label, "Niveau 2 - Reproductible");
@@ -725,6 +740,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build incomplet");
         assert!(d.partial);
@@ -763,6 +779,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build complet sans nouvelles questions");
         assert!(
@@ -779,6 +796,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         let json = serde_json::to_string(&d).expect("sérialisation JSON");
@@ -794,6 +812,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         let labels: Vec<&str> = d.dimensions.iter().map(|x| x.label_fr.as_str()).collect();
@@ -818,6 +837,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert!(d.methodology.len() >= 7);
@@ -847,6 +867,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             Some(&medians),
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert!(d.dimensions.iter().all(|x| x.median.is_some()));
@@ -857,6 +878,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert!(d_sans.dimensions.iter().all(|x| x.median.is_none()));
@@ -870,6 +892,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         let json = serde_json::to_string(&d).expect("json");
@@ -905,6 +928,7 @@ mod tests {
             &score_with(15.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert_eq!(
@@ -919,6 +943,7 @@ mod tests {
             &score_with(-15.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert_eq!(
@@ -938,6 +963,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         let v = serde_json::to_value(&d).expect("to_value");
@@ -1025,8 +1051,15 @@ mod tests {
             "sirene": { "naf_code": "62.01Z", "size_bucket": "PE" }
         });
 
-        let d = ReportData::build(&config(), &assessment, &score_with(0.0), &recs(), None)
-            .expect("build avec repli enrichment");
+        let d = ReportData::build(
+            &config(),
+            &assessment,
+            &score_with(0.0),
+            &recs(),
+            None,
+            crate::i18n::Locale::Fr,
+        )
+        .expect("build avec repli enrichment");
 
         // ReportMeta ne lit que les colonnes : reste vide.
         assert!(d.meta.naf_label.is_none());
@@ -1049,6 +1082,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         let v = serde_json::to_value(&d.action_plan).expect("to_value action_plan");
@@ -1074,6 +1108,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         let v = serde_json::to_value(&d.methodology).expect("to_value methodology");
@@ -1103,6 +1138,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert!(
@@ -1139,6 +1175,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             Some(&medians),
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert!(
@@ -1154,6 +1191,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         assert!(
@@ -1180,6 +1218,7 @@ mod tests {
             &score_with(0.0),
             &recs(),
             Some(&medians),
+            crate::i18n::Locale::Fr,
         )
         .expect("build");
         let by_key: std::collections::HashMap<&str, Option<u8>> =
@@ -1209,6 +1248,7 @@ mod tests {
             &score_with(0.0),
             &recs_vides,
             None,
+            crate::i18n::Locale::Fr,
         )
         .expect("build ne doit pas paniquer en mode dégradé");
 
@@ -1263,8 +1303,15 @@ mod tests {
             let mut assessment = complete_assessment();
             assessment.email = Some(email.clone());
 
-            let data = ReportData::build(&config(), &assessment, &score_with(0.0), &recs(), None)
-                .expect("build ReportData avec email");
+            let data = ReportData::build(
+                &config(),
+                &assessment,
+                &score_with(0.0),
+                &recs(),
+                None,
+                crate::i18n::Locale::Fr,
+            )
+            .expect("build ReportData avec email");
 
             let json = serde_json::to_string(&data).expect("serialisation JSON du ReportData");
             assert!(
