@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block title %}Audit etendu - {{ company_name }}{% endblock %}
+
+{% block content %}
+<section class="extended-propose" lang="fr">
+  <header>
+    <p class="kicker">{{ company_name }}</p>
+    <h1>Passez a l'audit etendu</h1>
+  </header>
+  <p>
+    Vous avez termine votre audit solo. L'audit etendu interroge 3 a 8 collegues
+    sur la maturite AI de votre entreprise et compare les perceptions par profil.
+    Le rapport ajoute une carte de chaleur, le top 3 des zones de friction et un
+    plan d'action repondere.
+  </p>
+  <p class="note">
+    Vos invites repondent a 6 questions en environ 3 minutes. Leurs reponses sont
+    anonymes et agregees par profil. Une seule campagne gratuite par entreprise
+    tous les 6 mois.
+  </p>
+  <a class="btn-primary" href="/audit/{{ audit_id }}/extend/compose"
+     style="background: {{ primary_color }}">
+    Composer les invitations
+  </a>
+</section>
+{% endblock %}

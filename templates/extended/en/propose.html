@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+
+{% block title %}Extended audit - {{ company_name }}{% endblock %}
+
+{% block content %}
+<section class="extended-propose" lang="en">
+  <header>
+    <p class="kicker">{{ company_name }}</p>
+    <h1>Move on to the extended audit</h1>
+  </header>
+  <p>
+    You completed your solo audit. The extended audit surveys 3 to 8 colleagues
+    on your company AI maturity and compares perceptions by profile. The report
+    adds a heatmap, the top 3 friction zones and a reweighted action plan.
+  </p>
+  <p class="note">
+    Your invitees answer 6 questions in about 3 minutes. Their answers are
+    anonymous and aggregated by profile. One free campaign per company every 6
+    months.
+  </p>
+  <a class="btn-primary" href="/audit/{{ audit_id }}/extend/compose"
+     style="background: {{ primary_color }}">
+    Compose invitations
+  </a>
+</section>
+{% endblock %}

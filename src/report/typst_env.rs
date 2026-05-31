@@ -72,6 +72,41 @@ const INPUT_DATA_KEY: &str = "data";
 /// Contenu de la source principale du rapport (`/report.typ`), embarque.
 pub const REPORT_MAIN_TYP: &str = include_str!("../../templates/report/report.typ");
 
+/// Contenu de la source principale du rapport ETENDU (spec 02), embarque.
+///
+/// Reprend la sequence solo et insere les sections etendues. Enregistre au meme
+/// chemin virtuel `/report.typ` que le solo (par `with_extended_report_templates`),
+/// donc les deux mains ne coexistent jamais dans un meme World.
+pub const EXTENDED_REPORT_MAIN_TYP: &str =
+    include_str!("../../templates/report/extended_report.typ");
+
+/// Sources `.typ` additionnelles des sections etendues (spec 02), embarquees et
+/// indexees par leur chemin virtuel. Enregistrees EN PLUS des sources solo par
+/// `with_extended_report_templates` : le rapport etendu reutilise toutes les
+/// sections solo (le plan ajuste importe meme `/sections/action_plan.typ`).
+pub const EXTENDED_REPORT_TEMPLATE_SOURCES: &[(&str, &str)] = &[
+    (
+        "/sections/extended_consensus.typ",
+        include_str!("../../templates/report/sections/extended_consensus.typ"),
+    ),
+    (
+        "/sections/extended_heatmap.typ",
+        include_str!("../../templates/report/sections/extended_heatmap.typ"),
+    ),
+    (
+        "/sections/extended_frictions.typ",
+        include_str!("../../templates/report/sections/extended_frictions.typ"),
+    ),
+    (
+        "/sections/extended_verbatims.typ",
+        include_str!("../../templates/report/sections/extended_verbatims.typ"),
+    ),
+    (
+        "/sections/extended_plan.typ",
+        include_str!("../../templates/report/sections/extended_plan.typ"),
+    ),
+];
+
 /// Sources `.typ` partagees du rapport (theme, composants, 7 sections),
 /// embarquees via `include_str!`, indexees par leur chemin virtuel absolu.
 ///
@@ -237,6 +272,20 @@ impl LunatechWorld {
         }
         for (path, content) in REPORT_ASSET_FILES {
             self = self.with_virtual_file(path, content.as_bytes().to_vec());
+        }
+        self
+    }
+
+    /// Enregistre les templates du rapport ETENDU (spec 02) : toutes les sources
+    /// solo (via [`with_report_templates`]) PLUS les sections etendues de
+    /// [`EXTENDED_REPORT_TEMPLATE_SOURCES`]. A utiliser conjointement avec
+    /// `LunatechWorld::new(EXTENDED_REPORT_MAIN_TYP.to_string())` et `with_inputs`.
+    /// Le rapport etendu reutilise integralement le design system solo, il ne fait
+    /// qu'ajouter des sections.
+    pub fn with_extended_report_templates(mut self) -> Self {
+        self = self.with_report_templates();
+        for (path, content) in EXTENDED_REPORT_TEMPLATE_SOURCES {
+            self = self.with_virtual_source(path, (*content).to_string());
         }
         self
     }

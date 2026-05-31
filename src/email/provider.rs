@@ -10,6 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::async_trait;
+use lettre::message::{header::ContentType, Mailbox, MultiPart, SinglePart};
+use lettre::transport::smtp::authentication::Credentials;
+use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use serde::Serialize;
 
 use crate::config::AppConfig;
@@ -146,17 +149,150 @@ impl EmailProvider for StubProvider {
     }
 }
 
+/// Provider SMTP standard via `lettre`, provider-agnostic (spec 02, T-02-04).
+///
+/// Detient un `AsyncSmtpTransport<Tokio1Executor>` construit une fois et clone a
+/// l'envoi : `lettre` concoit ce transport pour etre partage et pooler les
+/// connexions. TLS toujours actif via `rustls` (jamais d'envoi en clair) :
+/// STARTTLS sur le port 587 (defaut), TLS implicite sur le port 465.
+pub struct SmtpProvider {
+    transport: AsyncSmtpTransport<Tokio1Executor>,
+    from: Mailbox,
+    reply_to: Mailbox,
+}
+
+impl SmtpProvider {
+    /// Port standard du SMTP submissions en TLS implicite (TLS des la connexion).
+    const IMPLICIT_TLS_PORT: u16 = 465;
+
+    /// Construit le provider depuis la configuration SMTP de `AppConfig`.
+    ///
+    /// Le choix du mode TLS depend du port : 465 => TLS implicite (`relay`), tout
+    /// autre port (587 par defaut) => STARTTLS (`starttls_relay`). Renvoie une
+    /// `AppError::EmailSend` si une donnee de config est absente ou invalide
+    /// (host manquant, expediteur non parsable, echec d'initialisation TLS).
+    pub fn from_config(config: &AppConfig) -> AppResult<Self> {
+        let host = config.smtp_host.as_deref().ok_or_else(|| {
+            AppError::EmailSend("SMTP_HOST manquant pour le provider smtp".to_string())
+        })?;
+
+        let port = config.smtp_port;
+
+        // 465 : TLS implicite des l'ouverture de connexion. Sinon (587 et autres) :
+        // STARTTLS. Les deux builders activent rustls via la feature tokio1-rustls-tls.
+        let builder = if port == Self::IMPLICIT_TLS_PORT {
+            AsyncSmtpTransport::<Tokio1Executor>::relay(host)
+        } else {
+            AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host)
+        }
+        .map_err(|e| {
+            AppError::EmailSend(format!("initialisation du transport SMTP echouee : {e}"))
+        })?;
+
+        let login = config.smtp_login.clone().unwrap_or_default();
+        let password = config.smtp_password.clone().unwrap_or_default();
+        let credentials = Credentials::new(login, password);
+
+        let transport = builder.port(port).credentials(credentials).build();
+
+        let from = config.email_from.parse::<Mailbox>().map_err(|e| {
+            AppError::EmailSend(format!("EMAIL_FROM invalide pour le provider smtp : {e}"))
+        })?;
+
+        // L'adresse de reponse retombe sur l'expediteur si elle n'est pas parsable,
+        // pour ne pas bloquer l'envoi sur un detail d'en-tete.
+        let reply_to = config
+            .email_reply_to
+            .parse::<Mailbox>()
+            .unwrap_or_else(|_| from.clone());
+
+        Ok(Self {
+            transport,
+            from,
+            reply_to,
+        })
+    }
+
+    /// Construit le `lettre::Message` multipart (texte + HTML) depuis le message
+    /// sortant. Le corps alternatif laisse le client choisir le rendu disponible.
+    fn build_message(&self, msg: &OutgoingEmail) -> AppResult<Message> {
+        let to = msg.to.parse::<Mailbox>().map_err(|e| {
+            // L'adresse destinataire est une PII : on ne la reinjecte pas dans
+            // l'erreur, seul le motif de parsing est conserve.
+            AppError::EmailSend(format!("adresse destinataire invalide : {e}"))
+        })?;
+
+        Message::builder()
+            .from(self.from.clone())
+            .reply_to(self.reply_to.clone())
+            .to(to)
+            .subject(&msg.subject)
+            .multipart(
+                MultiPart::alternative()
+                    .singlepart(
+                        SinglePart::builder()
+                            .header(ContentType::TEXT_PLAIN)
+                            .body(msg.text_body.clone()),
+                    )
+                    .singlepart(
+                        SinglePart::builder()
+                            .header(ContentType::TEXT_HTML)
+                            .body(msg.html_body.clone()),
+                    ),
+            )
+            .map_err(|e| AppError::EmailSend(format!("construction du message echouee : {e}")))
+    }
+}
+
+#[async_trait]
+impl EmailProvider for SmtpProvider {
+    async fn send(&self, msg: &OutgoingEmail) -> AppResult<()> {
+        let message = self.build_message(msg)?;
+
+        // Timeout 3 s (regle d'or projet) sur l'aller-retour SMTP. Toute erreur,
+        // y compris l'expiration du timeout, est tracee et mappee en EmailSend
+        // sans fuite du mot de passe (lettre ne l'inclut pas dans ses erreurs).
+        let result = tokio::time::timeout(SEND_TIMEOUT, self.transport.send(message)).await;
+
+        match result {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(e)) => {
+                let detail: String = format!("envoi SMTP echoue : {e}")
+                    .chars()
+                    .take(200)
+                    .collect();
+                tracing::error!("{detail}");
+                Err(AppError::EmailSend(detail))
+            }
+            Err(_) => {
+                let detail = format!("envoi SMTP expire apres {} s", SEND_TIMEOUT.as_secs());
+                tracing::error!("{detail}");
+                Err(AppError::EmailSend(detail))
+            }
+        }
+    }
+}
+
 /// Selectionne le provider email selon la configuration.
 ///
-/// `"resend"` construit un [`ResendProvider`] (la presence de la cle est garantie
-/// par la validation de `AppConfig::from_env`). Toute autre valeur retombe sur le
-/// [`StubProvider`], adapte au dev et aux tests sans cle API.
+/// `"resend"` construit un [`ResendProvider`] et `"smtp"` un [`SmtpProvider`] (la
+/// presence des secrets requis est garantie par la validation de
+/// `AppConfig::from_env`). Toute autre valeur retombe sur le [`StubProvider`],
+/// adapte au dev et aux tests sans cle ni serveur SMTP.
+///
+/// La construction du [`SmtpProvider`] peut echouer (config invalide) : on
+/// panique alors au DEMARRAGE avec un message clair, comportement tolere pour
+/// l'init et coherent avec la validation deja faite par `AppConfig`.
 pub fn from_config(config: &AppConfig) -> Arc<dyn EmailProvider> {
     match config.email_provider.as_str() {
         "resend" => {
             let key = config.email_provider_api_key.clone().unwrap_or_default();
             Arc::new(ResendProvider::new(key))
         }
+        "smtp" => match SmtpProvider::from_config(config) {
+            Ok(provider) => Arc::new(provider),
+            Err(e) => panic!("provider SMTP non initialisable au demarrage : {e}"),
+        },
         _ => Arc::new(StubProvider::new()),
     }
 }
@@ -199,5 +335,62 @@ mod tests {
             .send(&message_de_test())
             .await
             .expect("le provider par defaut doit etre le stub");
+    }
+
+    fn config_smtp(port: u16) -> AppConfig {
+        AppConfig {
+            email_provider: "smtp".into(),
+            smtp_host: Some("smtp.lunatech.test".into()),
+            smtp_port: port,
+            smtp_login: Some("audit@lunatech.test".into()),
+            smtp_password: Some("secret".into()),
+            ..AppConfig::for_tests()
+        }
+    }
+
+    #[test]
+    fn smtp_provider_se_construit_en_starttls_sur_587() {
+        // On verifie uniquement la construction du transport : aucun envoi reel,
+        // aucune connexion socket n'est ouverte ici.
+        let provider = SmtpProvider::from_config(&config_smtp(587))
+            .expect("construction STARTTLS sur 587 doit reussir");
+        // Le message multipart doit aussi se construire pour un destinataire valide.
+        provider
+            .build_message(&message_de_test())
+            .expect("le message multipart doit se construire");
+    }
+
+    #[test]
+    fn smtp_provider_se_construit_en_tls_implicite_sur_465() {
+        let provider = SmtpProvider::from_config(&config_smtp(465))
+            .expect("construction TLS implicite sur 465 doit reussir");
+        provider
+            .build_message(&message_de_test())
+            .expect("le message multipart doit se construire");
+    }
+
+    #[test]
+    fn smtp_provider_echoue_sans_host() {
+        let config = AppConfig {
+            email_provider: "smtp".into(),
+            smtp_host: None,
+            ..AppConfig::for_tests()
+        };
+        assert!(matches!(
+            SmtpProvider::from_config(&config),
+            Err(AppError::EmailSend(_))
+        ));
+    }
+
+    #[test]
+    fn smtp_provider_rejette_un_destinataire_invalide() {
+        let provider =
+            SmtpProvider::from_config(&config_smtp(587)).expect("construction doit reussir");
+        let mut msg = message_de_test();
+        msg.to = "pas une adresse".into();
+        assert!(matches!(
+            provider.build_message(&msg),
+            Err(AppError::EmailSend(_))
+        ));
     }
 }

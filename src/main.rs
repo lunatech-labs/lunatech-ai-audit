@@ -19,6 +19,11 @@ mod config;
 mod email;
 mod enrichment;
 mod error;
+// Audit etendu multi-repondants (spec 02). Le domaine et les acces base sont
+// poses par le Lot C ; les consommateurs (scheduler, routes) viennent ensuite,
+// d'ou des avertissements de code mort temporaires.
+#[allow(dead_code)]
+mod extended;
 // API i18n introduite par la spec 03, consommee par les taches suivantes
 // (rendu Typst, charts, emails, routes). Les avertissements de code mort
 // disparaitront a mesure que ces consommateurs sont branches.
@@ -27,6 +32,9 @@ mod i18n;
 mod models;
 mod report;
 mod routes;
+// Tache periodique de l'audit etendu (spec 02). Cablee dans main, sa logique de
+// tick est extraite dans `scheduler::run_tick` pour rester testable sans boucle.
+mod scheduler;
 mod scoring;
 
 use config::AppConfig;
@@ -64,6 +72,10 @@ async fn main() -> Result<()> {
         token_cache: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
         email,
     };
+
+    // Tache de fond de l'audit etendu : cloture, rapports, purge RGPD. Detachee,
+    // elle ne bloque pas l'amorcage du serveur (spec 02, T-02-13).
+    scheduler::spawn_scheduler(state.clone());
 
     let app = Router::new()
         .merge(routes::router(state.clone()))

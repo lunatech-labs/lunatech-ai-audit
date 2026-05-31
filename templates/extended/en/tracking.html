@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+
+{% block title %}Campaign tracking - {{ company_name }}{% endblock %}
+
+{% block content %}
+<section class="extended-tracking" lang="en">
+  <header>
+    <p class="kicker">{{ company_name }}</p>
+    <h1>Tracking your extended audit</h1>
+  </header>
+  <p>
+    Number of answers received per profile. Individual answers are never shown:
+    they are anonymous and aggregated.
+  </p>
+
+  <p class="status">Campaign status: {{ state_label }}</p>
+
+  <ul class="role-counts">
+    <li><span>Decision maker</span><span>{{ count_decideur }}</span></li>
+    <li><span>Manager</span><span>{{ count_manager }}</span></li>
+    <li><span>Technical</span><span>{{ count_technique }}</span></li>
+    <li><span>Operational</span><span>{{ count_operationnel }}</span></li>
+  </ul>
+
+  <p class="note">Total answers: {{ total }}</p>
+  <p class="note">
+    The report is generated automatically once 3 answers are received or after 7
+    days, then sent to the commissioner.
+  </p>
+</section>
+{% endblock %}

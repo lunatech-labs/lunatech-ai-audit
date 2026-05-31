@@ -21,7 +21,9 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::email::templates::{render_bodies, ReportLinkContext};
+    use crate::email::templates::{
+        render_bodies, render_invitation_bodies, InvitationContext, ReportLinkContext,
+    };
     use crate::i18n::Locale;
 
     // Contenu brut des deux catalogues, capture a la compilation : on teste la
@@ -87,6 +89,36 @@ mod tests {
                 assert!(
                     emoji.is_empty(),
                     "emoji(s) interdit(s) dans le corps {genre} {locale} : {emoji:?}"
+                );
+            }
+        }
+    }
+
+    // Spec 02, T-02-16 : les quatre rendus de l'email d'invitation (html + texte,
+    // FR + EN) sont eux aussi exempts d'em dash, d'en dash et d'emoji. On etend
+    // ici le canary email a la nouvelle famille de templates d'invitation.
+    #[test]
+    fn t0216_corps_invitation_fr_et_en_sans_em_dash_en_dash_ni_emoji() {
+        let ctx = InvitationContext {
+            link: "http://localhost:3000/invite/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            deadline: "30/06/2026",
+        };
+        for locale in [Locale::Fr, Locale::En] {
+            let (html, text) = render_invitation_bodies(locale, &ctx)
+                .unwrap_or_else(|e| panic!("rendu de l'invitation {locale} echoue : {e:?}"));
+            for (genre, corps) in [("html", &html), ("texte", &text)] {
+                assert!(
+                    !corps.contains('\u{2014}'),
+                    "em dash (U+2014) interdit dans l'invitation {genre} {locale}"
+                );
+                assert!(
+                    !corps.contains('\u{2013}'),
+                    "en dash (U+2013) interdit dans l'invitation {genre} {locale}"
+                );
+                let emoji: Vec<char> = corps.chars().filter(|c| est_emoji(*c)).collect();
+                assert!(
+                    emoji.is_empty(),
+                    "emoji(s) interdit(s) dans l'invitation {genre} {locale} : {emoji:?}"
                 );
             }
         }

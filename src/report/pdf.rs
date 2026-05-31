@@ -17,8 +17,8 @@ use typst::eval::Tracer;
 use typst::foundations::Smart;
 
 use crate::error::AppError;
-use crate::report::typst_env::{self, LunatechWorld, REPORT_MAIN_TYP};
-use crate::report::ReportData;
+use crate::report::typst_env::{self, LunatechWorld, EXTENDED_REPORT_MAIN_TYP, REPORT_MAIN_TYP};
+use crate::report::{ExtendedReportData, ReportData};
 
 /// Delai maximal accorde au rendu d'un PDF (compilation Typst + export).
 ///
@@ -124,6 +124,62 @@ pub async fn render_pdf(data: ReportData) -> Result<Vec<u8>, AppError> {
     resultat?
 }
 
+/// Compile le rapport ETENDU Typst (spec 02) et exporte le PDF.
+///
+/// Memes invariants que [`build`] (verrou de compilation, export deterministe,
+/// diagnostics jamais exposes bruts). Reutilise le World canonique du rapport via
+/// `with_extended_report_templates` (toutes les sections solo plus les sections
+/// etendues) et la source principale `EXTENDED_REPORT_MAIN_TYP`. Le payload aplatit
+/// le `ReportData` solo a la racine et greffe `data.extended` et `data.strings`.
+pub fn build_extended(data: &ExtendedReportData) -> Result<Vec<u8>, AppError> {
+    let json = extended_report_payload_json(data)?;
+
+    let document = typst_env::with_compile_lock(|| {
+        let world = LunatechWorld::new(EXTENDED_REPORT_MAIN_TYP.to_string())
+            .with_extended_report_templates()
+            .with_inputs(json);
+        let mut tracer = Tracer::new();
+        typst::compile(&world, &mut tracer)
+    })
+    .map_err(|diagnostics| {
+        let detail = format_diagnostics(&diagnostics);
+        tracing::error!(diagnostics = %detail, "compilation Typst du rapport etendu échouée");
+        AppError::Pdf(format!("compilation du rapport etendu : {detail}"))
+    })?;
+
+    let bytes = typst_pdf::pdf(&document, Smart::Auto, None);
+    Ok(bytes)
+}
+
+/// Rend le PDF du rapport ETENDU de facon asynchrone, avec timeout et purge cache.
+///
+/// Strictement analogue a [`render_pdf`] : compilation CPU-bound sous
+/// `spawn_blocking`, enveloppe de timeout [`PDF_RENDER_TIMEOUT`], puis
+/// `comemo::evict` sous le verrou de compilation. Le rendu reste epingle FR au
+/// site d'appel (le `base.locale` est porte par `data`). Appele par le scheduler,
+/// pas par un handler interactif.
+pub async fn render_extended_pdf(data: ExtendedReportData) -> Result<Vec<u8>, AppError> {
+    let rendu = tokio::task::spawn_blocking(move || build_extended(&data));
+
+    let resultat = match tokio::time::timeout(PDF_RENDER_TIMEOUT, rendu).await {
+        Ok(join_result) => join_result.map_err(|e| {
+            tracing::error!(error = %e, "join de la tache de rendu PDF etendu échoué");
+            AppError::PdfRender(format!("échec de la tâche de rendu etendu : {e}"))
+        }),
+        Err(_) => {
+            tracing::error!(
+                timeout_s = PDF_RENDER_TIMEOUT.as_secs(),
+                "rendu PDF etendu expiré"
+            );
+            Err(AppError::PdfTimeout)
+        }
+    };
+
+    typst_env::with_compile_lock(|| comemo::evict(PDF_CACHE_MAX_AGE));
+
+    resultat?
+}
+
 /// Construit la chaine JSON injectee dans le World Typst (`sys.inputs.at("data")`).
 ///
 /// Sérialise le [`ReportData`] en `Value` puis greffe le nœud `strings` (le
@@ -148,6 +204,32 @@ pub(crate) fn report_payload_json(data: &ReportData) -> Result<String, AppError>
     serde_json::to_string(&payload).map_err(|e| {
         tracing::error!(error = %e, "sérialisation JSON du payload échouée");
         AppError::Pdf(format!("sérialisation du payload du rapport : {e}"))
+    })
+}
+
+/// Construit la chaine JSON du rapport ETENDU injectee dans le World Typst.
+///
+/// Le `ReportData` solo est aplati a la racine (`#[serde(flatten)]`), donc le
+/// template lit `data.company`, `data.score`, etc. comme le solo, plus
+/// `data.extended.*`. On greffe le noeud `strings` (catalogue de `base.locale`)
+/// exactement comme le solo. Comme `base` est aplati, l'invariant de non-fuite de
+/// l'email (le `ReportData` n'embarque jamais l'email client) tient ici aussi.
+pub(crate) fn extended_report_payload_json(data: &ExtendedReportData) -> Result<String, AppError> {
+    let mut payload = serde_json::to_value(data).map_err(|e| {
+        tracing::error!(error = %e, "sérialisation JSON de l'ExtendedReportData échouée");
+        AppError::Pdf(format!("sérialisation des données du rapport etendu : {e}"))
+    })?;
+    if let Some(obj) = payload.as_object_mut() {
+        let strings = crate::i18n::Catalog::global().get(data.base.locale);
+        let strings_value = serde_json::to_value(strings).map_err(|e| {
+            tracing::error!(error = %e, "sérialisation JSON du catalogue échouée");
+            AppError::Pdf(format!("sérialisation du catalogue : {e}"))
+        })?;
+        obj.insert("strings".to_string(), strings_value);
+    }
+    serde_json::to_string(&payload).map_err(|e| {
+        tracing::error!(error = %e, "sérialisation JSON du payload etendu échouée");
+        AppError::Pdf(format!("sérialisation du payload du rapport etendu : {e}"))
     })
 }
 
@@ -1154,6 +1236,216 @@ mod tests {
         assert!(
             emoji.is_empty(),
             "emoji(s) interdit(s) dans le PDF rendu : {emoji:?}"
+        );
+    }
+
+    // --- T-02-15 : rapport ETENDU (donnees + rendu PDF) -------------------------
+
+    use crate::extended::consensus::compute_consensus;
+    use crate::extended::invitation::Role;
+    use crate::extended::response::ExtendedResponse;
+    use crate::extended::verbatim::Verbatim;
+    use crate::report::charts::{ChartTheme, DimensionLabels};
+    use crate::report::extended_charts::heatmap_svg;
+    use crate::report::ExtendedReportData;
+
+    // Reponse d'invite de fixture, rattachee a un role.
+    fn reponse_etendue(
+        role: Role,
+        answers: serde_json::Value,
+        libre: Option<&str>,
+    ) -> ExtendedResponse {
+        ExtendedResponse {
+            id: "r".into(),
+            campaign_id: "c".into(),
+            role,
+            answers,
+            free_text: libre.map(str::to_string),
+            submitted_at: chrono::Utc::now(),
+        }
+    }
+
+    // Construit un ExtendedReportData de fixture : rapport solo complet du
+    // commanditaire + consensus sur 4 reponses (friction marquee sur la Strategie)
+    // + verbatims + heatmap SVG. Rendu FR (epingle).
+    fn extended_report_data_complet() -> ExtendedReportData {
+        use crate::i18n::Locale;
+        let base = report_data_complet();
+        let responses = vec![
+            reponse_etendue(
+                Role::Decideur,
+                serde_json::json!({ "q3_stage": 5, "q7_talents": 4, "q9_culture": 4 }),
+                Some("La direction avance plus vite que le terrain."),
+            ),
+            reponse_etendue(
+                Role::Manager,
+                serde_json::json!({ "q3_stage": 2, "q7_talents": 3, "q9_culture": 3 }),
+                Some("Manque de temps pour se former serieusement."),
+            ),
+            reponse_etendue(
+                Role::Technique,
+                serde_json::json!({ "q3_stage": 2, "q7_talents": 4, "q9_culture": 2 }),
+                Some("Les donnees ne sont pas pretes pour l'AI."),
+            ),
+            reponse_etendue(
+                Role::Operationnel,
+                serde_json::json!({ "q3_stage": 1, "q7_talents": 2, "q9_culture": 2 }),
+                Some("On ne voit pas encore l'interet au quotidien."),
+            ),
+        ];
+        let consensus = compute_consensus(&responses);
+        let verbatims: Vec<Verbatim> = crate::extended::verbatim::extract_verbatims(&responses);
+        let labels = DimensionLabels::from_catalog(
+            &crate::i18n::Catalog::global()
+                .get(Locale::Fr)
+                .report
+                .dimensions,
+        );
+        let svg = heatmap_svg(&consensus, &ChartTheme::light_paper(), &labels).expect("heatmap");
+        ExtendedReportData::assemble(base, &consensus, &verbatims, svg, Locale::Fr)
+    }
+
+    // build_extended doit produire un PDF valide (en-tete %PDF-, trailer %%EOF) de
+    // taille raisonnable.
+    #[test]
+    #[serial_test::serial(typst)]
+    fn build_extended_renvoie_un_pdf_valide() {
+        let pdf = build_extended(&extended_report_data_complet()).expect("build PDF etendu");
+        assert!(pdf.starts_with(b"%PDF-"), "en-tete %PDF- attendu");
+        let queue = &pdf[pdf.len().saturating_sub(64)..];
+        assert!(
+            queue.windows(5).any(|w| w == b"%%EOF"),
+            "le PDF etendu doit se terminer par %%EOF"
+        );
+        const PLANCHER: usize = 2 * 1024;
+        const PLAFOND: usize = 4 * 1024 * 1024;
+        assert!(
+            pdf.len() > PLANCHER,
+            "PDF etendu trop petit : {} octets",
+            pdf.len()
+        );
+        assert!(
+            pdf.len() < PLAFOND,
+            "PDF etendu trop gros : {} octets",
+            pdf.len()
+        );
+    }
+
+    // render_extended_pdf (chemin async) doit produire un PDF valide via
+    // spawn_blocking + timeout + evict, sans alterer la sortie de build_extended.
+    #[tokio::test]
+    #[serial_test::serial(typst)]
+    async fn render_extended_pdf_renvoie_un_pdf_valide() {
+        let pdf = render_extended_pdf(extended_report_data_complet())
+            .await
+            .expect("render_extended_pdf");
+        assert!(pdf.starts_with(b"%PDF-"), "en-tete %PDF- attendu");
+    }
+
+    // T-02-15 (coeur) : le texte du PDF etendu contient les titres des sections
+    // etendues (consensus, heatmap, frictions, verbatims, plan ajuste), au moins un
+    // verbatim, la mention de l'ecart-type/consensus, ET les sections solo (titre
+    // de methodologie, entreprise auditee, provenance). Les titres sont lus depuis
+    // le catalogue FR pour rester aligne sur locales/fr.toml.
+    #[test]
+    #[serial_test::serial(typst)]
+    fn rapport_etendu_contient_les_sections_etendues_et_solo() {
+        use crate::i18n::{Catalog, Locale};
+        let data = extended_report_data_complet();
+        let texte = texte_pdf(&build_extended(&data).expect("build PDF etendu"));
+        let ext = &Catalog::global().get(Locale::Fr).extended;
+
+        // Titres des cinq sections etendues.
+        for titre in [
+            ext.consensus_title.as_str(),
+            ext.heatmap_title.as_str(),
+            ext.frictions_title.as_str(),
+            ext.verbatims_title.as_str(),
+            ext.plan_title.as_str(),
+        ] {
+            assert!(
+                texte.contains(titre),
+                "titre de section etendue absent du PDF : {titre:?}.\nTexte : {texte}"
+            );
+        }
+
+        // Au moins un verbatim de la fixture (fragment court et stable).
+        assert!(
+            texte.contains("terrain") || texte.contains("former") || texte.contains("donnees"),
+            "aucun verbatim retrouve dans le PDF etendu"
+        );
+
+        // Mention de l'ecart-type / consensus (libelle du catalogue). L'en-tete du
+        // tableau est typographie en majuscules par le template (upper(...)), on
+        // compare donc en minuscules pour rester robuste a la casse.
+        let texte_min = texte.to_lowercase();
+        assert!(
+            texte_min.contains(&ext.consensus_stddev_label.to_lowercase())
+                || texte_min.contains(&ext.consensus_mean_label.to_lowercase()),
+            "mention d'ecart-type ou de moyenne (consensus) absente du PDF.\nTexte : {texte}"
+        );
+
+        // Sections solo conservees : nom de l'entreprise et methodologie.
+        assert!(
+            texte.contains("Acme"),
+            "entreprise auditee absente (section solo)"
+        );
+        let texte_sans_accent: String = texte
+            .chars()
+            .map(|c| match c {
+                'é' | 'è' | 'ê' | 'ë' => 'e',
+                'É' => 'E',
+                other => other,
+            })
+            .collect();
+        assert!(
+            texte_sans_accent.contains("Methodologie"),
+            "section methodologie solo absente du rapport etendu"
+        );
+    }
+
+    // T-02-15 : le rapport etendu rendu en FR ne contient ni em dash, ni en dash,
+    // ni emoji (regle d'entreprise Lunatech), et aucun email canary ne fuit.
+    #[test]
+    #[serial_test::serial(typst)]
+    fn rapport_etendu_sans_em_dash_emoji_ni_email_canary() {
+        const CANARY: &str = "unique-canary-xyz@example.test";
+        let mut base_assessment = assessment_complet();
+        base_assessment.email = Some(CANARY.to_string());
+
+        // On reconstruit une base avec l'email canary, le reste de la fixture est
+        // inchange (consensus, verbatims, heatmap).
+        let base = ReportData::build(
+            &config_test(),
+            &base_assessment,
+            &score_test(),
+            &recs_test(),
+            Some(&dims_test()),
+            crate::i18n::Locale::Fr,
+        )
+        .expect("build base avec canary");
+        let mut data = extended_report_data_complet();
+        data.base = base;
+
+        let pdf = build_extended(&data).expect("build PDF etendu");
+        let texte = texte_pdf(&pdf);
+
+        assert!(
+            !texte.contains('\u{2014}'),
+            "em dash interdit dans le PDF etendu"
+        );
+        assert!(
+            !texte.contains('\u{2013}'),
+            "en dash interdit dans le PDF etendu"
+        );
+        let emoji: Vec<char> = texte.chars().filter(|c| est_emoji(*c)).collect();
+        assert!(
+            emoji.is_empty(),
+            "emoji interdit dans le PDF etendu : {emoji:?}"
+        );
+        assert!(
+            !pdf.windows(CANARY.len()).any(|w| w == CANARY.as_bytes()),
+            "l'email canary ne doit apparaitre nulle part dans le PDF etendu"
         );
     }
 }

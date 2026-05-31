@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+
+{% block title %}Suivi de campagne - {{ company_name }}{% endblock %}
+
+{% block content %}
+<section class="extended-tracking" lang="fr">
+  <header>
+    <p class="kicker">{{ company_name }}</p>
+    <h1>Suivi de votre audit etendu</h1>
+  </header>
+  <p>
+    Nombre de reponses recues par profil. Les reponses individuelles ne sont
+    jamais affichees : elles sont anonymes et agregees.
+  </p>
+
+  <p class="status">Statut de la campagne : {{ state_label }}</p>
+
+  <ul class="role-counts">
+    <li><span>Decideur</span><span>{{ count_decideur }}</span></li>
+    <li><span>Manager</span><span>{{ count_manager }}</span></li>
+    <li><span>Technique</span><span>{{ count_technique }}</span></li>
+    <li><span>Operationnel</span><span>{{ count_operationnel }}</span></li>
+  </ul>
+
+  <p class="note">Total des reponses : {{ total }}</p>
+  <p class="note">
+    Le rapport est genere automatiquement des que 3 reponses sont recues ou apres
+    7 jours, puis envoye au commanditaire.
+  </p>
+</section>
+{% endblock %}

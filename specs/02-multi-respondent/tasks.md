@@ -35,7 +35,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Q11 est posée dans le questionnaire, sa réponse arrive dans `answers` (vérifié par un test de parsing), et le score de référence du seed reste inchangé.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -47,7 +47,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : `sqlx migrate run` (ou `cargo test` avec migrations) passe sur une base neuve et sur une base peuplée d'audits solo. Les FK vers `assessment` sont valides. Vérifiable : insertion d'une `extended_response` sans colonne token possible.
 **Effort estimé** : ~45 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -59,7 +59,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Démarrage avec `EMAIL_PROVIDER=smtp` sans `SMTP_HOST` échoue avec un message explicite. `EMAIL_PROVIDER=stub` démarre sans clés SMTP. Test unitaire : le `Debug` de `AppConfig` ne contient pas le mot de passe.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -71,7 +71,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test unitaire : chaque variante produit le bon code HTTP via `IntoResponse`. `SmtpSend` n'expose pas de réponse HTTP. `cargo build` passe.
 **Effort estimé** : ~35 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -83,7 +83,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test unitaire : `SmtpProvider` se construit en mode STARTTLS sur 587 et TLS implicite sur 465. `StubProvider` reste utilisable en CI. `cargo build` avec lettre passe sans tirer native-tls.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -95,7 +95,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test d'intégration sur DB de test : insertion d'une campagne, d'invitations et de réponses, relecture cohérente, comptage par rôle correct. `cargo test` passe.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -107,7 +107,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test unitaire : la constante contient exactement 6 questions, dont une libre, mappées à Stratégie/Talent/Culture, et chaque question non libre référence un identifiant de question solo valide. Couvre AC #4.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -119,7 +119,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test unitaire sur DB de test : campagne ouverte il y a 5 mois => false, il y a 7 mois => true. Couvre l'anti-abus de la spec.
 **Effort estimé** : ~30 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -131,7 +131,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test d'intégration : 4 invités => 1 campagne + 4 invitations en état `open`, tokens uniques et non séquentiels. 2 invités => `InviteCountInvalid`. SIREN déjà utilisé < 6 mois => `ExtendedAuditQuotaReached`. Couvre AC #2, #3.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -143,7 +143,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test unitaire (table de cas) : 2 réponses à J+1 => false ; 3 réponses à J+1 => true ; 0 réponse à J+6 => false ; 0 réponse à J+7 => true. Bornes exactes vérifiées. Couvre AC #7.
 **Effort estimé** : ~35 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -155,7 +155,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Tests unitaires : trois 80 => std_dev 0 ; 60/80/100 => std_dev calculé à la main ; Decideur 90 / terrain 50 => cette dimension en tête des frictions ; n<=3 => `low_sample_warning` true. Couvre AC #8 et le risque qualité.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -167,7 +167,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test unitaire : extraction de 3 à 6 citations, association au rôle. Property-test : un email injecté dans un champ libre n'apparaît pas dans le verbatim publié.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -179,7 +179,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test sur DB : campagne `report_sent` à J+31 => emails/token NULL, `state='purged'`, réponses intactes. Campagne à J+29 non touchée. Deux passes => même résultat (idempotence). Couvre AC #5, #9.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -191,7 +191,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test d'intégration avec intervalle court : campagne avec `opened_at` à J-8 et 0 réponse => le tick la passe `closed` puis `report_sent`, `StubProvider` reçoit 1 email. Si l'envoi échoue, `report_sent_at` reste NULL et est retenté. Couvre AC #7.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -203,7 +203,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test unitaire : `heatmap_svg` sur une matrice fixture produit un SVG valide contenant les 6 libellés de dimension et 4 libellés de profil. Le SVG contient le fond papier `#F4EEE4` et au moins une teinte de bordeaux pour l'intensité, et ne contient aucune couleur de l'ancien thème (pas de `#C9A961`, pas de fond encre `#0E0F13`). Couvre une partie d'AC #8.
 **Effort estimé** : ~45 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -215,7 +215,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test d'intégration : sur un `ExtendedReportData` fixture, `render_extended_pdf` produit un PDF où `lopdf` retrouve les sections consensus, heatmap, friction et au moins un verbatim, en plus des sections solo (dont la couverture `company` et la provenance). Le rendu utilise les jetons du thème actuel et aucun ancien gold/blue. La pagination du rapport solo n'est pas dégradée (non régression). Aucun em dash ni emoji, aucune chaîne email canary. Couvre AC #8.
 **Effort estimé** : ~55 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -227,7 +227,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test : le `Catalog` charge la section `[extended]` dans les deux langues sans clé manquante. Rendu d'un email d'invitation FR et EN sans clé non résolue. Aucun em dash ni emoji.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -239,7 +239,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : `GET /audit/:id/extend` => 200 page de proposition. `POST` valide => campagne créée et `StubProvider` reçoit les emails d'invitation. `GET /invite/:token-valide` => 200 formulaire une page. `POST` puis re-`POST` même token => 409. Token inconnu => 404, campagne close => 410. `GET /campaign/:id/tracking` => compteur par rôle sans réponse individuelle. Couvre AC #1, #2, #3, #4, #6.
 **Effort estimé** : ~55 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

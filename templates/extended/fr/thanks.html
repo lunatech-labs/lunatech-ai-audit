@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+
+{% block title %}Merci - {{ company_name }}{% endblock %}
+
+{% block content %}
+<section class="invitee-thanks" lang="fr">
+  <header>
+    <p class="kicker">{{ company_name }}</p>
+    <h1>Merci pour votre contribution</h1>
+  </header>
+  <p>
+    Vos reponses ont bien ete enregistrees. Elles sont anonymes et seront
+    agregees avec celles de vos collegues pour le rapport d'audit etendu.
+  </p>
+  <p class="note">Vous pouvez fermer cette page.</p>
+</section>
+{% endblock %}

@@ -1,10 +1,11 @@
 //! Chargement de la config depuis l'environnement (.env).
 
+use std::fmt;
 use std::net::SocketAddr;
 
 use anyhow::{Context, Result};
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct AppConfig {
     /// Adresse d'ecoute du serveur (hote et port), ex 0.0.0.0:3000.
     pub binding_address: SocketAddr,
@@ -36,7 +37,8 @@ pub struct AppConfig {
     // Rapport et email
     /// URL publique de base, sert a construire BASE_URL/rapport/<token>.
     pub base_url: String,
-    /// Provider d'envoi email, "stub" par defaut (aucun envoi reel).
+    /// Provider d'envoi email : "stub" (defaut, aucun envoi reel), "resend" ou
+    /// "smtp" (relais SMTP standard via lettre, provider-agnostic).
     pub email_provider: String,
     /// Cle API du provider email, requise uniquement si email_provider == "resend".
     pub email_provider_api_key: Option<String>,
@@ -46,6 +48,75 @@ pub struct AppConfig {
     pub email_reply_to: String,
     /// Email de contact Lunatech imprime dans le rapport et les emails.
     pub lunatech_contact_email: String,
+
+    // SMTP (audit etendu, spec 02). Requis uniquement si email_provider == "smtp".
+    /// Hote du relais SMTP, ex "smtp.lunatech.com". Requis si provider smtp.
+    pub smtp_host: Option<String>,
+    /// Port SMTP. 587 (STARTTLS, defaut) ou 465 (TLS implicite).
+    pub smtp_port: u16,
+    /// Identifiant SMTP. Requis si provider smtp.
+    pub smtp_login: Option<String>,
+    /// Mot de passe SMTP. Requis si provider smtp. Exclu du `Debug`, jamais loggue.
+    pub smtp_password: Option<String>,
+
+    /// Intervalle de scan du scheduler en secondes (defaut 900 soit 15 min).
+    pub scheduler_interval_secs: u64,
+}
+
+/// `Debug` ecrit a la main pour MASQUER `smtp_password` (et exclure
+/// `email_provider_api_key`, secret lui aussi). Un secret ne doit jamais
+/// apparaitre dans un log, fut-il un dump de config au demarrage.
+impl fmt::Debug for AppConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppConfig")
+            .field("binding_address", &self.binding_address)
+            .field("database_url", &self.database_url)
+            .field("insee_api_base", &self.insee_api_base)
+            .field("insee_api_key", &mask(&self.insee_api_key))
+            .field(
+                "recherche_entreprises_base",
+                &self.recherche_entreprises_base,
+            )
+            .field("annuaire_entreprises_base", &self.annuaire_entreprises_base)
+            .field("france_travail_base", &self.france_travail_base)
+            .field("france_travail_auth_base", &self.france_travail_auth_base)
+            .field("france_travail_client_id", &self.france_travail_client_id)
+            .field(
+                "france_travail_client_secret",
+                &mask(&self.france_travail_client_secret),
+            )
+            .field("bodacc_base", &self.bodacc_base)
+            .field("github_api_base", &self.github_api_base)
+            .field("github_token", &mask(&self.github_token))
+            .field("company_name", &self.company_name)
+            .field("company_primary_color", &self.company_primary_color)
+            .field("company_secondary_color", &self.company_secondary_color)
+            .field("base_url", &self.base_url)
+            .field("email_provider", &self.email_provider)
+            .field(
+                "email_provider_api_key",
+                &mask(&self.email_provider_api_key),
+            )
+            .field("email_from", &self.email_from)
+            .field("email_reply_to", &self.email_reply_to)
+            .field("lunatech_contact_email", &self.lunatech_contact_email)
+            .field("smtp_host", &self.smtp_host)
+            .field("smtp_port", &self.smtp_port)
+            .field("smtp_login", &self.smtp_login)
+            .field("smtp_password", &mask(&self.smtp_password))
+            .field("scheduler_interval_secs", &self.scheduler_interval_secs)
+            .finish()
+    }
+}
+
+/// Rend un secret optionnel non imprimable : "***" s'il est present, "None"
+/// sinon. Ne revele jamais la valeur, mais distingue present/absent pour le
+/// diagnostic.
+fn mask(secret: &Option<String>) -> &'static str {
+    match secret {
+        Some(_) => "***",
+        None => "None",
+    }
 }
 
 impl AppConfig {
@@ -117,14 +188,71 @@ impl AppConfig {
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| env_or("EMAIL_FROM", "Lunatech AI Audit <audit@lunatech.com>")),
             lunatech_contact_email: resolve_contact_email(),
+
+            smtp_host: std::env::var("SMTP_HOST").ok().filter(|s| !s.is_empty()),
+            smtp_port: env_or("SMTP_PORT", "587").parse().context(
+                "SMTP_PORT invalide, un entier de port est attendu, par exemple 587 ou 465",
+            )?,
+            smtp_login: std::env::var("SMTP_LOGIN").ok().filter(|s| !s.is_empty()),
+            smtp_password: std::env::var("SMTP_PASSWORD")
+                .ok()
+                .filter(|s| !s.is_empty()),
+            scheduler_interval_secs: env_or("SCHEDULER_INTERVAL_SECS", "900").parse().context(
+                "SCHEDULER_INTERVAL_SECS invalide, un nombre de secondes est attendu, par exemple 900",
+            )?,
         };
 
-        // EMAIL_PROVIDER_API_KEY devient requis des que le provider Resend est selectionne.
-        if config.email_provider == "resend" && config.email_provider_api_key.is_none() {
-            anyhow::bail!("EMAIL_PROVIDER_API_KEY est requis lorsque EMAIL_PROVIDER vaut resend");
-        }
+        config.validate_email_provider()?;
 
         Ok(config)
+    }
+
+    /// Valide la coherence du provider email choisi avec les cles fournies.
+    ///
+    /// - `resend` exige `EMAIL_PROVIDER_API_KEY`.
+    /// - `smtp` exige `SMTP_HOST`, `SMTP_LOGIN`, `SMTP_PASSWORD` et `EMAIL_FROM`.
+    /// - `stub` n'exige rien (defaut dev et CI).
+    ///
+    /// Echec rapide avec un message clair en francais : on prefere planter au
+    /// demarrage plutot que de laisser un envoi echouer silencieusement plus tard.
+    fn validate_email_provider(&self) -> Result<()> {
+        match self.email_provider.as_str() {
+            "resend" => {
+                if self.email_provider_api_key.is_none() {
+                    anyhow::bail!(
+                        "EMAIL_PROVIDER_API_KEY est requis lorsque EMAIL_PROVIDER vaut resend"
+                    );
+                }
+            }
+            "smtp" => {
+                let mut manquants = Vec::new();
+                if self.smtp_host.is_none() {
+                    manquants.push("SMTP_HOST");
+                }
+                if self.smtp_login.is_none() {
+                    manquants.push("SMTP_LOGIN");
+                }
+                if self.smtp_password.is_none() {
+                    manquants.push("SMTP_PASSWORD");
+                }
+                if self.email_from.trim().is_empty() {
+                    manquants.push("EMAIL_FROM");
+                }
+                if !manquants.is_empty() {
+                    anyhow::bail!(
+                        "EMAIL_PROVIDER vaut smtp mais ces variables sont manquantes : {}",
+                        manquants.join(", ")
+                    );
+                }
+            }
+            "stub" => {}
+            autre => {
+                anyhow::bail!(
+                    "EMAIL_PROVIDER invalide ({autre}), valeurs acceptees : resend, smtp, stub"
+                );
+            }
+        }
+        Ok(())
     }
 }
 
@@ -158,6 +286,11 @@ impl AppConfig {
             email_from: "Lunatech AI Audit <audit@lunatech.com>".into(),
             email_reply_to: "Lunatech AI Audit <audit@lunatech.com>".into(),
             lunatech_contact_email: "ai-audit@lunatech.com".into(),
+            smtp_host: None,
+            smtp_port: 587,
+            smtp_login: None,
+            smtp_password: None,
+            scheduler_interval_secs: 900,
         }
     }
 }
@@ -218,6 +351,85 @@ mod tests {
         assert!(is_plausible_email("ai-audit@lunatech.com"));
         assert!(is_plausible_email("a@b.co"));
         assert!(is_plausible_email("first.last@sub.example.org"));
+    }
+
+    #[test]
+    fn smtp_sans_host_echoue_a_la_validation() {
+        // EMAIL_PROVIDER=smtp sans SMTP_HOST : echec de demarrage avec message clair.
+        let config = AppConfig {
+            email_provider: "smtp".into(),
+            smtp_host: None,
+            smtp_login: Some("audit@lunatech.com".into()),
+            smtp_password: Some("secret".into()),
+            ..AppConfig::for_tests()
+        };
+        let err = config
+            .validate_email_provider()
+            .expect_err("smtp sans host doit echouer");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("SMTP_HOST"),
+            "message doit citer SMTP_HOST : {msg}"
+        );
+        assert!(!msg.contains('\u{2014}'), "pas d'em dash");
+    }
+
+    #[test]
+    fn smtp_complet_passe_la_validation() {
+        let config = AppConfig {
+            email_provider: "smtp".into(),
+            smtp_host: Some("smtp.lunatech.com".into()),
+            smtp_login: Some("audit@lunatech.com".into()),
+            smtp_password: Some("secret".into()),
+            ..AppConfig::for_tests()
+        };
+        assert!(config.validate_email_provider().is_ok());
+    }
+
+    #[test]
+    fn stub_passe_sans_cle_smtp() {
+        // Le defaut stub ne requiert aucune cle SMTP ni Resend.
+        assert!(AppConfig::for_tests().validate_email_provider().is_ok());
+    }
+
+    #[test]
+    fn resend_sans_cle_api_echoue() {
+        let config = AppConfig {
+            email_provider: "resend".into(),
+            email_provider_api_key: None,
+            ..AppConfig::for_tests()
+        };
+        assert!(config.validate_email_provider().is_err());
+    }
+
+    #[test]
+    fn provider_inconnu_echoue() {
+        let config = AppConfig {
+            email_provider: "sendgrid".into(),
+            ..AppConfig::for_tests()
+        };
+        assert!(config.validate_email_provider().is_err());
+    }
+
+    #[test]
+    fn debug_masque_le_mot_de_passe_smtp() {
+        let config = AppConfig {
+            smtp_password: Some("super-secret-smtp".into()),
+            email_provider_api_key: Some("super-secret-resend".into()),
+            ..AppConfig::for_tests()
+        };
+        let dump = format!("{config:?}");
+        assert!(
+            !dump.contains("super-secret-smtp"),
+            "le mot de passe SMTP ne doit jamais apparaitre dans le Debug"
+        );
+        assert!(
+            !dump.contains("super-secret-resend"),
+            "la cle API ne doit jamais apparaitre dans le Debug"
+        );
+        // Le champ reste present (distinction present/absent) mais masque.
+        assert!(dump.contains("smtp_password"));
+        assert!(dump.contains("***"));
     }
 
     #[test]

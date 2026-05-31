@@ -25,6 +25,46 @@ pub struct Strings {
     pub size: SizeStrings,
     pub date: DateStrings,
     pub company: CompanyStrings,
+    pub extended: ExtendedStrings,
+}
+
+/// Chaines de l'audit etendu multi-repondants (spec 02) : titres et intros des
+/// sections du rapport etendu, libelles de profil, avertissement d'echantillon
+/// faible, et contenu de l'email d'invitation.
+///
+/// `low_sample_warning` interpole `{count}` ; `friction_line` interpole `{gap}`,
+/// `{highest}` et `{lowest}` ; `invitation_deadline` interpole `{date}`. Tous
+/// les autres champs sont des libelles fixes. Sans em dash ni emoji.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtendedStrings {
+    pub consensus_title: String,
+    pub consensus_intro: String,
+    pub consensus_mean_label: String,
+    pub consensus_stddev_label: String,
+    pub consensus_sample_label: String,
+    pub low_sample_warning: String,
+    pub heatmap_title: String,
+    pub heatmap_intro: String,
+    pub heatmap_alt: String,
+    pub frictions_title: String,
+    pub frictions_intro: String,
+    pub friction_line: String,
+    pub verbatims_title: String,
+    pub verbatims_intro: String,
+    pub plan_title: String,
+    pub plan_intro: String,
+    pub role_decideur: String,
+    pub role_manager: String,
+    pub role_technique: String,
+    pub role_operationnel: String,
+    pub invitation_subject: String,
+    pub invitation_greeting: String,
+    pub invitation_intro: String,
+    pub invitation_cta: String,
+    pub invitation_anonymity: String,
+    pub invitation_deadline: String,
+    pub invitation_signature: String,
 }
 
 /// Libelles des 21 sections NAF rev. 2 (lettres A a U), via leur correspondance
