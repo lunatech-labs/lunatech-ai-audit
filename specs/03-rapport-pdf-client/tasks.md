@@ -112,7 +112,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : tests : déterminisme (100 appels identiques), format regex `^LUNA-\d{8}-[A-Z0-9]{6}$` sur 1000 tirages, absence de `I L O U` sur 10000 tirages, portion date UTC correcte sur cas limite de fuseau (23:30 Europe/Paris -> jour UTC précédent).
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -124,7 +124,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : test d'intégration : extraction texte `lopdf` du PDF rendu contient `LUNA-YYYYMMDD-XXXXXX` au moins deux fois ; test property-based : 50 emails fictifs n'apparaissent jamais dans la sérialisation JSON de `ReportData` ni dans les métadonnées du PDF (canary `unique-canary-xyz@example.test`).
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -258,10 +258,10 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 
 ### T-03-19 Migration : colonnes de token de partage
 
-**Description** : Créer `migrations/0003_add_report_token_to_assessment.sql` ajoutant `report_token TEXT`, `report_token_expires_at DATETIME`, `report_token_locale TEXT CHECK (... IN ('fr','en'))`, plus un index unique sur `report_token`. Colonnes nullables pour les audits historiques.
+**Description** : Créer `migrations/0003_add_report_token_to_assessment.sql` ajoutant `report_token TEXT`, `report_token_expires_at DATETIME`, `report_token_locale TEXT CHECK (... IN ('fr','en'))`, **et `completed_at TEXT`** (date de finalisation de l'audit), plus un index unique sur `report_token`. Colonnes nullables pour les audits historiques. Mettre à jour `Assessment::load` pour aussi sélectionner `created_at` et `completed_at`, et ajouter ces deux champs à la struct `Assessment`. NB : `completed_at` est requis par les AC #17/#19/#25/#26 (le modèle ne le portait pas, le plan le supposait à tort présent).
 **Fichiers** : `migrations/0003_add_report_token_to_assessment.sql`, `src/models/assessment.rs`
 **Dépend de** : aucune
-**Critère d'acceptation** : la migration tourne sur une DB neuve et sur une DB déjà peuplée ; `sqlx` charge un `Assessment` avec ces colonnes à `NULL` sans erreur.
+**Critère d'acceptation** : la migration tourne sur une DB neuve et sur une DB déjà peuplée ; `sqlx` charge un `Assessment` avec ces colonnes à `NULL` sans erreur ; `Assessment` expose `created_at` et `completed_at`.
 **Effort estimé** : ~30 min
 
 - [ ] Réalisée
@@ -318,7 +318,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 
 ### T-03-24 Déclencher l'envoi à la fin de l'audit (fire and forget)
 
-**Description** : Dans le handler de fin de parcours (`routes/questionnaire.rs`, dernière étape), après persistance du score et `completed_at`, lancer `tokio::spawn(email::send_report_link(state, audit_id, locale))` avec la locale résolue via `LocaleExt`. Tout échec est tracé en `error!(audit_id, error)` sans interrompre la réponse utilisateur (AC 21).
+**Description** : Dans le handler de fin de parcours (`routes/questionnaire.rs`, dernière étape), **persister `completed_at = Utc::now()`** (une seule fois, à la première finalisation ; ne pas écraser si déjà posé, pour préserver l'idempotence du numéro de référence et de la date d'audit). Puis lancer `tokio::spawn(email::send_report_link(state, audit_id, locale))` avec la locale résolue via `LocaleExt`. Tout échec est tracé en `error!(audit_id, error)` sans interrompre la réponse utilisateur (AC 21). Une fois `completed_at` disponible, basculer `ReportData::build` (et `meta.audit_date`) pour dériver la date de la référence LUNA de `completed_at.or(created_at)` plutôt que de `Utc::now()` (corrige le `now()` interim posé en T-03-08, satisfait AC #25/#26 : référence stable identique entre l'email et un téléchargement ultérieur).
 **Fichiers** : `src/routes/questionnaire.rs`
 **Dépend de** : T-03-23
 **Critère d'acceptation** : test de graceful degradation : avec un `FailingProvider`, la fin d'audit renvoie une réponse OK, le téléchargement direct reste possible, et un log `error!` est émis (capture via `tracing-test`).

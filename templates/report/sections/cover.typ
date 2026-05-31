@@ -49,6 +49,11 @@
 
       text(font: serif-family, size: size-h1, fill: paper-warm, data.meta.company_name)
 
+      // Reference d'audit LUNA (spec 03, AC 25), en sous-titre discret sous la
+      // raison sociale. Libelle FR en dur, l'i18n viendra dans une tache ulterieure.
+      v(6pt)
+      text(font: font-family, size: size-caption, fill: muted-light, "Reference : " + data.reference)
+
       v(24pt)
 
       field("SIREN", company.siren)

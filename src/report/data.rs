@@ -14,6 +14,7 @@ use crate::models::company_profile::{naf_label, size_label};
 use crate::models::{Assessment, CompanyProfile, DimensionScores, Score};
 use crate::report::charts::{comparison_bars_svg, radar_svg, ChartTheme};
 use crate::report::provenance::DataSource;
+use crate::report::reference::audit_reference;
 use crate::scoring::Recommendations;
 
 /// Libellés FR des 6 dimensions du Cisco AI Readiness Index, dans l'ordre
@@ -50,6 +51,10 @@ const USE_CASE_ANSWER_KEYS: [&str; 4] = ["q12_usecase", "q13_data", "q14_sponsor
 /// [`ReportData::build`].
 #[derive(Debug, Clone, Serialize)]
 pub struct ReportData {
+    /// Numero de reference d'audit `LUNA-YYYYMMDD-XXXXXX` (spec 03, AC 25).
+    /// Serialise en chaine simple pour etre lu tel quel par le template Typst
+    /// (`data.reference`).
+    pub reference: String,
     /// Entreprise, SIREN, NAF, effectif, date de l'audit.
     pub meta: ReportMeta,
     /// Faits entreprise consolides (colonnes puis repli enrichment) : secteur,
@@ -224,6 +229,14 @@ impl ReportData {
             audit_date: today_fr(),
         };
 
+        // Numero de reference LUNA (spec 03, AC 25). Le modele Assessment ne
+        // porte pas (encore) de date de finalisation : on derive la portion date
+        // de la meme source que meta.audit_date, soit l'instant courant en UTC.
+        // La partie XXXXXX reste deterministe sur assessment.id.
+        let reference = audit_reference(&assessment.id, chrono::Utc::now())
+            .as_str()
+            .to_string();
+
         // Annee courante derivee comme today_fr : year() renvoie un i32, borne en
         // u16 pour le calcul d'age (derive traite proprement l'annee aberrante).
         let current_year = {
@@ -247,6 +260,7 @@ impl ReportData {
         };
 
         Ok(ReportData {
+            reference,
             meta,
             company,
             data_sources,
@@ -1197,5 +1211,55 @@ mod tests {
             }
         });
         assert!(!had_em_dash, "em dash détecté en mode dégradé");
+    }
+
+    // AC 27 (property-based deterministe) : quel que soit l'email renseigne sur
+    // l'assessment, il ne doit JAMAIS fuir dans la serialisation JSON du
+    // ReportData (le payload injecte tel quel dans le template Typst). On balaie
+    // 50 emails fictifs varies (formes simples, points, plus, tirets, sous-
+    // domaines) plutot qu'un seul, pour couvrir les variantes de formatage sans
+    // dependance a proptest. Boucle deterministe : reproductible a l'identique.
+    #[test]
+    fn ac27_email_ne_fuit_jamais_dans_la_serialisation_json() {
+        // Genere 50 emails varies et deterministes.
+        let mut emails: Vec<String> = (0..40).map(|i| format!("user{i}@domain{i}.test")).collect();
+        // Quelques formes particulieres : point, plus, tiret, sous-domaine, casse.
+        emails.extend(
+            [
+                "prenom.nom@example.test",
+                "prenom+tag@example.test",
+                "prenom-nom@sub.example.test",
+                "p.r.e.n.o.m@example.test",
+                "MAJUSCULES@Example.Test",
+                "chiffre123@domaine-456.test",
+                "a@b.test",
+                "tres.long.identifiant.client@service.interne.example.test",
+                "nom+audit+2026@example.test",
+                "client_underscore@example.test",
+            ]
+            .iter()
+            .map(|s| s.to_string()),
+        );
+        assert_eq!(emails.len(), 50, "on doit balayer exactement 50 emails");
+
+        for email in &emails {
+            let mut assessment = complete_assessment();
+            assessment.email = Some(email.clone());
+
+            let data = ReportData::build(
+                &config(),
+                &assessment,
+                &score_with(0.0),
+                &recs(),
+                None,
+            )
+            .expect("build ReportData avec email");
+
+            let json = serde_json::to_string(&data).expect("serialisation JSON du ReportData");
+            assert!(
+                !json.contains(email.as_str()),
+                "l'email {email} ne doit pas apparaitre dans la serialisation JSON du ReportData (AC 27)"
+            );
+        }
     }
 }

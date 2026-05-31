@@ -42,7 +42,7 @@
   margin: (x: 2.2cm, y: 2.4cm),
   fill: page-fill,
   header: header(data.meta.company_name),
-  footer: footer(data.branding.footer),
+  footer: footer(data.branding.footer, reference: data.reference),
 )
 
 // Corps en DM Sans, encre sur fond papier. Les titres passent en serif via les
