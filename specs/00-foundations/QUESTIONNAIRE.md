@@ -65,12 +65,13 @@ Q5b. **Gouvernance et documentation de vos données** (`q5b_data_gov`)
 
 ### Infrastructure
 
-Q6. **Votre stack technique** (case à cocher, multi-réponse)
-- Cloud public (AWS / GCP / Azure)
-- Cloud privé ou hybride
-- On-premise majoritaire
-- API exposées en interne
-- Outils de versionnage de données (DVC, MLflow, etc.)
+Q6. **Quels éléments de socle technique avez-vous déjà en place ?** (`q6_stack`, dimension Infrastructure, cases à cocher, 5 options)
+- Cloud (infrastructure scalable)
+- API et services exposés
+- Pipelines de données (ETL/ELT)
+- Environnement ML ou MLOps
+- Monitoring et observabilité
+- Score proportionnel au nombre de cases cochées sur 5.
 - *Justification : Cisco pilier Infrastructure. Cross-checké avec scraping site web.*
 
 ### Talents
@@ -87,13 +88,13 @@ Q7b. **Formation et montée en compétences AI** (`q7b_talent_training`)
 
 ### Gouvernance
 
-Q8. **Politiques AI internes** (cases à cocher)
-- Charte d'usage de l'AI pour les employés
-- Comité ou référent AI désigné
-- Évaluation des risques AI (NIST AI RMF, ISO 42001)
-- Conformité RGPD documentée pour vos usages AI
-- Conformité AI Act (UE) en cours
-- Aucune des ci-dessus
+Q8. **Quels dispositifs de gouvernance AI avez-vous ?** (`q8_governance`, dimension Gouvernance, cases à cocher, 5 options)
+- Charte ou politique d'usage de l'AI
+- Référent ou DPO identifié
+- Comité de pilotage ou d'éthique AI
+- Inventaire ou registre des modèles et données
+- Démarche de conformité (AI Act, NIST AI RMF)
+- Score proportionnel au nombre de cases cochées sur 5. La Gouvernance n'ayant aucun signal externe, c'est la seule source de cette dimension.
 - *Justification : MITRE Ethics pillar, NIST AI RMF Govern.*
 
 ### Culture
