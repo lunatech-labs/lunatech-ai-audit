@@ -31,7 +31,16 @@ pub async fn lookup(
         .pointer("/etablissements/0/uniteLegale")
         .cloned()
         .unwrap_or_default();
-    Ok(SireneData {
+    Ok(parse_unite(siren, &unite))
+}
+
+/// Extrait un `SireneData` depuis l'objet `uniteLegale` brut de l'API Sirene.
+///
+/// Le `size_bucket` est normalise via `tranche_to_bucket` : il contient donc
+/// un bucket simplifie (`TPE`, `PE`, `ME`, `ETI`, `GE`) ou `None` si le code
+/// INSEE est absent, vaut "NN" ou est inconnu.
+fn parse_unite(siren: &str, unite: &serde_json::Value) -> SireneData {
+    SireneData {
         siren: siren.to_string(),
         denomination: unite
             .get("denominationUniteLegale")
@@ -44,12 +53,39 @@ pub async fn lookup(
         size_bucket: unite
             .get("trancheEffectifsUniteLegale")
             .and_then(|v| v.as_str())
-            .map(String::from),
+            .and_then(crate::enrichment::tranche_to_bucket),
         created_year: unite
             .get("dateCreationUniteLegale")
             .and_then(|v| v.as_str())
             .and_then(|s| s.get(..4))
             .and_then(|y| y.parse().ok()),
         website: None,
-    })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_unite;
+    use serde_json::json;
+
+    #[test]
+    fn parse_unite_normalise_la_tranche_connue() {
+        let unite = json!({ "trancheEffectifsUniteLegale": "21" });
+        assert_eq!(
+            parse_unite("123456789", &unite).size_bucket.as_deref(),
+            Some("ME")
+        );
+    }
+
+    #[test]
+    fn parse_unite_renvoie_none_sur_tranche_non_renseignee() {
+        let unite = json!({ "trancheEffectifsUniteLegale": "NN" });
+        assert_eq!(parse_unite("123456789", &unite).size_bucket, None);
+    }
+
+    #[test]
+    fn parse_unite_renvoie_none_sur_tranche_absente() {
+        let unite = json!({});
+        assert_eq!(parse_unite("123456789", &unite).size_bucket, None);
+    }
 }
