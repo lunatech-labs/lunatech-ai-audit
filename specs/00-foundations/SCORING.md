@@ -100,7 +100,15 @@ V2 : on remplace progressivement les benchmarks hardcodés par les données agr�
 
 ## Calcul des recommandations
 
-Le déclenchement des actions du plan 30-60-90 se fait sur le score DECLARE de chaque dimension (les réponses au questionnaire, via `from_answers`), au seuil < 50, et non sur le score mixé. Le score mixé est en partie déflaté par l'absence de signal externe sur certaines dimensions (la Gouvernance n'a aucun signal externe), ce qui ferait apparaître des actions correctives sans rapport avec ce que l'entreprise a réellement déclaré. Se caler sur le score déclaré reflète fidèlement l'auto-évaluation. Le POC à 90 jours reste toujours présent.
+Le déclenchement des actions du plan 30-60-90 se fait sur le score DECLARE de chaque dimension (les réponses au questionnaire, via `from_answers`), au seuil < 50, et non sur le score mixé. Le score mixé est en partie déflaté par l'absence de signal externe sur certaines dimensions (la Gouvernance n'a aucun signal externe), ce qui ferait apparaître des actions correctives sans rapport avec ce que l'entreprise a réellement déclaré. Se caler sur le score déclaré reflète fidèlement l'auto-évaluation.
+
+L'action unique à 90 jours est conditionnée au stade d'adoption AI déclaré, lu dans la question q3_stage (échelle 1 à 5) :
+
+- stade <= 2 (aucun projet AI ou POCs en cours) : action "Livrer un POC mesurable", pour livrer un premier cas d'usage avec une métrique de succès business ;
+- stade >= 3 (1 à 2 projets en production, AI intégré dans plusieurs processus, ou AI au coeur du modèle) : action "Passer à l'échelle vos cas d'usage AI", qui industrialise et mesure la valeur de l'existant, généralise à de nouveaux processus et renforce le socle MLOps à l'échelle ;
+- q3_stage absent ou illisible : repli conservateur sur le POC (traité comme un stade précoce).
+
+Conséquence : le plan reflète la situation réelle de l'entreprise et peut être plus court pour une entreprise mature qui ne déclenche que peu ou pas d'actions correctives. Cela assouplit volontairement l'AC "2 à 4 actions par horizon" des specs 01 et 03 : on privilégie la pertinence des actions sur le remplissage des horizons. Une seule action figure désormais à 90 jours (POC ou passage à l'échelle), à laquelle peut s'ajouter l'action Infrastructure si cette dimension est sous le seuil.
 
 Chaque dimension où le score est inférieur à la p50 sectorielle génère 1 à 2 recommandations issues de `data/recommendations.json`. Recommandations triées par :
 1. Score de la dimension (les pires en premier)

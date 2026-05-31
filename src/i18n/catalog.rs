@@ -425,11 +425,13 @@ pub struct ErrorStrings {
     pub token_not_found: String,
 }
 
-/// Titres et descriptions des 7 actions du plan 30-60-90 jours.
+/// Titres et descriptions des actions du plan 30-60-90 jours.
 ///
-/// Bibliotheque fixe : 6 actions declenchees par dimension faible (< 50) plus
-/// un POC toujours present. Les `mapping` (offres Lunatech, outils) ne sont pas
-/// traduits et restent dans le code (voir `src/scoring/recommendations.rs`).
+/// Bibliotheque fixe : 6 actions declenchees par dimension faible (< 50, score
+/// declare) plus UNE action a 90 jours choisie selon le stade d'adoption
+/// q3_stage : un POC pour un stade precoce, un passage a l'echelle pour un
+/// stade avance (voir `src/scoring/recommendations.rs`). Les `mapping` (offres
+/// Lunatech, outils) ne sont pas traduits et restent dans le code.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecommendationStrings {
@@ -445,6 +447,8 @@ pub struct RecommendationStrings {
     pub infrastructure_desc: String,
     pub poc_title: String,
     pub poc_desc: String,
+    pub scale_title: String,
+    pub scale_desc: String,
 }
 
 /// Catalogue bilingue charge une seule fois au demarrage.
