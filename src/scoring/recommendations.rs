@@ -2,8 +2,10 @@
 //!
 //! Chaque action est un `ActionItem` structuré (titre, description, effort,
 //! mapping vers une offre Lunatech ou un outil open source), conformément a
-//! l'AC 8 de la spec 01-pdf-report. Les actions sont déclenchées par les
-//! dimensions faibles du score DECLARE (seuil < 50, voir SCORING.md). L'action
+//! l'AC 8 de la spec 01-pdf-report. Les actions de dimension sont déclenchées
+//! par le score DECLARE de chaque dimension, selon trois paliers (voir
+//! SCORING.md) : faible (< 50) -> action corrective, moyen (50..=74) -> action
+//! de consolidation, fort (>= 75) -> aucune action (c'est une force). L'action
 //! unique a 90 jours dépend du stade d'adoption q3_stage : un POC pour un stade
 //! précoce, un passage a l'échelle pour un stade avancé.
 
@@ -11,6 +13,40 @@ use serde::Serialize;
 
 use crate::i18n::{Catalog, Locale};
 use crate::models::{Assessment, Score};
+
+/// Borne haute (exclue) du palier faible : un score declare strictement sous
+/// cette valeur declenche l'action corrective de la dimension (source SCORING.md).
+const WEAK_BELOW: f32 = 50.0;
+
+/// Borne basse (incluse) du palier fort : un score declare a cette valeur ou
+/// au-dela est une force et ne declenche aucune action, pour ne pas encombrer le
+/// plan. Le palier moyen est l'intervalle `WEAK_BELOW..STRONG_AT_OR_ABOVE`
+/// (50..=74), qui declenche l'action de consolidation (source SCORING.md).
+const STRONG_AT_OR_ABOVE: f32 = 75.0;
+
+/// Palier de maturite d'une dimension declaree, derive de son score.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tier {
+    /// Score < 50 : dimension a corriger.
+    Weak,
+    /// Score 50..=74 : dimension correcte mais perfectible.
+    Medium,
+    /// Score >= 75 : c'est une force, aucune action.
+    Strong,
+}
+
+impl Tier {
+    /// Classe un score declare dans son palier (seuils 50 et 75, voir SCORING.md).
+    fn from_score(score: f32) -> Self {
+        if score < WEAK_BELOW {
+            Tier::Weak
+        } else if score < STRONG_AT_OR_ABOVE {
+            Tier::Medium
+        } else {
+            Tier::Strong
+        }
+    }
+}
 
 /// Effort estimé pour une action du plan 30-60-90.
 ///
@@ -86,20 +122,29 @@ pub struct Recommendations {
 /// au questionnaire, via [`crate::scoring::dimensions::from_answers`]) et non par
 /// le score mixé. Le score mixé est en partie déflaté par l'absence de signal
 /// externe sur certaines dimensions (la Gouvernance n'a aucun signal externe par
-/// exemple), ce qui déclencherait des actions correctives sans rapport avec ce
-/// que l'entreprise a réellement déclaré. Le déclenchement reflète donc
-/// fidèlement l'auto-évaluation. Le seuil reste < 50 (voir SCORING.md).
+/// exemple), ce qui déclencherait des actions sans rapport avec ce que
+/// l'entreprise a réellement déclaré. Le déclenchement reflète donc fidèlement
+/// l'auto-évaluation.
 ///
-/// L'action a 90 jours n'est plus un POC inconditionnel : elle est choisie selon
-/// le stade d'adoption déclaré q3_stage (échelle 1 a 5, voir QUESTIONNAIRE.md).
-/// Un stade précoce (<= 2 : aucun projet ou POCs en cours) reçoit le POC
-/// "Livrer un POC mesurable". Un stade avancé (>= 3 : déja en production, intégré
-/// ou au coeur du modèle) reçoit l'action "passage a l'échelle", qui industrialise
-/// l'existant plutot que de proposer un premier POC déja dépassé. Un q3_stage
-/// absent ou illisible retombe sur le POC (repli conservateur, traité comme un
-/// stade précoce). Les titres et descriptions sont lus dans le catalogue i18n
-/// (section `[recommendations]`) ; les `mapping` (offres Lunatech, outils) restent
-/// en dur car ce sont des noms propres non traduisibles.
+/// Chaque dimension est classée en trois paliers (seuils 50 et 75, voir
+/// SCORING.md) : faible (< 50) reçoit l'action corrective, moyen (50..=74) reçoit
+/// l'action de consolidation au ton positif (la dimension est correcte mais
+/// perfectible), fort (>= 75) ne reçoit aucune action pour ne pas encombrer le
+/// plan. L'horizon de chaque dimension reste le meme quel que soit le palier
+/// (Stratégie et Données a 30 jours, Talents et Gouvernance a 60 jours,
+/// Infrastructure a 90 jours).
+///
+/// L'action a 90 jours de stade n'est pas un POC inconditionnel : elle est
+/// choisie selon le stade d'adoption déclaré q3_stage (échelle 1 a 5, voir
+/// QUESTIONNAIRE.md). Un stade précoce (<= 2 : aucun projet ou POCs en cours)
+/// reçoit le POC "Livrer un POC mesurable". Un stade avancé (>= 3 : déja en
+/// production, intégré ou au coeur du modèle) reçoit l'action "passage a
+/// l'échelle", qui industrialise l'existant plutot que de proposer un premier POC
+/// déja dépassé. Un q3_stage absent ou illisible retombe sur le POC (repli
+/// conservateur, traité comme un stade précoce). Les titres et descriptions sont
+/// lus dans le catalogue i18n (section `[recommendations]`) ; les `mapping`
+/// (offres Lunatech, outils) restent en dur car ce sont des noms propres non
+/// traduisibles.
 pub fn recommendations(assessment: &Assessment, _score: &Score, locale: Locale) -> Recommendations {
     let r = &Catalog::global().get(locale).recommendations;
     let declared = crate::scoring::dimensions::from_answers(&assessment.answers);
@@ -107,51 +152,88 @@ pub fn recommendations(assessment: &Assessment, _score: &Score, locale: Locale) 
     let mut sixty = Vec::new();
     let mut ninety = Vec::new();
 
-    if declared.strategy < 50.0 {
-        thirty.push(ActionItem::new(
-            &r.strategy_title,
-            &r.strategy_desc,
-            Effort::Moyen,
-            "Lunatech AI Strategy Sprint",
-            locale,
-        ));
-    }
-    if declared.data < 50.0 {
-        thirty.push(ActionItem::new(
-            &r.data_title,
-            &r.data_desc,
-            Effort::Faible,
-            "OpenMetadata",
-            locale,
-        ));
-    }
-    if declared.talent < 50.0 {
+    // Pour chaque dimension : selon le palier du score declare, on pousse soit
+    // l'action corrective (faible), soit l'action de consolidation (moyen), soit
+    // rien (fort). Le mapping reste identique entre les deux paliers d'action.
+    push_dimension(
+        &mut thirty,
+        Tier::from_score(declared.strategy),
+        DimensionCopy {
+            corrective_title: &r.strategy_title,
+            corrective_desc: &r.strategy_desc,
+            consolidate_title: &r.strategy_consolidate_title,
+            consolidate_desc: &r.strategy_consolidate_desc,
+        },
+        Effort::Moyen,
+        "Lunatech AI Strategy Sprint",
+        locale,
+    );
+    push_dimension(
+        &mut thirty,
+        Tier::from_score(declared.data),
+        DimensionCopy {
+            corrective_title: &r.data_title,
+            corrective_desc: &r.data_desc,
+            consolidate_title: &r.data_consolidate_title,
+            consolidate_desc: &r.data_consolidate_desc,
+        },
+        Effort::Faible,
+        "OpenMetadata",
+        locale,
+    );
+    push_dimension(
+        &mut sixty,
+        Tier::from_score(declared.talent),
+        DimensionCopy {
+            corrective_title: &r.talent_title,
+            corrective_desc: &r.talent_desc,
+            consolidate_title: &r.talent_consolidate_title,
+            consolidate_desc: &r.talent_consolidate_desc,
+        },
+        Effort::Moyen,
+        "Lunatech AI Foundations",
+        locale,
+    );
+    push_dimension(
+        &mut sixty,
+        Tier::from_score(declared.governance),
+        DimensionCopy {
+            corrective_title: &r.governance_title,
+            corrective_desc: &r.governance_desc,
+            consolidate_title: &r.governance_consolidate_title,
+            consolidate_desc: &r.governance_consolidate_desc,
+        },
+        Effort::Moyen,
+        "NIST AI RMF",
+        locale,
+    );
+    push_dimension(
+        &mut ninety,
+        Tier::from_score(declared.infrastructure),
+        DimensionCopy {
+            corrective_title: &r.infrastructure_title,
+            corrective_desc: &r.infrastructure_desc,
+            consolidate_title: &r.infrastructure_consolidate_title,
+            consolidate_desc: &r.infrastructure_consolidate_desc,
+        },
+        Effort::Eleve,
+        "Hugging Face, MLflow, GitHub Actions",
+        locale,
+    );
+    // Culture : pas d'action corrective dans le catalogue V1 (le declenchement
+    // historique ne couvrait que cinq dimensions, voir SCORING.md). On n'ajoute
+    // donc qu'une action de CONSOLIDATION au palier moyen, sur le meme horizon
+    // que les autres dimensions Culture du rapport (60 jours).
+    if Tier::from_score(declared.culture) == Tier::Medium {
         sixty.push(ActionItem::new(
-            &r.talent_title,
-            &r.talent_desc,
-            Effort::Moyen,
+            &r.culture_consolidate_title,
+            &r.culture_consolidate_desc,
+            Effort::Faible,
             "Lunatech AI Foundations",
             locale,
         ));
     }
-    if declared.governance < 50.0 {
-        sixty.push(ActionItem::new(
-            &r.governance_title,
-            &r.governance_desc,
-            Effort::Moyen,
-            "NIST AI RMF",
-            locale,
-        ));
-    }
-    if declared.infrastructure < 50.0 {
-        ninety.push(ActionItem::new(
-            &r.infrastructure_title,
-            &r.infrastructure_desc,
-            Effort::Eleve,
-            "Hugging Face, MLflow, GitHub Actions",
-            locale,
-        ));
-    }
+
     // Action unique a 90 jours, conditionnee au stade d'adoption q3_stage.
     // Seuil : stade >= 3 (en production, integre ou au coeur du modele) ->
     // passage a l'echelle ; sinon (stade <= 2, absent ou illisible) -> POC.
@@ -177,6 +259,38 @@ pub fn recommendations(assessment: &Assessment, _score: &Score, locale: Locale) 
         thirty_days: thirty,
         sixty_days: sixty,
         ninety_days: ninety,
+    }
+}
+
+/// Libelles d'une dimension pour les deux paliers d'action (corrective et
+/// consolidation), regroupes pour alleger la signature de [`push_dimension`].
+struct DimensionCopy<'a> {
+    corrective_title: &'a str,
+    corrective_desc: &'a str,
+    consolidate_title: &'a str,
+    consolidate_desc: &'a str,
+}
+
+/// Pousse l'action adaptee au palier d'une dimension dans son horizon.
+///
+/// Palier faible -> action corrective, moyen -> action de consolidation, fort ->
+/// aucune action (la dimension est une force, voir SCORING.md). L'effort et le
+/// mapping sont identiques entre les deux paliers d'action.
+fn push_dimension(
+    horizon: &mut Vec<ActionItem>,
+    tier: Tier,
+    copy: DimensionCopy<'_>,
+    effort: Effort,
+    mapping: &str,
+    locale: Locale,
+) {
+    let action = match tier {
+        Tier::Weak => Some((copy.corrective_title, copy.corrective_desc)),
+        Tier::Medium => Some((copy.consolidate_title, copy.consolidate_desc)),
+        Tier::Strong => None,
+    };
+    if let Some((title, desc)) = action {
+        horizon.push(ActionItem::new(title, desc, effort, mapping, locale));
     }
 }
 
@@ -275,6 +389,129 @@ mod tests {
             "q9_culture": 5,
             "q10_budget": 5,
         }))
+    }
+
+    /// Construit un Assessment dont la Stratégie tombe dans un palier choisi en
+    /// fixant les trois sliders qui la composent (q3/q4/q10) au meme niveau : le
+    /// niveau 2 donne 25 (faible), le niveau 3 donne 50 (moyen), le niveau 4 donne
+    /// 75 (fort). q3_stage=2 reste un stade precoce, donc l'action de 90 jours est
+    /// le POC et n'interfere pas avec les actions a 30 jours testees ici.
+    fn assessment_strategy_niveau(niveau: i64) -> Assessment {
+        assessment_avec_answers(serde_json::json!({
+            "q3_stage": niveau,
+            "q4_roadmap": niveau,
+            "q10_budget": niveau,
+        }))
+    }
+
+    /// Vrai si un titre figure parmi les actions a 30 jours du plan.
+    fn thirty_contient(recs: &Recommendations, titre: &str) -> bool {
+        recs.thirty_days.iter().any(|a| a.title == titre)
+    }
+
+    #[test]
+    fn strategy_faible_declenche_l_action_corrective() {
+        // Score declare Stratégie = 25 (< 50) : l'action corrective apparait, pas
+        // la consolidation (seuil 50, source SCORING.md).
+        let r = &Catalog::global().get(Locale::Fr).recommendations;
+        let recs = recommendations(&assessment_strategy_niveau(2), &low_score(), Locale::Fr);
+        assert!(
+            thirty_contient(&recs, &r.strategy_title),
+            "palier faible doit donner l'action corrective"
+        );
+        assert!(
+            !thirty_contient(&recs, &r.strategy_consolidate_title),
+            "palier faible ne doit pas donner la consolidation"
+        );
+    }
+
+    #[test]
+    fn strategy_moyenne_declenche_la_consolidation() {
+        // Score declare Stratégie = 50 (50..=74) : l'action de consolidation
+        // apparait, pas la corrective (seuils 50 et 75, source SCORING.md).
+        let r = &Catalog::global().get(Locale::Fr).recommendations;
+        let recs = recommendations(&assessment_strategy_niveau(3), &low_score(), Locale::Fr);
+        assert!(
+            thirty_contient(&recs, &r.strategy_consolidate_title),
+            "palier moyen doit donner la consolidation"
+        );
+        assert!(
+            !thirty_contient(&recs, &r.strategy_title),
+            "palier moyen ne doit pas donner l'action corrective"
+        );
+    }
+
+    #[test]
+    fn strategy_forte_ne_declenche_aucune_action() {
+        // Score declare Stratégie = 75 (>= 75) : c'est une force, aucune action de
+        // dimension Stratégie (seuil 75, source SCORING.md).
+        let r = &Catalog::global().get(Locale::Fr).recommendations;
+        let recs = recommendations(&assessment_strategy_niveau(4), &high_score(), Locale::Fr);
+        assert!(
+            !thirty_contient(&recs, &r.strategy_title),
+            "palier fort ne doit pas donner l'action corrective"
+        );
+        assert!(
+            !thirty_contient(&recs, &r.strategy_consolidate_title),
+            "palier fort ne doit pas donner la consolidation"
+        );
+    }
+
+    /// Toutes les dimensions au palier moyen (sliders niveau 3 = 50) pour
+    /// exercer les six descriptions de consolidation. Checkboxes a 3 cases sur 5
+    /// pour amener q6/q8 a 60 (palier moyen). q9b absent : culture suit q9.
+    fn assessment_reponses_moyennes() -> Assessment {
+        assessment_avec_answers(serde_json::json!({
+            "q3_stage": 3,
+            "q4_roadmap": 3,
+            "q5_data": 3,
+            "q6_stack": ["cloud", "api", "pipelines"],
+            "q7_talents": 3,
+            "q8_governance": ["charte", "referent", "comite"],
+            "q9_culture": 3,
+            "q10_budget": 3,
+        }))
+    }
+
+    #[test]
+    fn consolidation_textes_sans_em_dash_et_deux_a_trois_phrases() {
+        // Les descriptions de consolidation respectent la regle typographique
+        // (pas d'em dash) et la contrainte AC 8 (2 a 3 phrases).
+        let recs = recommendations(&assessment_reponses_moyennes(), &low_score(), Locale::Fr);
+        let all = recs
+            .thirty_days
+            .iter()
+            .chain(recs.sixty_days.iter())
+            .chain(recs.ninety_days.iter());
+        for item in all {
+            assert!(!item.title.contains('\u{2014}'), "em dash dans titre");
+            assert!(
+                !item.description.contains('\u{2014}'),
+                "em dash dans description"
+            );
+            let endings = item
+                .description
+                .chars()
+                .filter(|c| matches!(c, '.' | '!' | '?'))
+                .count();
+            assert!(
+                (2..=3).contains(&endings),
+                "description \"{}\" : {endings} fins de phrase attendues entre 2 et 3",
+                item.title
+            );
+        }
+    }
+
+    #[test]
+    fn tier_from_score_respecte_les_seuils_50_et_75() {
+        // Bornes documentees : 49.9 -> faible, 50 -> moyen, 74.9 -> moyen,
+        // 75 -> fort (source SCORING.md).
+        assert_eq!(Tier::from_score(0.0), Tier::Weak);
+        assert_eq!(Tier::from_score(49.9), Tier::Weak);
+        assert_eq!(Tier::from_score(50.0), Tier::Medium);
+        assert_eq!(Tier::from_score(74.9), Tier::Medium);
+        assert_eq!(Tier::from_score(75.0), Tier::Strong);
+        assert_eq!(Tier::from_score(100.0), Tier::Strong);
     }
 
     #[test]

@@ -100,7 +100,17 @@ V2 : on remplace progressivement les benchmarks hardcodés par les données agr�
 
 ## Calcul des recommandations
 
-Le déclenchement des actions du plan 30-60-90 se fait sur le score DECLARE de chaque dimension (les réponses au questionnaire, via `from_answers`), au seuil < 50, et non sur le score mixé. Le score mixé est en partie déflaté par l'absence de signal externe sur certaines dimensions (la Gouvernance n'a aucun signal externe), ce qui ferait apparaître des actions correctives sans rapport avec ce que l'entreprise a réellement déclaré. Se caler sur le score déclaré reflète fidèlement l'auto-évaluation.
+Le déclenchement des actions du plan 30-60-90 se fait sur le score DECLARE de chaque dimension (les réponses au questionnaire, via `from_answers`), et non sur le score mixé. Le score mixé est en partie déflaté par l'absence de signal externe sur certaines dimensions (la Gouvernance n'a aucun signal externe), ce qui ferait apparaître des actions sans rapport avec ce que l'entreprise a réellement déclaré. Se caler sur le score déclaré reflète fidèlement l'auto-évaluation.
+
+Chaque dimension est classée en trois paliers selon son score déclaré, ce qui module l'action proposée (les bornes 50 et 75 sont des constantes documentées `WEAK_BELOW` et `STRONG_AT_OR_ABOVE` dans `src/scoring/recommendations.rs`) :
+
+- palier faible (< 50) : action CORRECTIVE, la dimension est un point a redresser ;
+- palier moyen (50 à 74) : action de CONSOLIDATION, la dimension est correcte mais perfectible, on propose de la renforcer ou de la fiabiliser, sur un ton positif en 2 à 3 phrases ;
+- palier fort (>= 75) : AUCUNE action, c'est une force que l'on n'encombre pas le plan a rappeler.
+
+L'horizon d'une dimension ne change pas selon le palier : que l'action soit corrective ou de consolidation, la dimension reste sur son horizon habituel. Le mapping (offre Lunatech ou outil) est cohérent par dimension et peut être identique entre l'action corrective et l'action de consolidation. La Culture n'a pas d'action corrective en V1 (le catalogue ne couvre historiquement que cinq dimensions correctives) : elle ne porte qu'une action de consolidation au palier moyen.
+
+Le terme MLOps est explicité partout où il apparaît dans une description (Infrastructure corrective et de consolidation, ainsi que l'action de passage a l'échelle), par une courte glose du type "votre socle MLOps, c'est a dire l'outillage qui versionne, déploie et surveille vos modèles", afin de rester lisible par un lecteur non technique.
 
 L'action unique à 90 jours est conditionnée au stade d'adoption AI déclaré, lu dans la question q3_stage (échelle 1 à 5) :
 
@@ -110,7 +120,7 @@ L'action unique à 90 jours est conditionnée au stade d'adoption AI déclaré, 
 
 Conséquence : le plan reflète la situation réelle de l'entreprise et peut être plus court pour une entreprise mature qui ne déclenche que peu ou pas d'actions correctives. Cela assouplit volontairement l'AC "2 à 4 actions par horizon" des specs 01 et 03 : on privilégie la pertinence des actions sur le remplissage des horizons. Une seule action figure désormais à 90 jours (POC ou passage à l'échelle), à laquelle peut s'ajouter l'action Infrastructure si cette dimension est sous le seuil.
 
-Implémentation V1 (`src/scoring/recommendations.rs`) : une bibliothèque fixe d'actions, une par dimension, déclenchée quand le score DECLARE de la dimension est sous le seuil < 50 (et non sur la p50 sectorielle). Répartition par horizon : Stratégie et Données à 30 jours, Talents et Gouvernance à 60 jours, Infrastructure à 90 jours, plus l'action de stade à 90 jours (POC ou passage à l'échelle, cf. ci-dessus). Les six dimensions sont toutes couvertes par au moins une question du questionnaire (Stratégie q3/q4/q10, Données q5/q5b, Infrastructure q6, Talents q7/q7b, Gouvernance q8, Culture q9/q9b).
+Implémentation V1 (`src/scoring/recommendations.rs`) : une bibliothèque fixe d'actions a trois paliers par dimension (corrective si < 50, consolidation si 50 à 74, aucune si >= 75 ; seuils décrits ci-dessus, et non sur la p50 sectorielle). Répartition par horizon : Stratégie et Données à 30 jours, Talents et Gouvernance à 60 jours, Infrastructure à 90 jours, plus l'action de stade à 90 jours (POC ou passage à l'échelle, cf. ci-dessus). Les six dimensions sont toutes couvertes par au moins une question du questionnaire (Stratégie q3/q4/q10, Données q5/q5b, Infrastructure q6, Talents q7/q7b, Gouvernance q8, Culture q9/q9b).
 
 Chaque recommandation a :
 - Un titre
