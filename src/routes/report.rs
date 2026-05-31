@@ -41,13 +41,14 @@ pub async fn show_result(
 ) -> AppResult<impl IntoResponse> {
     let assessment = Assessment::load(&state.db, &id).await?;
     let score = scoring::compute(&assessment);
-    let recs = scoring::recommendations(&assessment, &score);
+    // Page HTML : reste en francais dans ce lot (decision tasks.md).
+    let recs = scoring::recommendations(&assessment, &score, crate::i18n::Locale::Fr);
 
     Ok(ResultsTemplate {
         audit_id: id,
         company_name: assessment.company_name,
         score_global: score.global as u8,
-        level_label: score.level.label().to_string(),
+        level_label: score.level.label(crate::i18n::Locale::Fr),
         gap_perception: score.gap_perception as i8,
         dim_strategy: score.by_dimension.strategy as u8,
         dim_data: score.by_dimension.data as u8,
@@ -150,10 +151,12 @@ pub async fn download_pdf(
 ) -> AppResult<Response> {
     let assessment = Assessment::load(&state.db, &id).await?;
     let score = scoring::compute(&assessment);
-    let recs = scoring::recommendations(&assessment, &score);
     let medians = median_scores_for(&assessment);
 
+    // Locale de rendu epinglee FR (render_locale) tant que la prose EN n'est
+    // pas livree : les recos sont construites dans cette meme locale.
     let locale = render_locale(requested);
+    let recs = scoring::recommendations(&assessment, &score, locale);
     let rendered = render_audit_pdf(
         state.config.clone(),
         assessment,
@@ -532,7 +535,7 @@ mod integration {
             .await
             .expect("chargement de l'audit complet");
         let score = scoring::compute(&assessment);
-        let recs = scoring::recommendations(&assessment, &score);
+        let recs = scoring::recommendations(&assessment, &score, crate::i18n::Locale::Fr);
         let medians = median_scores_for(&assessment);
 
         // Mesure du chemin CPU-bound complet (build des SVG + compilation Typst +

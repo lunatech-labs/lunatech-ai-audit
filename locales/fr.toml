@@ -34,11 +34,20 @@ governance = "Gouvernance"
 culture = "Culture"
 
 [report.aicam]
-level_0 = "Ad-hoc"
+level_word = "Niveau"
+# Noms courts alignes au caractere pres sur le suffixe de MaturityLevel::label
+# (FR), pour que le libelle compose reproduise la sortie actuelle a l'identique.
+level_0 = "Ad hoc"
 level_1 = "Initial"
 level_2 = "Reproductible"
-level_3 = "Defini"
-level_4 = "Optimise"
+level_3 = "Défini"
+level_4 = "Optimisé"
+# Descriptions alignees au caractere pres sur MaturityLevel::description (FR).
+desc_0 = "Aucun projet AI structuré."
+desc_1 = "Quelques expérimentations isolées."
+desc_2 = "Premiers projets en production, processus émergents."
+desc_3 = "Gouvernance et roadmap formelles, équipes constituées."
+desc_4 = "AI au cœur du modèle, mesure continue de la valeur."
 
 [report.effort]
 low = "faible"
@@ -87,3 +96,19 @@ legal_note = "L'audit AI Readiness est offert et sans engagement."
 audit_incomplete = "Votre audit n'est pas encore termine. Completez le questionnaire pour acceder au rapport."
 token_expired = "Ce lien de rapport a expire. Relancez un audit pour generer un nouveau rapport."
 token_not_found = "Ce lien de rapport est introuvable. Verifiez l'adresse ou relancez un audit."
+
+# Titres et descriptions des actions du plan, alignes au caractere pres sur le
+# texte FR actuel de src/scoring/recommendations.rs (preservation de la sortie).
+[recommendations]
+strategy_title = "Cadrer la stratégie AI"
+strategy_desc = "Réunissez un comité de pilotage AI avec un sponsor au COMEX. Rédigez une roadmap a 12 mois qui priorise un a deux cas d'usage. Fixez des objectifs business mesurables des le départ."
+data_title = "Cartographier les données critiques"
+data_desc = "Identifiez les trois jeux de données indispensables a votre premier cas d'usage. Documentez leur qualité, leur fraicheur et leur accessibilité. Repérez les manques a combler avant tout projet."
+talent_title = "Monter en compétence AI"
+talent_desc = "Recrutez ou formez un référent AI interne. Une formation courte de cinq jours pose les bases techniques et méthodologiques. Ce référent devient le relais entre les métiers et la technique."
+governance_title = "Poser une gouvernance AI"
+governance_desc = "Adoptez une charte d'usage AI alignée sur le NIST AI RMF. Démarrez la mise en conformité avec l'AI Act européen. Désignez un responsable de la gouvernance des modèles et des données."
+infrastructure_title = "Déployer un socle MLOps"
+infrastructure_desc = "Mettez en place un environnement MLOps minimal pour industrialiser vos premiers modèles. Le couple Hugging Face et MLflow couvre l'expérimentation et le suivi. GitHub Actions automatise les déploiements."
+poc_title = "Livrer un POC mesurable"
+poc_desc = "Réalisez un POC du cas d'usage prioritaire avec une métrique de succès business définie. Limitez le périmètre pour livrer vite et apprendre. Décidez ensuite d'industrialiser ou d'arrêter sur des faits."

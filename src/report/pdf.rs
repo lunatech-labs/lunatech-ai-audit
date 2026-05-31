@@ -1121,7 +1121,12 @@ mod tests {
         // Canary de sobriete : aucun superlatif commercial dans tout le PDF.
         // On compare en minuscules pour attraper les variantes de casse.
         let texte_min = texte.to_lowercase();
-        for superlatif in ["exceptionnel", "incontournable", "leader", "revolutionnaire"] {
+        for superlatif in [
+            "exceptionnel",
+            "incontournable",
+            "leader",
+            "revolutionnaire",
+        ] {
             assert!(
                 !texte_min.contains(superlatif),
                 "superlatif commercial interdit dans le PDF : {superlatif:?}"

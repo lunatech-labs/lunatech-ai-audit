@@ -16,7 +16,7 @@ mod extractor;
 #[allow(unused_imports)]
 pub use catalog::{
     AicamStrings, Catalog, CtaStrings, DimensionStrings, EffortStrings, EmailStrings, ErrorStrings,
-    PerceptionStrings, ReportStrings, ResultsPageStrings, Strings,
+    PerceptionStrings, RecommendationStrings, ReportStrings, ResultsPageStrings, Strings,
 };
 #[allow(unused_imports)]
 pub use extractor::{resolve_from_accept_language, LocaleExt};

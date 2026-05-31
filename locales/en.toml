@@ -29,11 +29,17 @@ governance = "Governance"
 culture = "Culture"
 
 [report.aicam]
-level_0 = "Ad-hoc"
+level_word = "Level"
+level_0 = "Ad hoc"
 level_1 = "Initial"
 level_2 = "Reproducible"
 level_3 = "Defined"
 level_4 = "Optimized"
+desc_0 = "No structured AI initiative."
+desc_1 = "A few isolated experiments."
+desc_2 = "First projects in production, emerging processes."
+desc_3 = "Formal governance and roadmap, teams in place."
+desc_4 = "AI at the core of the model, continuous value measurement."
 
 [report.effort]
 low = "low"
@@ -82,3 +88,18 @@ legal_note = "The AI Readiness audit is free and no commitment."
 audit_incomplete = "Your audit is not finished yet. Complete the questionnaire to access the report."
 token_expired = "This report link has expired. Start a new audit to generate a fresh report."
 token_not_found = "This report link could not be found. Check the address or start a new audit."
+
+# Action plan titles and descriptions (draft, marketing review after merge).
+[recommendations]
+strategy_title = "Frame your AI strategy"
+strategy_desc = "Set up an AI steering committee with a sponsor on the executive board. Draft a 12 month roadmap that prioritizes one or two use cases. Define measurable business goals from the start."
+data_title = "Map your critical data"
+data_desc = "Identify the three data sets essential to your first use case. Document their quality, freshness and accessibility. Spot the gaps to close before any project."
+talent_title = "Build AI skills"
+talent_desc = "Hire or train an internal AI lead. A short five day course lays the technical and methodological foundations. This lead becomes the bridge between business teams and engineering."
+governance_title = "Establish AI governance"
+governance_desc = "Adopt an AI usage charter aligned with the NIST AI RMF. Start compliance work with the European AI Act. Appoint an owner for model and data governance."
+infrastructure_title = "Deploy an MLOps foundation"
+infrastructure_desc = "Set up a minimal MLOps environment to industrialize your first models. The Hugging Face and MLflow pairing covers experimentation and tracking. GitHub Actions automates deployments."
+poc_title = "Deliver a measurable POC"
+poc_desc = "Build a POC of the priority use case with a defined business success metric. Keep the scope tight to ship fast and learn. Then decide to scale or stop based on facts."

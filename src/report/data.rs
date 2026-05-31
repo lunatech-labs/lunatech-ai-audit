@@ -245,7 +245,7 @@ impl ReportData {
         let comparison = comparison_bars_svg(&score.by_dimension, medians, &theme, &labels)?;
 
         let dimensions = build_dimensions(&score.by_dimension, medians);
-        let score_block = build_score_block(score);
+        let score_block = build_score_block(score, locale);
 
         // Bloc gap de perception (spec 03, AC 22 a 24), lu dans la locale propagee.
         let perception = crate::report::perception::build_perception_block(score, strings);
@@ -390,13 +390,13 @@ fn dimension_paragraph(label: &str, score: u8, median: Option<u8>) -> String {
     }
 }
 
-/// Construit le bloc score (niveau AI-CAM + zone de gap).
-fn build_score_block(score: &Score) -> ScoreBlock {
+/// Construit le bloc score (niveau AI-CAM + zone de gap), dans la locale donnée.
+fn build_score_block(score: &Score, locale: crate::i18n::Locale) -> ScoreBlock {
     let gap_zone = GapZone::from_gap(score.gap_perception);
     ScoreBlock {
         global: to_u8(score.global),
-        level_label: score.level.label().to_string(),
-        level_description: score.level.description().to_string(),
+        level_label: score.level.label(locale),
+        level_description: score.level.description(locale).to_string(),
         gap_perception: score.gap_perception.round().clamp(-100.0, 100.0) as i8,
         gap_zone,
         gap_zone_label: gap_zone.label().to_string(),

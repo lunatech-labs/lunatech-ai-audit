@@ -163,12 +163,13 @@ pub async fn serve_pdf_by_token(
     }
 
     let score = scoring::compute(&assessment);
-    let recs = scoring::recommendations(&assessment, &score);
     let medians = median_scores_for(&assessment);
 
     // Charpente AC 33 : la locale du token est resolue, mais `render_locale`
-    // l'epingle sur FR tant que la prose EN n'existe pas.
+    // l'epingle sur FR tant que la prose EN n'existe pas. Les recos suivent
+    // cette meme locale de rendu.
     let locale = render_locale(token_locale);
+    let recs = scoring::recommendations(&assessment, &score, locale);
     let rendered = render_audit_pdf(
         state.config.clone(),
         assessment,

@@ -20,6 +20,7 @@ pub struct Strings {
     pub results_page: ResultsPageStrings,
     pub cta: CtaStrings,
     pub errors: ErrorStrings,
+    pub recommendations: RecommendationStrings,
 }
 
 /// Chaines de la section `[report]` et de ses sous-sections.
@@ -62,14 +63,24 @@ pub struct DimensionStrings {
 }
 
 /// Libelles des 5 niveaux de maturite AI-CAM (Bruton et al. 2023).
+///
+/// `level_word` est le mot composant le libelle complet ("Niveau"/"Level"),
+/// `level_0..level_4` les noms courts, `desc_0..desc_4` les descriptions de
+/// phrase. Le libelle complet se compose `"{level_word} {n} - {level_name}"`.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AicamStrings {
+    pub level_word: String,
     pub level_0: String,
     pub level_1: String,
     pub level_2: String,
     pub level_3: String,
     pub level_4: String,
+    pub desc_0: String,
+    pub desc_1: String,
+    pub desc_2: String,
+    pub desc_3: String,
+    pub desc_4: String,
 }
 
 /// Libelles des niveaux d'effort des actions du plan.
@@ -145,6 +156,28 @@ pub struct ErrorStrings {
     pub audit_incomplete: String,
     pub token_expired: String,
     pub token_not_found: String,
+}
+
+/// Titres et descriptions des 7 actions du plan 30-60-90 jours.
+///
+/// Bibliotheque fixe : 6 actions declenchees par dimension faible (< 50) plus
+/// un POC toujours present. Les `mapping` (offres Lunatech, outils) ne sont pas
+/// traduits et restent dans le code (voir `src/scoring/recommendations.rs`).
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecommendationStrings {
+    pub strategy_title: String,
+    pub strategy_desc: String,
+    pub data_title: String,
+    pub data_desc: String,
+    pub talent_title: String,
+    pub talent_desc: String,
+    pub governance_title: String,
+    pub governance_desc: String,
+    pub infrastructure_title: String,
+    pub infrastructure_desc: String,
+    pub poc_title: String,
+    pub poc_desc: String,
 }
 
 /// Catalogue bilingue charge une seule fois au demarrage.

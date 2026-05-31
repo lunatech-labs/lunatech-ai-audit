@@ -8,6 +8,7 @@
 
 use serde::Serialize;
 
+use crate::i18n::{Catalog, Locale};
 use crate::models::{Assessment, Score};
 
 /// Effort estimé pour une action du plan 30-60-90.
@@ -25,12 +26,29 @@ pub enum Effort {
 }
 
 impl Effort {
-    /// Libellé français de l'effort, utilisé dans la page web et le PDF.
+    /// Libellé français de l'effort, utilisé dans la page web (template Askama).
+    ///
+    /// Conservé sans argument car la page de résultats HTML reste en français
+    /// dans ce lot. La sortie PDF n'utilise pas cette méthode : l'effort y est
+    /// sérialisé via le `rename` serde de la variante.
     pub fn label(&self) -> &'static str {
         match self {
             Self::Faible => "Faible",
             Self::Moyen => "Moyen",
             Self::Eleve => "Eleve",
+        }
+    }
+
+    /// Libellé localisé de l'effort, lu dans le catalogue (`[report.effort]`).
+    ///
+    /// Réservé aux sorties localisées a venir. La sortie FR reste alignée sur
+    /// les valeurs du catalogue (faible/moyen/eleve).
+    pub fn label_for(&self, locale: Locale) -> &'static str {
+        let effort = &Catalog::global().get(locale).report.effort;
+        match self {
+            Self::Faible => effort.low.as_str(),
+            Self::Moyen => effort.medium.as_str(),
+            Self::Eleve => effort.high.as_str(),
         }
     }
 }
@@ -65,59 +83,62 @@ pub struct Recommendations {
     pub ninety_days: Vec<ActionItem>,
 }
 
-/// Construit le plan d'action a partir du score.
+/// Construit le plan d'action a partir du score, dans la locale demandée.
 ///
-/// Stub V1 : les actions sont déclenchées par les dimensions faibles
-/// (seuil < 50, voir SCORING.md). V1.1 chargera `data/recommendations.json`
-/// pour un catalogue plus riche.
-pub fn recommendations(_assessment: &Assessment, score: &Score) -> Recommendations {
+/// Les actions sont déclenchées par les dimensions faibles (seuil < 50, voir
+/// SCORING.md), avec un POC toujours présent a 90 jours. Les titres et
+/// descriptions sont lus dans le catalogue i18n (section `[recommendations]`) ;
+/// les `mapping` (offres Lunatech, outils) restent en dur car ce sont des noms
+/// propres non traduisibles.
+pub fn recommendations(_assessment: &Assessment, score: &Score, locale: Locale) -> Recommendations {
+    let r = &Catalog::global().get(locale).recommendations;
     let mut thirty = Vec::new();
     let mut sixty = Vec::new();
     let mut ninety = Vec::new();
 
     if score.by_dimension.strategy < 50.0 {
         thirty.push(ActionItem::new(
-            "Cadrer la stratégie AI",
-            "Réunissez un comité de pilotage AI avec un sponsor au COMEX. Rédigez une roadmap a 12 mois qui priorise un a deux cas d'usage. Fixez des objectifs business mesurables des le départ.",
+            &r.strategy_title,
+            &r.strategy_desc,
             Effort::Moyen,
             "Lunatech AI Strategy Sprint",
         ));
     }
     if score.by_dimension.data < 50.0 {
         thirty.push(ActionItem::new(
-            "Cartographier les données critiques",
-            "Identifiez les trois jeux de données indispensables a votre premier cas d'usage. Documentez leur qualité, leur fraicheur et leur accessibilité. Repérez les manques a combler avant tout projet.",
+            &r.data_title,
+            &r.data_desc,
             Effort::Faible,
             "OpenMetadata",
         ));
     }
     if score.by_dimension.talent < 50.0 {
         sixty.push(ActionItem::new(
-            "Monter en compétence AI",
-            "Recrutez ou formez un référent AI interne. Une formation courte de cinq jours pose les bases techniques et méthodologiques. Ce référent devient le relais entre les métiers et la technique.",
+            &r.talent_title,
+            &r.talent_desc,
             Effort::Moyen,
             "Lunatech AI Foundations",
         ));
     }
     if score.by_dimension.governance < 50.0 {
         sixty.push(ActionItem::new(
-            "Poser une gouvernance AI",
-            "Adoptez une charte d'usage AI alignée sur le NIST AI RMF. Démarrez la mise en conformité avec l'AI Act européen. Désignez un responsable de la gouvernance des modèles et des données.",
+            &r.governance_title,
+            &r.governance_desc,
             Effort::Moyen,
             "NIST AI RMF",
         ));
     }
     if score.by_dimension.infrastructure < 50.0 {
         ninety.push(ActionItem::new(
-            "Déployer un socle MLOps",
-            "Mettez en place un environnement MLOps minimal pour industrialiser vos premiers modèles. Le couple Hugging Face et MLflow couvre l'expérimentation et le suivi. GitHub Actions automatise les déploiements.",
+            &r.infrastructure_title,
+            &r.infrastructure_desc,
             Effort::Eleve,
             "Hugging Face, MLflow, GitHub Actions",
         ));
     }
     ninety.push(ActionItem::new(
-        "Livrer un POC mesurable",
-        "Réalisez un POC du cas d'usage prioritaire avec une métrique de succès business définie. Limitez le périmètre pour livrer vite et apprendre. Décidez ensuite d'industrialiser ou d'arrêter sur des faits.",
+        &r.poc_title,
+        &r.poc_desc,
         Effort::Eleve,
         "Lunatech AI Strategy Sprint",
     ));
@@ -176,7 +197,7 @@ mod tests {
 
     #[test]
     fn dimensions_faibles_remplissent_les_trois_horizons() {
-        let recs = recommendations(&dummy_assessment(), &low_score());
+        let recs = recommendations(&dummy_assessment(), &low_score(), Locale::Fr);
 
         assert!(!recs.thirty_days.is_empty(), "30 jours vide");
         assert!(!recs.sixty_days.is_empty(), "60 jours vide");
@@ -185,7 +206,7 @@ mod tests {
 
     #[test]
     fn chaque_action_est_complete() {
-        let recs = recommendations(&dummy_assessment(), &low_score());
+        let recs = recommendations(&dummy_assessment(), &low_score(), Locale::Fr);
         let all = recs
             .thirty_days
             .iter()
@@ -211,7 +232,7 @@ mod tests {
             governance: 80.0,
             culture: 80.0,
         };
-        let recs = recommendations(&dummy_assessment(), &score);
+        let recs = recommendations(&dummy_assessment(), &score, Locale::Fr);
 
         assert!(recs.thirty_days.is_empty());
         assert!(recs.sixty_days.is_empty());
@@ -221,7 +242,7 @@ mod tests {
 
     #[test]
     fn aucun_em_dash_dans_les_textes() {
-        let recs = recommendations(&dummy_assessment(), &low_score());
+        let recs = recommendations(&dummy_assessment(), &low_score(), Locale::Fr);
         let all = recs
             .thirty_days
             .iter()
@@ -265,7 +286,7 @@ mod tests {
         // Une entreprise mature ne doit jamais planter le rendu : seul le POC
         // subsiste a 90 jours et reste complet (title/description/mapping
         // non vides, sans em dash).
-        let recs = recommendations(&dummy_assessment(), &high_score());
+        let recs = recommendations(&dummy_assessment(), &high_score(), Locale::Fr);
 
         assert!(recs.thirty_days.is_empty(), "30 jours devrait etre vide");
         assert!(recs.sixty_days.is_empty(), "60 jours devrait etre vide");
@@ -298,6 +319,51 @@ mod tests {
     }
 
     #[test]
+    fn effort_label_for_resout_les_deux_locales() {
+        assert_eq!(Effort::Faible.label_for(Locale::Fr), "faible");
+        assert_eq!(Effort::Faible.label_for(Locale::En), "low");
+        assert_eq!(Effort::Eleve.label_for(Locale::En), "high");
+    }
+
+    #[test]
+    fn titres_en_different_du_fr_et_sans_mot_francais() {
+        // La sortie EN doit etre une vraie traduction : titres distincts du FR
+        // et sans mot francais evident comme "stratégie".
+        let assessment = dummy_assessment();
+        let fr = recommendations(&assessment, &low_score(), Locale::Fr);
+        let en = recommendations(&assessment, &low_score(), Locale::En);
+
+        let fr_titles: Vec<&str> = fr
+            .thirty_days
+            .iter()
+            .chain(fr.sixty_days.iter())
+            .chain(fr.ninety_days.iter())
+            .map(|i| i.title.as_str())
+            .collect();
+        let en_all = en
+            .thirty_days
+            .iter()
+            .chain(en.sixty_days.iter())
+            .chain(en.ninety_days.iter());
+
+        for item in en_all {
+            assert!(
+                !fr_titles.contains(&item.title.as_str()),
+                "titre EN identique a un titre FR : {}",
+                item.title
+            );
+            let lower = item.title.to_lowercase();
+            assert!(
+                !lower.contains("stratégie") && !lower.contains("compétence"),
+                "mot francais dans un titre EN : {}",
+                item.title
+            );
+            // Les mapping sont des noms propres : ils restent inchanges.
+            assert!(!item.mapping.is_empty(), "mapping vide en EN");
+        }
+    }
+
+    #[test]
     fn action_item_se_serialise_avec_effort_en_libelle_francais() {
         // ReportData (T-01-07) sérialise ces types pour Typst : l'effort doit
         // sortir comme une chaine FR ("Moyen"), pas un objet ou un nombre.
@@ -321,7 +387,7 @@ mod tests {
     fn recommendations_se_serialise_en_json() {
         // Le rapport Typst sérialise la structure complete : on vérifie que
         // les trois horizons sont présents et que chaque effort est une chaine.
-        let recs = recommendations(&dummy_assessment(), &low_score());
+        let recs = recommendations(&dummy_assessment(), &low_score(), Locale::Fr);
         let value = serde_json::to_value(&recs).expect("sérialisation Recommendations");
 
         for horizon in ["thirty_days", "sixty_days", "ninety_days"] {
@@ -341,7 +407,7 @@ mod tests {
     fn chaque_description_compte_deux_a_trois_phrases() {
         // AC 8 : description en 2 a 3 phrases. Test souple : on compte les
         // ponctuations de fin de phrase plutot qu'un nombre exact de mots.
-        let recs = recommendations(&dummy_assessment(), &low_score());
+        let recs = recommendations(&dummy_assessment(), &low_score(), Locale::Fr);
         let all = recs
             .thirty_days
             .iter()
