@@ -33,6 +33,38 @@ pub enum AppError {
     /// via plotters, ou de l'écriture du SVG en mémoire.
     #[error("erreur de génération de graphique : {0}")]
     Chart(String),
+
+    /// L'audit n'est pas terminé : le questionnaire doit être complété avant de
+    /// pouvoir télécharger le rapport.
+    #[error("audit non terminé, complétez le questionnaire avant de télécharger")]
+    AuditIncomplete,
+
+    /// Échec du rendu PDF (diagnostics Typst formatés en chaîne lisible côté
+    /// serveur, jamais exposés bruts au client).
+    #[error("erreur de rendu PDF : {0}")]
+    PdfRender(String),
+
+    /// Le rendu PDF a dépassé le délai imparti.
+    #[error("délai de génération PDF dépassé")]
+    PdfTimeout,
+
+    /// Échec de l'envoi d'un message email. Cette variante n'est jamais
+    /// convertie en réponse HTTP : l'envoi se fait depuis un `tokio::spawn` en
+    /// fire and forget, et l'erreur est uniquement tracée côté serveur.
+    #[error("erreur d'envoi du message email : {0}")]
+    EmailSend(String),
+
+    /// Le token de partage du rapport est inconnu.
+    #[error("lien de rapport inconnu")]
+    ReportTokenInvalid,
+
+    /// Le token de partage du rapport a expiré.
+    #[error("lien de rapport expiré")]
+    ReportTokenExpired,
+
+    /// La locale demandée n'est pas supportée.
+    #[error("locale invalide : {0}")]
+    LocaleInvalid(String),
 }
 
 impl IntoResponse for AppError {
@@ -40,6 +72,41 @@ impl IntoResponse for AppError {
         let (status, msg) = match self {
             AppError::NotFound => (StatusCode::NOT_FOUND, "Introuvable".to_string()),
             AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
+            AppError::AuditIncomplete => (
+                StatusCode::CONFLICT,
+                "Audit non terminé, complétez le questionnaire avant de télécharger".to_string(),
+            ),
+            // Le détail Typst est tracé côté serveur, le client reçoit un message générique.
+            AppError::PdfRender(detail) => {
+                tracing::error!("erreur de rendu PDF : {}", detail);
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Erreur interne".to_string(),
+                )
+            }
+            AppError::PdfTimeout => (
+                StatusCode::GATEWAY_TIMEOUT,
+                "Délai de génération PDF dépassé".to_string(),
+            ),
+            AppError::ReportTokenInvalid => {
+                (StatusCode::NOT_FOUND, "Lien de rapport inconnu".to_string())
+            }
+            AppError::ReportTokenExpired => {
+                (StatusCode::GONE, "Lien de rapport expiré".to_string())
+            }
+            AppError::LocaleInvalid(loc) => {
+                (StatusCode::BAD_REQUEST, format!("Locale invalide : {loc}"))
+            }
+            // EmailSend ne doit jamais atteindre la couche HTTP : l'envoi se fait en
+            // fire and forget depuis un tokio::spawn et l'erreur y est tracée. On la
+            // mappe en 500 par sécurité pour rester exhaustif, mais ce cas est anormal.
+            AppError::EmailSend(detail) => {
+                tracing::error!("EmailSend a atteint la couche HTTP (anormal) : {}", detail);
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Erreur interne".to_string(),
+                )
+            }
             _ => {
                 tracing::error!("erreur serveur : {:?}", self);
                 (
@@ -76,5 +143,40 @@ mod tests {
         assert!(msg.contains("svg"));
         // Règle Lunatech : pas d'em dash dans les sorties.
         assert!(!msg.contains('\u{2014}'));
+    }
+
+    #[test]
+    fn report_error_messages_fr_sans_em_dash() {
+        let cases = [
+            AppError::AuditIncomplete.to_string(),
+            AppError::PdfRender("typst".to_string()).to_string(),
+            AppError::PdfTimeout.to_string(),
+            AppError::EmailSend("smtp".to_string()).to_string(),
+            AppError::ReportTokenInvalid.to_string(),
+            AppError::ReportTokenExpired.to_string(),
+            AppError::LocaleInvalid("zz".to_string()).to_string(),
+        ];
+        for msg in cases {
+            assert!(!msg.contains('\u{2014}'), "em dash interdit dans : {msg}");
+        }
+    }
+
+    #[test]
+    fn report_error_http_status_mapping() {
+        use axum::http::StatusCode;
+
+        let status = |err: AppError| err.into_response().status();
+        assert_eq!(status(AppError::AuditIncomplete), StatusCode::CONFLICT);
+        assert_eq!(
+            status(AppError::PdfRender("x".to_string())),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert_eq!(status(AppError::PdfTimeout), StatusCode::GATEWAY_TIMEOUT);
+        assert_eq!(status(AppError::ReportTokenInvalid), StatusCode::NOT_FOUND);
+        assert_eq!(status(AppError::ReportTokenExpired), StatusCode::GONE);
+        assert_eq!(
+            status(AppError::LocaleInvalid("zz".to_string())),
+            StatusCode::BAD_REQUEST
+        );
     }
 }

@@ -665,24 +665,7 @@ mod tests {
 
     /// Config minimale de test, surchargeable par le test appelant.
     fn config_test() -> AppConfig {
-        AppConfig {
-            binding_address: "0.0.0.0:3000".parse().expect("adresse de test valide"),
-            database_url: "sqlite::memory:".into(),
-            insee_api_base: String::new(),
-            insee_api_key: None,
-            recherche_entreprises_base: String::new(),
-            annuaire_entreprises_base: String::new(),
-            france_travail_base: String::new(),
-            france_travail_auth_base: String::new(),
-            france_travail_client_id: None,
-            france_travail_client_secret: None,
-            bodacc_base: String::new(),
-            github_api_base: String::new(),
-            github_token: None,
-            company_name: "Lunatech".into(),
-            company_primary_color: "#0B5FFF".into(),
-            company_secondary_color: "#FFD43B".into(),
-        }
+        AppConfig::for_tests()
     }
 
     #[test]

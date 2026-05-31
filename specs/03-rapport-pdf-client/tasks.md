@@ -48,7 +48,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : `cargo build` réussit, un test unitaire vérifie le code HTTP retourné par chaque variante.
 **Effort estimé** : ~30 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -60,7 +60,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : test unitaire `AppConfig::from_env` couvrant : absence de `LUNATECH_CONTACT_EMAIL` -> défaut, valeur valide acceptée, valeur invalide -> fallback, `resend` sans clé -> erreur de démarrage.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
