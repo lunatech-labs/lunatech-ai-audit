@@ -151,6 +151,49 @@ audit_incomplete = "Your audit is not finished yet. Complete the questionnaire t
 token_expired = "This report link has expired. Start a new audit to generate a fresh report."
 token_not_found = "This report link could not be found. Check the address or start a new audit."
 
+# NAF rev. 2 section labels mapped to their official NACE rev. 2 English wording
+# (Eurostat). Draft, marketing review after merge.
+[naf]
+a = "Agriculture, forestry and fishing"
+b = "Mining and quarrying"
+c = "Manufacturing"
+d = "Electricity, gas, steam and air conditioning supply"
+e = "Water supply, sewerage and waste management"
+f = "Construction"
+g = "Wholesale and retail trade, repair of motor vehicles"
+h = "Transportation and storage"
+i = "Accommodation and food service activities"
+j = "Information and communication"
+k = "Financial and insurance activities"
+l = "Real estate activities"
+m = "Professional, scientific and technical activities"
+n = "Administrative and support service activities"
+o = "Public administration and defence"
+p = "Education"
+q = "Human health and social work activities"
+r = "Arts, entertainment and recreation"
+s = "Other service activities"
+t = "Activities of households as employers"
+u = "Activities of extraterritorial organisations and bodies"
+
+# Headcount band labels. Draft, marketing review after merge.
+[size]
+tpe = "Micro enterprise"
+pe = "Small enterprise"
+me = "Medium enterprise"
+eti = "Intermediate sized enterprise"
+ge = "Large enterprise"
+
+# Month names for the audit date "DD month YYYY" (day first, consistent with FR).
+[date]
+months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+# Company profile prose (age). {years} = number of years.
+[company]
+age_zero = "Company founded this year."
+age_one = "Company founded 1 year ago."
+age_many = "Company founded {years} years ago."
+
 # Action plan titles and descriptions (draft, marketing review after merge).
 [recommendations]
 strategy_title = "Frame your AI strategy"

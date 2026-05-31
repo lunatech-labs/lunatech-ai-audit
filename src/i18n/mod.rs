@@ -15,9 +15,9 @@ mod extractor;
 // consommes hors du module (taches suivantes de la spec 03).
 #[allow(unused_imports)]
 pub use catalog::{
-    AicamStrings, Catalog, CtaStrings, DimensionStrings, EffortStrings, EmailStrings, ErrorStrings,
-    PerceptionStrings, ProvenanceStrings, RecommendationStrings, ReportStrings, ResultsPageStrings,
-    Strings,
+    AicamStrings, Catalog, CompanyStrings, CtaStrings, DateStrings, DimensionStrings,
+    EffortStrings, EmailStrings, ErrorStrings, NafStrings, PerceptionStrings, ProvenanceStrings,
+    RecommendationStrings, ReportStrings, ResultsPageStrings, SizeStrings, Strings,
 };
 #[allow(unused_imports)]
 pub use extractor::{resolve_from_accept_language, LocaleExt};

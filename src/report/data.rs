@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::config::AppConfig;
 use crate::error::AppError;
 use crate::i18n::{Catalog, Locale};
-use crate::models::company_profile::{naf_label, size_label};
+use crate::models::company_profile::{format_audit_date, naf_label, size_label};
 use crate::models::{Assessment, CompanyProfile, DimensionScores, Score};
 use crate::report::charts::{comparison_bars_svg, radar_svg, ChartTheme, DimensionLabels};
 use crate::report::provenance::DataSource;
@@ -111,7 +111,8 @@ pub struct ReportMeta {
     pub naf_label: Option<String>,
     /// Libellé lisible de la tranche d'effectif, `None` si absent.
     pub size_label: Option<String>,
-    /// Date du jour au format FR "JJ mois AAAA" (ex "30 mai 2026").
+    /// Date d'audit au format "JJ mois AAAA", localisee (ex "30 mai 2026" en FR,
+    /// "30 May 2026" en EN), jour d'abord dans les deux locales.
     pub audit_date: String,
 }
 
@@ -263,9 +264,12 @@ impl ReportData {
         let meta = ReportMeta {
             company_name: assessment.company_name.clone(),
             siren: assessment.siren.clone(),
-            naf_label: assessment.naf_code.as_deref().map(naf_label),
-            size_label: assessment.size_bucket.as_deref().map(size_label),
-            audit_date: format_date_fr(audit_instant),
+            naf_label: assessment.naf_code.as_deref().map(|c| naf_label(c, locale)),
+            size_label: assessment
+                .size_bucket
+                .as_deref()
+                .map(|b| size_label(b, locale)),
+            audit_date: format_audit_date(audit_instant, locale),
         };
 
         // Numero de reference LUNA (spec 03, AC 25). La portion date est derivee
@@ -281,7 +285,7 @@ impl ReportData {
             use chrono::Datelike;
             chrono::Utc::now().year().clamp(0, u16::MAX as i32) as u16
         };
-        let company = crate::models::company_profile::derive(assessment, current_year);
+        let company = crate::models::company_profile::derive(assessment, current_year, locale);
 
         // Provenance des donnees publiques : projection restitutive du blob
         // enrichment, infaillible (toujours 5 sources). Cf. spec 06.
@@ -561,26 +565,6 @@ fn parse_iso(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     chrono::DateTime::parse_from_rfc3339(raw)
         .map(|d| d.with_timezone(&chrono::Utc))
         .ok()
-}
-
-/// Formate une date au format FR "JJ mois AAAA" (ex "30 mai 2026").
-fn format_date_fr(now: chrono::DateTime<chrono::Utc>) -> String {
-    use chrono::Datelike;
-    let mois = match now.month() {
-        1 => "janvier",
-        2 => "février",
-        3 => "mars",
-        4 => "avril",
-        5 => "mai",
-        6 => "juin",
-        7 => "juillet",
-        8 => "août",
-        9 => "septembre",
-        10 => "octobre",
-        11 => "novembre",
-        _ => "décembre",
-    };
-    format!("{} {} {}", now.day(), mois, now.year())
 }
 
 /// Sources de la section méthodologie, codées depuis RESEARCH_BASE.md.

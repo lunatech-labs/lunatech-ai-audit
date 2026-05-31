@@ -21,6 +21,72 @@ pub struct Strings {
     pub cta: CtaStrings,
     pub errors: ErrorStrings,
     pub recommendations: RecommendationStrings,
+    pub naf: NafStrings,
+    pub size: SizeStrings,
+    pub date: DateStrings,
+    pub company: CompanyStrings,
+}
+
+/// Libelles des 21 sections NAF rev. 2 (lettres A a U), via leur correspondance
+/// avec les sections NACE rev. 2 (libelles EN officiels Eurostat). La cle est la
+/// lettre de section en minuscule. Le repli sur le code brut, quand la section
+/// est inconnue, reste cote Rust (graceful degradation).
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NafStrings {
+    pub a: String,
+    pub b: String,
+    pub c: String,
+    pub d: String,
+    pub e: String,
+    pub f: String,
+    pub g: String,
+    pub h: String,
+    pub i: String,
+    pub j: String,
+    pub k: String,
+    pub l: String,
+    pub m: String,
+    pub n: String,
+    pub o: String,
+    pub p: String,
+    pub q: String,
+    pub r: String,
+    pub s: String,
+    pub t: String,
+    pub u: String,
+}
+
+/// Libelles lisibles des 5 tranches d'effectif (codes INSEE simplifies). Le repli
+/// sur le code brut, quand la tranche est inconnue, reste cote Rust.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SizeStrings {
+    pub tpe: String,
+    pub pe: String,
+    pub me: String,
+    pub eti: String,
+    pub ge: String,
+}
+
+/// Noms des 12 mois pour le formatage localise de la date d'audit. L'ordre de
+/// format reste "JJ mois AAAA" dans les deux locales (jour d'abord), seule la
+/// liste de noms change. La sortie FR reproduit a l'identique l'ancien `today_fr`.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DateStrings {
+    pub months: Vec<String>,
+}
+
+/// Libelles de prose du profil entreprise affiche en couverture (voir
+/// `src/models/company_profile.rs`). `age_zero` ne porte pas de placeholder ;
+/// `age_one`/`age_many` interpolent `{years}` (annee unique ou pluriel).
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompanyStrings {
+    pub age_zero: String,
+    pub age_one: String,
+    pub age_many: String,
 }
 
 /// Chaines de la section `[report]` et de ses sous-sections.

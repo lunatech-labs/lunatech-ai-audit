@@ -160,6 +160,52 @@ audit_incomplete = "Votre audit n'est pas encore termine. Completez le questionn
 token_expired = "Ce lien de rapport a expire. Relancez un audit pour generer un nouveau rapport."
 token_not_found = "Ce lien de rapport est introuvable. Verifiez l'adresse ou relancez un audit."
 
+# Libellés des 21 sections NAF rev. 2, alignes au caractere pres sur le texte FR
+# actuel de src/models/company_profile.rs (preservation de la sortie).
+[naf]
+a = "Agriculture, sylviculture et pêche"
+b = "Industries extractives"
+c = "Industrie manufacturière"
+d = "Production et distribution d'électricité et de gaz"
+e = "Eau, assainissement et gestion des déchets"
+f = "Construction"
+g = "Commerce et réparation d'automobiles"
+h = "Transports et entreposage"
+i = "Hébergement et restauration"
+j = "Information et communication"
+k = "Activités financières et d'assurance"
+l = "Activités immobilières"
+m = "Activités spécialisées, scientifiques et techniques"
+n = "Activités de services administratifs et de soutien"
+o = "Administration publique"
+p = "Enseignement"
+q = "Santé humaine et action sociale"
+r = "Arts, spectacles et activités récréatives"
+s = "Autres activités de services"
+t = "Activités des ménages en tant qu'employeurs"
+u = "Activités extra-territoriales"
+
+# Libellés des tranches d'effectif, alignes au caractere pres sur le texte FR
+# actuel de src/models/company_profile.rs (preservation de la sortie).
+[size]
+tpe = "Très petite entreprise"
+pe = "Petite entreprise"
+me = "Moyenne entreprise"
+eti = "Entreprise de taille intermédiaire"
+ge = "Grande entreprise"
+
+# Noms de mois pour la date d'audit "JJ mois AAAA", alignes au caractere pres sur
+# l'ancien format_date_fr de src/report/data.rs (preservation de la sortie).
+[date]
+months = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+
+# Prose du profil entreprise (anciennete), alignee au caractere pres sur l'ancien
+# age_context_label de src/models/company_profile.rs. {years} = nombre d'annees.
+[company]
+age_zero = "Entreprise creee cette annee."
+age_one = "Entreprise creee il y a 1 an."
+age_many = "Entreprise creee il y a {years} ans."
+
 # Titres et descriptions des actions du plan, alignes au caractere pres sur le
 # texte FR actuel de src/scoring/recommendations.rs (preservation de la sortie).
 [recommendations]
