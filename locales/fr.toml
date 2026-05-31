@@ -100,6 +100,33 @@ action3 = "Définir une métrique de succès business mesurable."
 [report.branding]
 footer_suffix = " - Audit AI-Readiness. Document confidentiel."
 
+# Section provenance des donnees (spec 06, src/report/provenance.rs). Les noms de
+# sources (INSEE Sirene, France Travail, GitHub, BODACC) ne sont pas traduits.
+# Placeholders interpoles cote Rust : {matched}/{ai}/{data}, {repos}/{ai_repos},
+# {recent}, {constats}, {techs}.
+[report.provenance]
+title = "Provenance des donnees"
+intro = "Cet audit triangule plusieurs sources publiques pour croiser les signaux declaratifs avec des donnees observables. La liste ci dessous detaille chaque source interrogee et son apport."
+status_exploited = "Donnees exploitees"
+status_no_result = "Interrogee sans resultat"
+status_not_queried = "Non interrogee"
+desc_insee = "Donnees structurelles officielles de l'entreprise."
+desc_france_travail = "Signaux talent et recrutement orientes data ou AI."
+desc_github = "Empreinte technique publique (depots open source)."
+desc_bodacc = "Vie juridique recente (annonces legales)."
+desc_website = "Communication tech et indices de stack du site officiel."
+summary_insee = "Donnees structurelles INSEE recuperees."
+summary_france_travail = "{matched} offres rattachees analysees, dont {ai} orientees AI et {data} orientees data."
+summary_github = "Organisation publique trouvee, {repos} depots dont {ai_repos} orientes data ou AI."
+summary_bodacc = "{recent} annonces legales recentes analysees."
+summary_bodacc_procedure = "Procedure collective detectee."
+summary_bodacc_capital = "Augmentation de capital detectee."
+summary_website = "Site analyse : {constats}."
+website_mentions_ai = "mentions AI"
+website_tech_blog = "blog technique"
+website_careers = "page recrutement"
+website_techs = "technos : {techs}"
+
 [email]
 subject = "Votre rapport AI Readiness {reference}"
 greeting = "Bonjour,"

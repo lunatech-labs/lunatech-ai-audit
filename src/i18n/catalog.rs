@@ -53,6 +53,44 @@ pub struct ReportStrings {
     pub use_case: UseCaseStrings,
     pub defaults: DefaultsStrings,
     pub branding: BrandingStrings,
+    pub provenance: ProvenanceStrings,
+}
+
+/// Chaines de la section provenance des donnees (spec 06, voir
+/// `src/report/provenance.rs` et `templates/report/sections/data_provenance.typ`).
+///
+/// `title`/`intro` sont rendus par le template ; les libelles de statut
+/// (`status_*`), les contributions (`desc_*`) et les fragments de resume
+/// (`summary_*`) sont interpoles cote Rust. Les noms propres de sources (INSEE
+/// Sirene, France Travail, GitHub, BODACC) ne sont jamais traduits et restent
+/// dans le code. Les placeholders entre accolades sont interpoles cote Rust :
+/// `{matched}`/`{ai}`/`{data}` pour France Travail, `{repos}`/`{ai_repos}` pour
+/// GitHub, `{recent}` pour BODACC, `{constats}` pour le site web, `{techs}` pour
+/// la liste de technos.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProvenanceStrings {
+    pub title: String,
+    pub intro: String,
+    pub status_exploited: String,
+    pub status_no_result: String,
+    pub status_not_queried: String,
+    pub desc_insee: String,
+    pub desc_france_travail: String,
+    pub desc_github: String,
+    pub desc_bodacc: String,
+    pub desc_website: String,
+    pub summary_insee: String,
+    pub summary_france_travail: String,
+    pub summary_github: String,
+    pub summary_bodacc: String,
+    pub summary_bodacc_procedure: String,
+    pub summary_bodacc_capital: String,
+    pub summary_website: String,
+    pub website_mentions_ai: String,
+    pub website_tech_blog: String,
+    pub website_careers: String,
+    pub website_techs: String,
 }
 
 /// Phrases du paragraphe explicatif d'une dimension (voir `data.rs`).

@@ -285,7 +285,8 @@ impl ReportData {
 
         // Provenance des donnees publiques : projection restitutive du blob
         // enrichment, infaillible (toujours 5 sources). Cf. spec 06.
-        let data_sources = crate::report::provenance::derive(config, &assessment.enrichment);
+        let data_sources =
+            crate::report::provenance::derive(config, &assessment.enrichment, locale);
 
         let branding = Branding {
             company_name: config.company_name.clone(),

@@ -24,12 +24,12 @@
 }
 
 #let data-provenance(data, brand) = {
-  section-title("Provenance des donnees")
+  section-title(data.strings.report.provenance.title)
 
   text(
     size: size-body,
     fill: body-fill,
-    [Cet audit triangule plusieurs sources publiques pour croiser les signaux declaratifs avec des donnees observables. La liste ci dessous detaille chaque source interrogee et son apport.],
+    data.strings.report.provenance.intro,
   )
 
   v(8pt)

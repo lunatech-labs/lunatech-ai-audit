@@ -91,6 +91,33 @@ action3 = "Define a measurable business success metric."
 [report.branding]
 footer_suffix = " - AI-Readiness Audit. Confidential document."
 
+# Data provenance section (spec 06, src/report/provenance.rs). Source names
+# (INSEE Sirene, France Travail, GitHub, BODACC) are not translated. Placeholders
+# interpolated on the Rust side: {matched}/{ai}/{data}, {repos}/{ai_repos},
+# {recent}, {constats}, {techs}.
+[report.provenance]
+title = "Data provenance"
+intro = "This audit triangulates several public sources to cross check declarative signals against observable data. The list below details each source queried and its contribution."
+status_exploited = "Data used"
+status_no_result = "Queried, no result"
+status_not_queried = "Not queried"
+desc_insee = "Official structural data about the company."
+desc_france_travail = "Talent and recruitment signals oriented toward data or AI."
+desc_github = "Public technical footprint (open source repositories)."
+desc_bodacc = "Recent legal activity (statutory announcements)."
+desc_website = "Tech communication and stack indicators from the official website."
+summary_insee = "Structural INSEE data retrieved."
+summary_france_travail = "{matched} matched offers analysed, of which {ai} oriented toward AI and {data} toward data."
+summary_github = "Public organisation found, {repos} repositories of which {ai_repos} oriented toward data or AI."
+summary_bodacc = "{recent} recent legal announcements analysed."
+summary_bodacc_procedure = "Collective proceedings detected."
+summary_bodacc_capital = "Capital increase detected."
+summary_website = "Website analysed: {constats}."
+website_mentions_ai = "AI mentions"
+website_tech_blog = "tech blog"
+website_careers = "careers page"
+website_techs = "technologies: {techs}"
+
 [email]
 subject = "Your AI Readiness report {reference}"
 greeting = "Hello,"
