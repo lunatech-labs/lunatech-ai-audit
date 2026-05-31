@@ -173,10 +173,10 @@ Cette feature réutilise des briques posées par la **spec 03 (rapport PDF clien
 
 ### T-02-14 Carte de chaleur 6x4 en SVG
 
-**Description** : Créer `src/report/extended_charts.rs` avec `heatmap_svg(&Heatmap6x4) -> String` via `plotters` (déjà présent), produisant un SVG embarquable, dans le style des charts de la spec 03. Pas d'em dash ni d'emoji dans les libellés.
+**Description** : Créer `src/report/extended_charts.rs` avec `heatmap_svg(&Heatmap6x4) -> String` via `plotters` (déjà présent), produisant un SVG embarquable, cohérent avec les conventions actuelles de `charts.rs`. La heatmap suit la palette claire `ChartTheme::light_paper()` : fond papier `#F4EEE4`, libellés en encre `#1E1815`, `FONT_FAMILY = "DM Sans"`. L'intensité des écarts est rendue par un dégradé de bordeaux (du papier pâle ou bordeaux clair `#D89AA6` pour un écart faible vers le bordeaux profond `#4E1722` pour un écart fort), sur l'accent signature `#7A2436`. Aucune couleur en dur hors de la palette du design system, pas de gold/blue/yellow, pas d'em dash ni d'emoji dans les libellés.
 **Fichiers** : `src/report/extended_charts.rs`
-**Dépend de** : T-02-10 ; prérequis spec 03 (pattern de génération SVG plotters)
-**Critère d'acceptation** : Test unitaire : `heatmap_svg` sur une matrice fixture produit un SVG valide contenant les 6 libellés de dimension et 4 libellés de profil. Couvre une partie d'AC #8.
+**Dépend de** : T-02-10 ; prérequis spec 03 (pattern de génération SVG plotters, `ChartTheme::light_paper`)
+**Critère d'acceptation** : Test unitaire : `heatmap_svg` sur une matrice fixture produit un SVG valide contenant les 6 libellés de dimension et 4 libellés de profil. Le SVG contient le fond papier `#F4EEE4` et au moins une teinte de bordeaux pour l'intensité, et ne contient aucune couleur de l'ancien thème (pas de `#C9A961`, pas de fond encre `#0E0F13`). Couvre une partie d'AC #8.
 **Effort estimé** : ~45 min
 
 - [ ] Réalisée
@@ -185,10 +185,10 @@ Cette feature réutilise des briques posées par la **spec 03 (rapport PDF clien
 
 ### T-02-15 Rapport étendu : données et rendu PDF
 
-**Description** : Créer `src/report/extended_data.rs` (`ExtendedReportData` embarquant le `ReportData` solo + `consensus`, `verbatims`, plan ajusté), les templates Typst `consensus.typ`, `heatmap.typ`, `friction.typ`, `verbatims.typ`, et `render_extended_pdf` dans `src/report/pdf.rs` réutilisant le `TypstWorld`. Le `report.typ` solo reçoit un drapeau `data.extended` déclenchant les sections additionnelles. Rendu en `spawn_blocking`.
-**Fichiers** : `src/report/extended_data.rs`, `src/report/pdf.rs`, `templates/report/consensus.typ`, `templates/report/heatmap.typ`, `templates/report/friction.typ`, `templates/report/verbatims.typ`
-**Dépend de** : T-02-10, T-02-11, T-02-14 ; prérequis spec 03 (`report::pdf`, `TypstWorld`, `report.typ`, `report::token`)
-**Critère d'acceptation** : Test d'intégration : sur un `ExtendedReportData` fixture, `render_extended_pdf` produit un PDF où `lopdf` retrouve les sections consensus, heatmap, friction et au moins un verbatim, en plus des sections solo. Aucun em dash ni emoji, aucune chaîne email canary. Couvre AC #8.
+**Description** : Créer `src/report/extended_data.rs` (`ExtendedReportData` embarquant le `ReportData` solo, dont ses champs racine `company` (spec 10) et `data_sources` (spec 06), conservés ; plus `consensus`, `verbatims`, plan ajusté), les templates Typst `consensus.typ`, `heatmap.typ`, `friction.typ`, `verbatims.typ` dans `templates/report/sections/`, et `render_extended_pdf` dans `src/report/pdf.rs` réutilisant le `TypstWorld`. Les nouvelles sections réutilisent le thème actuel "Editorial ivoire et bordeaux" (`theme.typ`, `components`, helpers `section-title`/`subsection-title`/`caption-text`/`pill`/`rule-accent`, polices Instrument Serif + DM Sans) et n'emploient que ses jetons (`bordeaux`, `ink`, `ink-soft`, `paper`, `paper-warm`, `muted`, `hairline`...). Aucune couleur en dur, aucun ancien jeton gold/blue/yellow, pas de retour au fond encre par défaut. Le `report.typ` reçoit un drapeau `data.extended` déclenchant les sections additionnelles, insérées dans l'ordre existant (cover, sections solo, sections étendues, data_provenance, methodology) sans casser la pagination. Rendu en `spawn_blocking`.
+**Fichiers** : `src/report/extended_data.rs`, `src/report/pdf.rs`, `templates/report/sections/consensus.typ`, `templates/report/sections/heatmap.typ`, `templates/report/sections/friction.typ`, `templates/report/sections/verbatims.typ`, `templates/report/report.typ`
+**Dépend de** : T-02-10, T-02-11, T-02-14 ; prérequis spec 03 (`report::pdf`, `TypstWorld`, `report.typ`, `theme.typ`, `report::token`)
+**Critère d'acceptation** : Test d'intégration : sur un `ExtendedReportData` fixture, `render_extended_pdf` produit un PDF où `lopdf` retrouve les sections consensus, heatmap, friction et au moins un verbatim, en plus des sections solo (dont la couverture `company` et la provenance). Le rendu utilise les jetons du thème actuel et aucun ancien gold/blue. La pagination du rapport solo n'est pas dégradée (non régression). Aucun em dash ni emoji, aucune chaîne email canary. Couvre AC #8.
 **Effort estimé** : ~55 min
 
 - [ ] Réalisée

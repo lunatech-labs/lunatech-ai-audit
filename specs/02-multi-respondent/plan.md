@@ -63,10 +63,15 @@ templates/
 │   └── en/
 │       └── (memes fichiers en anglais)
 ├── report/
-│   ├── consensus.typ               (nouveau : score de consensus + ecart-type)
-│   ├── heatmap.typ                 (nouveau : carte de chaleur 6x4)
-│   ├── friction.typ                (nouveau : top 3 zones de friction)
-│   └── verbatims.typ               (nouveau : citations anonymisees)
+│   ├── theme.typ                   (reutilise : theme Editorial ivoire/bordeaux, jetons + helpers)
+│   ├── components.typ              (reutilise : composants de mise en page)
+│   └── sections/
+│       ├── cover.typ              (reutilise : couverture spec 10)
+│       ├── data_provenance.typ    (reutilise : provenance spec 06)
+│       ├── consensus.typ          (nouveau : score de consensus + ecart-type, jetons actuels)
+│       ├── heatmap.typ            (nouveau : carte de chaleur 6x4, palette claire bordeaux)
+│       ├── friction.typ           (nouveau : top 3 zones de friction, jetons actuels)
+│       └── verbatims.typ          (nouveau : citations anonymisees, jetons actuels)
 └── email/
     ├── fr/
     │   ├── invitation.html.askama  (nouveau : email d'invitation FR)
@@ -370,7 +375,7 @@ S'appuie sur `SCORING.md` (6 dimensions Cisco, barèmes). On calcule, par dimens
 
 - **Score moyen** des répondants (sur 100, même échelle que le solo).
 - **Écart-type** entre répondants, indicateur de consensus. Faible écart-type = perceptions alignées, fort écart-type = perceptions divergentes.
-- **Carte de chaleur 6 dimensions par 4 profils** : matrice `score moyen par (dimension, role)`. Les dimensions non couvertes par le questionnaire invité raccourci (Données, Infrastructure, Gouvernance) sont remplies depuis le score solo du commanditaire et marquées comme telles, pour garder une grille 6x4 lisible sans induire en erreur.
+- **Carte de chaleur 6 dimensions par 4 profils** : matrice `score moyen par (dimension, role)`. Les dimensions non couvertes par le questionnaire invité raccourci (Données, Infrastructure, Gouvernance) sont remplies depuis le score solo du commanditaire et marquées comme telles, pour garder une grille 6x4 lisible sans induire en erreur. Rendu graphique : palette claire du thème actuel (`ChartTheme::light_paper()`), intensité par dégradé de bordeaux. Voir "Génération du rapport étendu" et T-02-14.
 - **Top 3 zones de friction** : les 3 dimensions où l'écart `score moyen profil Decideur` moins `score moyen profils terrain (manager + operationnel)` est le plus élevé en valeur absolue. C'est la transposition multi-répondant du "gap perception" solo de `SCORING.md` (ligne 67), appliquée entre profils plutôt qu'entre déclaratif et signaux externes. Référence : Sopra Steria 2025, gap dirigeants vs managers de 21 points (cité dans `SCORING.md` et `RESEARCH_BASE.md`).
 - **Warning sample size faible** : si le nombre total de répondants est inférieur ou égal à 3, ou si un profil n'a aucun répondant, le rapport affiche un avertissement explicite que l'écart-type est peu robuste statistiquement (mitigation du risque qualité de la spec). Constante documentée `MIN_ROBUST_SAMPLE: usize = 4`.
 
@@ -394,13 +399,30 @@ Toutes ces fonctions sont pures (entrée : `&[ExtendedResponse]`, sortie : `Cons
 
 ### Génération du rapport étendu : extension du pipeline PDF spec 03
 
-Le rapport étendu **réutilise** le pipeline Typst de la spec 03 (`report::pdf`, le `TypstWorld`, les polices, le logo, le payload `data.json`). On ne duplique pas le moteur.
+Le rapport étendu **réutilise** le pipeline Typst actuel (`report::pdf`, le `TypstWorld`, le `theme.typ`, les `components`, les polices embarquées, le payload `data.json`). On ne duplique pas le moteur ni le design system.
 
-- Nouvelle struct `ExtendedReportData` qui embarque le `ReportData` solo existant (le rapport étendu reprend la structure du solo, AC #8) plus un bloc `consensus: ConsensusReport`, `verbatims: Vec<Verbatim>`, et un plan d'action ajusté qui priorise les dimensions de friction.
-- Nouveaux templates Typst inclus dans le document principal, après les sections solo : `consensus.typ`, `heatmap.typ`, `friction.typ`, `verbatims.typ`. Le template principal `report.typ` de la spec 03 reçoit un drapeau `data.extended` qui, s'il est présent, déclenche le rendu des sections additionnelles.
-- La heatmap 6x4 est générée en SVG par `plotters` (déjà présent) via `report::extended_charts::heatmap_svg`, puis embarquée comme image, exactement comme le radar et les barres de la spec 03. Cohérent avec la décision spec 03 d'isoler le dessin de la mise en page.
+Point d'attention important : depuis la baseline de ce plan, le rapport solo a beaucoup évolué (specs 06, 08, 09, 10). Le thème n'est plus l'ancien "luxe sombre et or" : il est passé au thème **"Editorial ivoire et bordeaux"** (spec 08). Les jetons de `theme.typ` sont aujourd'hui : `paper`, `paper-warm`, `paper-pale`, `white`, `bordeaux` (+ `bordeaux-deep`, `bordeaux-light`), `ink`, `ink-soft`, `muted`, `muted-light`, `hairline`, `night`, `night-soft`. Le drapeau `light-mode = true` pose une base claire. Les polices sont Instrument Serif (titres serif) et DM Sans (corps). Le helper de filet d'accent s'appelle `rule-accent` (ex `rule-gold`). Il n'y a plus de gold/blue/yellow. Le rapport étendu **hérite de cet état actuel**, pas de l'ancien.
+
+- Nouvelle struct `ExtendedReportData` qui embarque le `ReportData` solo existant (le rapport étendu reprend la structure du solo, AC #8) plus un bloc `consensus: ConsensusReport`, `verbatims: Vec<Verbatim>`, et un plan d'action ajusté qui priorise les dimensions de friction. Le `ReportData` actuel expose déjà des champs racine `company` (`CompanyProfile`, spec 10) et `data_sources` (provenance, spec 06), en plus de `meta`/`summary`/`score`/`dimensions`/`use_case`/`action_plan`/`methodology`. L'audit étendu **conserve** ces champs : il étend le rapport solo, il ne le remplace pas. La couverture `cover.typ` (bloc nuit + logo + champs entreprise enrichis) et la section provenance `data_provenance.typ` restent présentes dans le rapport étendu.
+- Nouveaux templates Typst inclus dans le document principal, après les sections solo et avant la méthodologie : `consensus.typ`, `heatmap.typ`, `friction.typ`, `verbatims.typ`. Le template principal `report.typ` reçoit un drapeau `data.extended` qui, s'il est présent, déclenche le rendu des sections additionnelles. Ces nouvelles sections **utilisent exclusivement les jetons du thème actuel** (`bordeaux`, `ink`, `ink-soft`, `paper`, `paper-warm`, `muted`, `hairline`, etc.) et les helpers existants (`section-title`, `subsection-title`, `caption-text`, `pill`, `rule-accent`). Aucune couleur en dur, aucun gold/blue/yellow, pas de retour au fond encre par défaut.
+- Ordre des sections et pagination : les sections étendues s'insèrent dans la séquence existante (cover, sections solo, ..., `data_provenance`, methodology) sans la casser. La méthodologie et la provenance restent en fin de document. Le critère de non régression est que la pagination du rapport solo n'est pas dégradée par l'insertion.
+- La heatmap 6x4 est générée en SVG par `plotters` (déjà présent) via `report::extended_charts::heatmap_svg`, puis embarquée comme image, exactement comme le radar et les barres. Elle suit la palette claire actuelle de `charts.rs` : fond papier `#F4EEE4`, libellés en encre `#1E1815`, `FONT_FAMILY = "DM Sans"`, en cohérence avec `ChartTheme::light_paper()`. L'intensité des écarts est rendue par un **dégradé de bordeaux** (du bordeaux clair `#D89AA6` ou d'un papier pâle pour les écarts faibles, vers le bordeaux profond `#4E1722` pour les écarts forts), sur l'accent signature `#7A2436`. Pas de gold/blue, pas de couleur en dur hors de la palette du design system. Voir T-02-14 et la sous-section de coordination ci-dessous.
 - Les libellés des sections additionnelles passent par le `Catalog` i18n (sections `[extended]` dans `fr.toml` et `en.toml`), pour respecter le bilingue FR/EN sans mélange (invariant de la spec 03).
 - Le rendu reste en `spawn_blocking` (compilation Typst CPU-bound), appelé par le scheduler, pas par un handler HTTP. Pas de contrainte de latence interactive ici.
+
+### Coordination avec l'état actuel du rapport (specs 06, 08, 09, 10)
+
+Depuis la baseline de ce plan, le rapport solo a évolué. Le rapport étendu doit s'y aligner. Dépendances à respecter :
+
+| Spec | Évolution du rapport solo | Conséquence pour l'audit étendu |
+|---|---|---|
+| 08 | Thème "Editorial ivoire et bordeaux", jetons `paper`/`bordeaux`/`ink`/`muted`/`hairline`/`night`, polices Instrument Serif + DM Sans, helper `rule-accent`. Plus de gold/blue/yellow. `light-mode = true`. | Les sections étendues (`consensus.typ`, `heatmap.typ`, `friction.typ`, `verbatims.typ`) réutilisent `theme.typ` et ses helpers, jetons actuels uniquement. Aucun retour à l'ancien thème sombre/or. |
+| 08 | `charts.rs` : `ChartTheme::light_paper()` est le thème par défaut (fond papier, accent bordeaux, axes hairline, libellés encre, `FONT_FAMILY = "DM Sans"`). `dark()` conservé mais inactif. | La heatmap 6x4 suit `light_paper()` : fond papier, dégradé de bordeaux pour l'intensité, libellés encre, DM Sans. |
+| 10 | `ReportData` expose un champ racine `company` (`CompanyProfile`) et une couverture `cover.typ`. | `ExtendedReportData` conserve `company` et la couverture. L'entête entreprise enrichie est commune solo et étendu. |
+| 06 | `ReportData` expose `data_sources` (provenance) et une section `data_provenance.typ`. | L'audit étendu conserve la provenance. Elle reste en fin de document, avant ou avec la méthodologie. |
+| 09 | Polices embarquées : 5 faces (Instrument Serif + DM Sans), plus Inter/Playfair conservées dans `fonts.rs`. | Les SVG et les libellés Typst des sections étendues ciblent DM Sans (face réellement embarquée et famille de corps). Pas d'Inter ni de Playfair dans les nouvelles sections. |
+
+Toute mention résiduelle d'Inter, Playfair, gold, du fond encre par défaut ou de `ChartTheme::dark` pour le rapport étendu est caduque : la cible est le thème ivoire/bordeaux et `ChartTheme::light_paper()`.
 
 ### Purge RGPD : implémentation
 
@@ -435,7 +457,7 @@ Recommandation de la spec, retenue. À la création d'une campagne (`POST /audit
 
 ### Avec le rapport PDF (spec 03)
 
-- Réutilise `report::token` (génération token, expiry 30 jours, base64url), `report::reference` (numéro `LUNA-...`), le `TypstWorld`, les polices et le logo.
+- Réutilise `report::token` (génération token, expiry 30 jours, base64url), `report::reference` (numéro `LUNA-...`), le `TypstWorld`, le `theme.typ` actuel (Editorial ivoire/bordeaux, jetons et helper `rule-accent`), les `components`, les polices embarquées (Instrument Serif + DM Sans) et le logo. Le rapport étendu hérite aussi de la couverture `cover.typ` (spec 10) et de la section provenance `data_provenance.typ` (spec 06).
 - Réutilise la route `GET /rapport/:token` pour servir le rapport étendu envoyé par email.
 - Réutilise le module `email/` et son trait `EmailProvider`, en y substituant `SmtpProvider` (lettre) à `ResendProvider`. Cette substitution profite aussi à l'envoi du rapport solo de la spec 03 : les deux features convergent sur SMTP.
 - Réutilise le module `i18n/` et le `Catalog`, en ajoutant une section `[extended]` aux deux fichiers `locales/*.toml`.
