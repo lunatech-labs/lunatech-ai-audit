@@ -81,18 +81,20 @@ pub async fn list_by_campaign(
     .await?;
 
     rows.into_iter()
-        .map(|(id, campaign_id, role, answers, free_text, submitted_at)| {
-            Ok(ExtendedResponse {
-                id,
-                campaign_id,
-                role: Role::from_str(&role)?,
-                answers: serde_json::from_str(&answers).unwrap_or(serde_json::Value::Null),
-                free_text,
-                submitted_at: DateTime::parse_from_rfc3339(&submitted_at)
-                    .map(|dt| dt.with_timezone(&Utc))
-                    .map_err(|_| AppError::BadRequest("submitted_at illisible".to_string()))?,
-            })
-        })
+        .map(
+            |(id, campaign_id, role, answers, free_text, submitted_at)| {
+                Ok(ExtendedResponse {
+                    id,
+                    campaign_id,
+                    role: Role::from_str(&role)?,
+                    answers: serde_json::from_str(&answers).unwrap_or(serde_json::Value::Null),
+                    free_text,
+                    submitted_at: DateTime::parse_from_rfc3339(&submitted_at)
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .map_err(|_| AppError::BadRequest("submitted_at illisible".to_string()))?,
+                })
+            },
+        )
         .collect()
 }
 
@@ -164,9 +166,16 @@ mod tests {
         let cid = campagne_de_test(&db).await;
         let now = Utc::now();
 
-        insert(&db, &cid, Role::Decideur, &json!({"q3_stage": 4}), Some("trop lent"), now)
-            .await
-            .unwrap();
+        insert(
+            &db,
+            &cid,
+            Role::Decideur,
+            &json!({"q3_stage": 4}),
+            Some("trop lent"),
+            now,
+        )
+        .await
+        .unwrap();
         insert(&db, &cid, Role::Manager, &json!({"q3_stage": 2}), None, now)
             .await
             .unwrap();
@@ -176,7 +185,9 @@ mod tests {
 
         let all = list_by_campaign(&db, &cid).await.unwrap();
         assert_eq!(all.len(), 3);
-        assert!(all.iter().any(|r| r.free_text.as_deref() == Some("trop lent")));
+        assert!(all
+            .iter()
+            .any(|r| r.free_text.as_deref() == Some("trop lent")));
 
         let counts = count_by_role(&db, &cid).await.unwrap();
         assert_eq!(counts.get(&Role::Decideur), Some(&1));

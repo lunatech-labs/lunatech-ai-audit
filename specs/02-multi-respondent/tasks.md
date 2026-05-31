@@ -131,7 +131,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test d'intégration : 4 invités => 1 campagne + 4 invitations en état `open`, tokens uniques et non séquentiels. 2 invités => `InviteCountInvalid`. SIREN déjà utilisé < 6 mois => `ExtendedAuditQuotaReached`. Couvre AC #2, #3.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -143,7 +143,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test unitaire (table de cas) : 2 réponses à J+1 => false ; 3 réponses à J+1 => true ; 0 réponse à J+6 => false ; 0 réponse à J+7 => true. Bornes exactes vérifiées. Couvre AC #7.
 **Effort estimé** : ~35 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -179,7 +179,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test sur DB : campagne `report_sent` à J+31 => emails/token NULL, `state='purged'`, réponses intactes. Campagne à J+29 non touchée. Deux passes => même résultat (idempotence). Couvre AC #5, #9.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

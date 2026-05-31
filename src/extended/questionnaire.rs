@@ -119,7 +119,13 @@ mod tests {
     /// Identifiants des questions solo reutilisables (presents dans
     /// `templates/questionnaire.html` et `scoring::dimensions`). Le champ libre
     /// n'en fait pas partie.
-    const SOLO_IDS: &[&str] = &["q3_stage", "q4_roadmap", "q7_talents", "q9_culture", "q11_obstacle"];
+    const SOLO_IDS: &[&str] = &[
+        "q3_stage",
+        "q4_roadmap",
+        "q7_talents",
+        "q9_culture",
+        "q11_obstacle",
+    ];
 
     #[test]
     fn exactement_six_questions() {

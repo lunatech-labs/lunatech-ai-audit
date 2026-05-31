@@ -16,8 +16,10 @@
 pub mod antiabuse;
 pub mod campaign;
 pub mod invitation;
+pub mod purge;
 pub mod questionnaire;
 pub mod response;
+pub mod trigger;
 
 pub use campaign::{Campaign, CampaignState};
 pub use invitation::{Invitation, Role};

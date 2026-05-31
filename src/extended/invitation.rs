@@ -77,8 +77,25 @@ pub async fn insert(
     expected_role: Role,
     invitee_email: Option<&str>,
 ) -> AppResult<Invitation> {
-    let id = Uuid::new_v4().to_string();
     let token = Uuid::new_v4().to_string();
+    insert_with_token(db, campaign_id, &token, expected_role, invitee_email).await
+}
+
+/// Insere une invitation en imposant le token a stocker.
+///
+/// Variante utilisee par la creation orchestree (`campaign::create_from_assessment`,
+/// T-02-08) qui prefere un token issu du CSPRNG de `report::token::generate`
+/// (43 caracteres base64url, plus fort que l'UUID v4 minimal du plan) afin de
+/// composer le lien d'invitation avant insertion. L'identifiant de l'invitation
+/// reste un UUID v4 distinct.
+pub async fn insert_with_token(
+    db: &SqlitePool,
+    campaign_id: &str,
+    token: &str,
+    expected_role: Role,
+    invitee_email: Option<&str>,
+) -> AppResult<Invitation> {
+    let id = Uuid::new_v4().to_string();
 
     sqlx::query(
         "INSERT INTO invitation (id, campaign_id, token, expected_role, invitee_email) \
@@ -86,7 +103,7 @@ pub async fn insert(
     )
     .bind(&id)
     .bind(campaign_id)
-    .bind(&token)
+    .bind(token)
     .bind(expected_role.as_str())
     .bind(invitee_email)
     .execute(db)
@@ -95,7 +112,7 @@ pub async fn insert(
     Ok(Invitation {
         id,
         campaign_id: campaign_id.to_string(),
-        token: Some(token),
+        token: Some(token.to_string()),
         expected_role,
         invitee_email: invitee_email.map(str::to_string),
         responded_at: None,
@@ -104,14 +121,20 @@ pub async fn insert(
 
 /// Lit une invitation par son token. `Ok(None)` si le token est inconnu.
 pub async fn find_by_token(db: &SqlitePool, token: &str) -> AppResult<Option<Invitation>> {
-    let row: Option<(String, String, Option<String>, String, Option<String>, Option<String>)> =
-        sqlx::query_as(
-            "SELECT id, campaign_id, token, expected_role, invitee_email, responded_at \
+    let row: Option<(
+        String,
+        String,
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT id, campaign_id, token, expected_role, invitee_email, responded_at \
              FROM invitation WHERE token = ?",
-        )
-        .bind(token)
-        .fetch_optional(db)
-        .await?;
+    )
+    .bind(token)
+    .fetch_optional(db)
+    .await?;
 
     match row {
         Some((id, campaign_id, token, role, email, responded_at)) => Ok(Some(Invitation {

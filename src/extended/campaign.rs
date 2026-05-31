@@ -4,12 +4,21 @@
 //! lecture par id). La creation orchestree (`create_from_assessment`, anti-abus
 //! et lot d'invitations) est ajoutee par la tache T-02-08.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
+use crate::email::OutgoingEmail;
 use crate::error::{AppError, AppResult};
+use crate::extended::{antiabuse, invitation};
 use crate::i18n::Locale;
+use crate::report::token;
+use crate::AppState;
+
+/// Bornes du lot d'invitations (AC #2). Hors de cet intervalle, on rejette en
+/// `InviteCountInvalid`.
+const MIN_INVITES: usize = 3;
+const MAX_INVITES: usize = 8;
 
 /// Cycle de vie d'une campagne.
 ///
@@ -46,7 +55,9 @@ impl CampaignState {
             "closed" => Ok(CampaignState::Closed),
             "report_sent" => Ok(CampaignState::ReportSent),
             "purged" => Ok(CampaignState::Purged),
-            other => Err(AppError::BadRequest(format!("etat de campagne inconnu : {other}"))),
+            other => Err(AppError::BadRequest(format!(
+                "etat de campagne inconnu : {other}"
+            ))),
         }
     }
 }
@@ -151,14 +162,145 @@ pub async fn find_by_id(db: &SqlitePool, id: &str) -> AppResult<Option<Campaign>
             commissioner_email,
             locale: locale.parse().unwrap_or_else(|_| Locale::default()),
             state: CampaignState::from_str(&state)?,
-            opened_at: parse_dt(Some(&opened_at)).ok_or_else(|| {
-                AppError::BadRequest("opened_at illisible en base".to_string())
-            })?,
+            opened_at: parse_dt(Some(&opened_at))
+                .ok_or_else(|| AppError::BadRequest("opened_at illisible en base".to_string()))?,
             closed_at: parse_dt(closed_at.as_deref()),
             report_sent_at: parse_dt(report_sent_at.as_deref()),
             purged_at: parse_dt(purged_at.as_deref()),
         })),
         None => Ok(None),
+    }
+}
+
+/// Duree de la fenetre d'une campagne avant cloture automatique (AC #7).
+const CAMPAIGN_WINDOW_DAYS: i64 = 7;
+
+/// Cree une campagne depuis un audit solo et envoie le lot d'invitations.
+///
+/// Orchestration de la tache T-02-08 :
+/// 1. valide la taille du lot (3 a 8, sinon `InviteCountInvalid`) ;
+/// 2. lit le SIREN de l'audit solo (`assessment`) ;
+/// 3. verifie l'anti-abus pour ce SIREN (`check_quota`, sinon
+///    `ExtendedAuditQuotaReached`) ;
+/// 4. insere la campagne en etat `Open` (`opened_at = now`, echeance a
+///    `now + 7 jours`, portee par `deadline`) ;
+/// 5. insere une `invitation` par invite avec un token non devinable issu de
+///    `report::token::generate` (43 caracteres base64url, plus fort que l'UUID
+///    v4 minimal du plan) ;
+/// 6. declenche l'envoi des emails d'invitation en fire and forget (voir plus
+///    bas).
+///
+/// `now` est injecte pour la testabilite. La date d'echeance (`now + 7 jours`)
+/// n'est pas une colonne dediee : elle est recalculee depuis `opened_at` par le
+/// declencheur (`trigger::should_close`, T-02-09). On ne persiste donc que
+/// `opened_at`, source de verite unique.
+///
+/// Envoi fire and forget : pour chaque invite, on compose un `OutgoingEmail` et
+/// on lance l'envoi dans un `tokio::spawn` detache. Un echec d'envoi est trace
+/// en `error!` sans interrompre la creation (graceful degradation, regle d'or
+/// projet). Le rendu bilingue riche du corps est la tache T-02-16 ; ici on
+/// compose un corps minimal FR (le rendu est epingle FR, decision d'alignement
+/// 2026-05-31) afin que l'orchestration d'envoi soit complete et testable des
+/// maintenant. TODO(T-02-16) : remplacer ce corps minimal par le rendu Askama
+/// bilingue de `templates/email/{fr,en}/invitation`.
+pub async fn create_from_assessment(
+    state: &AppState,
+    assessment_id: &str,
+    commissioner_email: &str,
+    invites: &[(String, invitation::Role)],
+    locale: Locale,
+) -> AppResult<Campaign> {
+    if invites.len() < MIN_INVITES || invites.len() > MAX_INVITES {
+        return Err(AppError::InviteCountInvalid(invites.len()));
+    }
+
+    let now = Utc::now();
+
+    // SIREN de l'audit solo, denormalise sur la campagne pour l'anti-abus.
+    let siren: (String,) = sqlx::query_as("SELECT siren FROM assessment WHERE id = ?")
+        .bind(assessment_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::BadRequest(format!("audit solo introuvable : {assessment_id}")))?;
+    let siren = siren.0;
+
+    antiabuse::check_quota(&state.db, &siren, now).await?;
+
+    let campaign = insert(
+        &state.db,
+        assessment_id,
+        &siren,
+        commissioner_email,
+        locale,
+        now,
+    )
+    .await?;
+
+    let deadline = now + Duration::days(CAMPAIGN_WINDOW_DAYS);
+
+    for (email, role) in invites {
+        let invite_token = token::generate();
+        invitation::insert_with_token(&state.db, &campaign.id, &invite_token, *role, Some(email))
+            .await?;
+
+        let link = format!("{}/invite/{}", state.config.base_url, invite_token);
+        let msg = compose_invitation(state, email, &link, deadline);
+
+        // Fire and forget : l'envoi ne bloque ni n'echoue la creation. Un echec
+        // est trace en error! et reste rattrapable (l'invitation est persistee,
+        // l'envoi peut etre rejoue par un tick ulterieur).
+        let provider = state.email.clone();
+        let invitee = email.clone();
+        tokio::spawn(async move {
+            if let Err(e) = provider.send(&msg).await {
+                tracing::error!(
+                    invitee = %invitee,
+                    erreur = %e,
+                    "echec d'envoi d'une invitation d'audit etendu, parcours non interrompu"
+                );
+            }
+        });
+    }
+
+    Ok(campaign)
+}
+
+/// Compose un email d'invitation minimal FR.
+///
+/// Corps provisoire en attendant le rendu bilingue Askama (T-02-16). Aucun em
+/// dash ni emoji (regle d'entreprise). Le lien est anonyme et non devinable.
+fn compose_invitation(
+    state: &AppState,
+    to: &str,
+    link: &str,
+    deadline: DateTime<Utc>,
+) -> OutgoingEmail {
+    let echeance = deadline.format("%d/%m/%Y").to_string();
+    let subject = "Votre avis sur la maturite AI de votre entreprise".to_string();
+    let text_body = format!(
+        "Bonjour,\n\n\
+         Vous etes invite a repondre a un court questionnaire (6 questions, environ 3 minutes) \
+         sur la maturite AI de votre entreprise. Vos reponses sont anonymes et agregees par profil.\n\n\
+         Repondre : {link}\n\n\
+         Merci de repondre avant le {echeance}.\n\n\
+         Lunatech AI Audit"
+    );
+    let html_body = format!(
+        "<p>Bonjour,</p>\
+         <p>Vous etes invite a repondre a un court questionnaire (6 questions, environ 3 minutes) \
+         sur la maturite AI de votre entreprise. Vos reponses sont anonymes et agregees par profil.</p>\
+         <p><a href=\"{link}\">Repondre au questionnaire</a></p>\
+         <p>Merci de repondre avant le {echeance}.</p>\
+         <p>Lunatech AI Audit</p>"
+    );
+
+    OutgoingEmail {
+        to: to.to_string(),
+        from: state.config.email_from.clone(),
+        reply_to: state.config.email_reply_to.clone(),
+        subject,
+        html_body,
+        text_body,
     }
 }
 
@@ -171,6 +313,135 @@ fn parse_dt(s: Option<&str>) -> Option<DateTime<Utc>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::AppConfig;
+    use crate::email::StubProvider;
+    use crate::extended::invitation::Role;
+    use std::sync::Arc;
+
+    /// Monte un `AppState` de test : SQLite en memoire (une seule connexion pour
+    /// partager l'etat) avec migrations et un audit solo seed, et un
+    /// `StubProvider` clone pour inspecter les messages captures.
+    async fn state_de_test() -> (AppState, StubProvider) {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("ouverture SQLite memoire");
+        sqlx::migrate!("./migrations")
+            .run(&db)
+            .await
+            .expect("migrations");
+        sqlx::query(
+            "INSERT INTO assessment (id, siren, company_name, answers, enrichment, created_at) \
+             VALUES ('a1', '123456789', 'Acme', '{}', '{}', datetime('now'))",
+        )
+        .execute(&db)
+        .await
+        .expect("seed assessment");
+
+        let stub = StubProvider::new();
+        let state = AppState {
+            config: AppConfig::for_tests(),
+            db,
+            http: reqwest::Client::new(),
+            token_cache: Arc::new(tokio::sync::RwLock::new(None)),
+            email: Arc::new(stub.clone()),
+        };
+        (state, stub)
+    }
+
+    /// Attend que le stub ait capture `expected` messages (les envois sont en
+    /// fire and forget via `tokio::spawn`), avec une borne pour ne pas bloquer.
+    async fn attendre_messages(stub: &StubProvider, expected: usize) -> Vec<OutgoingEmail> {
+        for _ in 0..200 {
+            let sent = stub.sent();
+            if sent.len() >= expected {
+                return sent;
+            }
+            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        stub.sent()
+    }
+
+    #[tokio::test]
+    async fn create_from_assessment_cree_campagne_invitations_et_emails() {
+        let (state, stub) = state_de_test().await;
+        let invites = vec![
+            ("a@example.test".to_string(), Role::Decideur),
+            ("b@example.test".to_string(), Role::Manager),
+            ("c@example.test".to_string(), Role::Technique),
+        ];
+
+        let campaign =
+            create_from_assessment(&state, "a1", "boss@example.test", &invites, Locale::Fr)
+                .await
+                .expect("creation campagne");
+
+        assert_eq!(campaign.state, CampaignState::Open);
+        assert_eq!(campaign.siren, "123456789");
+
+        // 3 invitations persistees avec tokens uniques et non sequentiels.
+        let rows: Vec<(Option<String>,)> =
+            sqlx::query_as("SELECT token FROM invitation WHERE campaign_id = ?")
+                .bind(&campaign.id)
+                .fetch_all(&state.db)
+                .await
+                .unwrap();
+        assert_eq!(rows.len(), 3);
+        let tokens: std::collections::HashSet<_> =
+            rows.iter().filter_map(|(t,)| t.clone()).collect();
+        assert_eq!(tokens.len(), 3, "tokens uniques attendus");
+
+        // 3 emails captures, lien d'invitation /invite/{token} present.
+        let sent = attendre_messages(&stub, 3).await;
+        assert_eq!(sent.len(), 3);
+        assert!(sent.iter().all(|m| m.html_body.contains("/invite/")));
+    }
+
+    #[tokio::test]
+    async fn create_from_assessment_refuse_lot_trop_petit() {
+        let (state, _stub) = state_de_test().await;
+        let invites = vec![
+            ("a@example.test".to_string(), Role::Decideur),
+            ("b@example.test".to_string(), Role::Manager),
+        ];
+        let err = create_from_assessment(&state, "a1", "boss@example.test", &invites, Locale::Fr)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::InviteCountInvalid(2)));
+    }
+
+    #[tokio::test]
+    async fn create_from_assessment_refuse_lot_trop_grand() {
+        let (state, _stub) = state_de_test().await;
+        let invites: Vec<_> = (0..9)
+            .map(|i| (format!("u{i}@example.test"), Role::Operationnel))
+            .collect();
+        let err = create_from_assessment(&state, "a1", "boss@example.test", &invites, Locale::Fr)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::InviteCountInvalid(9)));
+    }
+
+    #[tokio::test]
+    async fn create_from_assessment_respecte_le_quota() {
+        let (state, _stub) = state_de_test().await;
+        let invites = vec![
+            ("a@example.test".to_string(), Role::Decideur),
+            ("b@example.test".to_string(), Role::Manager),
+            ("c@example.test".to_string(), Role::Technique),
+        ];
+        // Premiere campagne : OK.
+        create_from_assessment(&state, "a1", "boss@example.test", &invites, Locale::Fr)
+            .await
+            .expect("premiere campagne");
+        // Seconde dans la fenetre des 6 mois pour le meme SIREN : refusee.
+        let err = create_from_assessment(&state, "a1", "boss@example.test", &invites, Locale::Fr)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::ExtendedAuditQuotaReached));
+    }
 
     #[test]
     fn state_aller_retour_str() {
