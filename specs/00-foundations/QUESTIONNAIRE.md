@@ -116,13 +116,14 @@ Q10. **Budget AI sur les 12 prochains mois**
 - 0 / < 50k€ / 50k à 250k€ / 250k à 1M€ / > 1M€
 - *Justification : signal d'engagement direction.*
 
-Q11. **Principal obstacle perçu** (1 seul choix)
-- Manque de cas d'usage clairs
-- Manque de compétences internes
-- Données insuffisantes ou de mauvaise qualité
-- Budget
-- Risque réglementaire ou conformité
-- Résistance interne au changement
+Q11. **Principal obstacle perçu** (`q11_obstacle`, 1 seul choix)
+- Manque de cas d'usage clairs (`cas_usage`)
+- Manque de compétences internes (`competences`)
+- Données insuffisantes ou de mauvaise qualité (`donnees`)
+- Budget (`budget`)
+- Risque réglementaire ou conformité (`conformite`)
+- Résistance interne au changement (`culture`)
+- Question transverse : la réponse est persistée dans `answers` pour le questionnaire invité étendu et d'éventuels signaux, mais n'entre pas dans le calcul des 6 dimensions.
 - *Justification : AlSheibani 2024, top blockers identifiés.*
 
 ## ETAPE 4 - Votre premier cas d'usage (1 + 3 questions)

@@ -144,6 +144,17 @@
         <option value="4">250k à 1M €</option>
         <option value="5">plus de 1M €</option>
       </select>
+
+      <label for="q11_obstacle">Principal obstacle perçu (Q11)</label>
+      <select id="q11_obstacle" name="q11_obstacle" required>
+        <option value="">Sélectionner</option>
+        <option value="cas_usage">Manque de cas d'usage clairs</option>
+        <option value="competences">Manque de compétences internes</option>
+        <option value="donnees">Données insuffisantes ou de mauvaise qualité</option>
+        <option value="budget">Budget</option>
+        <option value="conformite">Risque réglementaire ou conformité</option>
+        <option value="culture">Résistance interne au changement</option>
+      </select>
     {% endif %}
 
     {% if step == 3 %}

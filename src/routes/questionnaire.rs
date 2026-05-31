@@ -382,6 +382,34 @@ mod tests {
     }
 
     #[test]
+    fn q11_obstacle_arrive_dans_answers_comme_chaine() {
+        // Q11 (principal obstacle percu, choix unique) est un select : son code
+        // d'option est non numerique, donc parse_answers le laisse en chaine. La
+        // reponse doit etre persistee dans answers pour le questionnaire invite
+        // etendu, sans coercition numerique.
+        let v = parse_answers(b"q11_obstacle=competences");
+        assert_eq!(
+            v.get("q11_obstacle"),
+            Some(&Value::String("competences".into()))
+        );
+        assert!(
+            !v.get("q11_obstacle").expect("q11 present").is_number(),
+            "q11_obstacle ne doit jamais etre coercee en nombre"
+        );
+    }
+
+    #[test]
+    fn q11_obstacle_coexiste_avec_les_autres_reponses_de_l_etape() {
+        // Soumission realiste de l'etape 2 : Q11 cohabite avec un slider (coerce
+        // en nombre) et le budget. On verrouille que la coexistence preserve le
+        // typage chaine de q11_obstacle.
+        let v = parse_answers(b"q10_budget=3&q11_obstacle=budget&q9_culture=4");
+        assert_eq!(v.get("q11_obstacle"), Some(&Value::String("budget".into())));
+        assert_eq!(v.get("q10_budget"), Some(&Value::Number(3.into())));
+        assert_eq!(v.get("q9_culture"), Some(&Value::Number(4.into())));
+    }
+
+    #[test]
     fn enum_underscore_reste_chaine() {
         let v = parse_answers(b"q15_horizon=3_6");
         assert_eq!(v.get("q15_horizon"), Some(&Value::String("3_6".into())));

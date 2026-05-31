@@ -35,7 +35,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Q11 est posée dans le questionnaire, sa réponse arrive dans `answers` (vérifié par un test de parsing), et le score de référence du seed reste inchangé.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -47,7 +47,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : `sqlx migrate run` (ou `cargo test` avec migrations) passe sur une base neuve et sur une base peuplée d'audits solo. Les FK vers `assessment` sont valides. Vérifiable : insertion d'une `extended_response` sans colonne token possible.
 **Effort estimé** : ~45 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -59,7 +59,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Démarrage avec `EMAIL_PROVIDER=smtp` sans `SMTP_HOST` échoue avec un message explicite. `EMAIL_PROVIDER=stub` démarre sans clés SMTP. Test unitaire : le `Debug` de `AppConfig` ne contient pas le mot de passe.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -71,7 +71,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test unitaire : chaque variante produit le bon code HTTP via `IntoResponse`. `SmtpSend` n'expose pas de réponse HTTP. `cargo build` passe.
 **Effort estimé** : ~35 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
