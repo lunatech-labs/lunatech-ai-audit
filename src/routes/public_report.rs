@@ -418,11 +418,13 @@ mod integration {
         );
     }
 
-    // TOKEN EN : report_token_locale='en' pilote le rendu (AC 33). Le PDF est
-    // rendu en EN, donc le nom de fichier est prefixe report- (et non rapport-).
+    // TOKEN EN : report_token_locale='en'. EN desactive pour l'affichage (decision
+    // PO 2026-05-31) : render_locale est re-epingle FR, donc meme un token EN rend
+    // un PDF FR. On asserte donc un nom de fichier prefixe rapport- (et non report-),
+    // preuve de l'epinglage. Reactivation EN = render_locale renvoie `requested`.
     #[tokio::test]
     #[serial_test::serial(typst)]
-    async fn token_locale_en_rend_en() {
+    async fn token_locale_en_rend_tout_de_meme_fr() {
         let db = db_de_test().await;
         inserer_audit(
             &db,
@@ -441,8 +443,12 @@ mod integration {
         assert_eq!(response.status(), StatusCode::OK);
         let disposition = header_str(&response, header::CONTENT_DISPOSITION).to_string();
         assert!(
-            disposition.contains("report-LUNA-"),
-            "un token EN doit rendre en EN (nom de fichier report-), obtenu {disposition:?}"
+            disposition.contains("rapport-LUNA-"),
+            "EN desactive : un token EN rend tout de meme un PDF FR (nom rapport-), obtenu {disposition:?}"
+        );
+        assert!(
+            !disposition.contains("report-LUNA-"),
+            "aucun nom de fichier EN ne doit apparaitre (rendu epingle FR)"
         );
     }
 

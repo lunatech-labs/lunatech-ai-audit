@@ -13,14 +13,6 @@
       {{ label_gap }}
       <strong>{% if gap_perception > 0 %}+{% endif %}{{ gap_perception }}</strong>{{ label_gap_suffix }}
     </p>
-
-    <form class="language-selector" method="post" action="/preferences/locale"
-          hx-post="/preferences/locale" hx-target="body" hx-push-url="true">
-      <span class="language-selector-label">{{ label_language_selector }}</span>
-      <input type="hidden" name="redirect_to" value="/audit/{{ audit_id }}/result">
-      <button type="submit" name="locale" value="fr" aria-pressed="{{ locale_is_fr }}">{{ label_language_fr }}</button>
-      <button type="submit" name="locale" value="en" aria-pressed="{{ locale_is_en }}">{{ label_language_en }}</button>
-    </form>
   </header>
 
   <section class="dimensions">

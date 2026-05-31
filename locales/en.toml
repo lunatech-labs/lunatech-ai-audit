@@ -266,6 +266,6 @@ talent_desc = "Hire or train an internal AI lead. A short five day course lays t
 governance_title = "Establish AI governance"
 governance_desc = "Adopt an AI usage charter aligned with the NIST AI RMF. Start compliance work with the European AI Act. Appoint an owner for model and data governance."
 infrastructure_title = "Deploy an MLOps foundation"
-infrastructure_desc = "Set up a minimal MLOps environment to industrialize your first models. The Hugging Face and MLflow pairing covers experimentation and tracking. GitHub Actions automates deployments."
+infrastructure_desc = "MLOps (Machine Learning Operations) applies DevOps practices to AI models: versioning data and models, automating training, deployment and monitoring. The goal is to move from experimentation to a reliable, reproducible service. Set up a minimal MLOps environment with Hugging Face and MLflow for experimentation and tracking, and GitHub Actions to automate deployments."
 poc_title = "Deliver a measurable POC"
 poc_desc = "Build a POC of the priority use case with a defined business success metric. Keep the scope tight to ship fast and learn. Then decide to scale or stop based on facts."

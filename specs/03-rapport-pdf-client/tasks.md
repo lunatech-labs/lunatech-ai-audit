@@ -66,17 +66,27 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 
 ## Internationalisation FR + EN (AC 13, 29, 30, 31, 32)
 
-> **Décision actée 2026-05-31 (portée EN), puis EN ACTIVÉ le 2026-05-31.** Le rapport
-> contenait une prose analytique générée en Rust en français (plan 30-60-90 dans
-> `scoring/recommendations.rs`, paragraphes de dimensions et résumé dans `report/data.rs`,
-> provenance, libellés NAF/tranche/dates), pas uniquement des libellés de templates.
-> Première passe : livraison FR seul, charpente EN prête (rendu épinglé FR). **Seconde
-> passe (activation EN)** : toute la prose analytique a été déplacée dans le catalogue i18n
-> et traduite (brouillon EN, relecture marketing à faire), l'épinglage `render_locale` a
-> été retiré, le sélecteur de langue (T-03-17) et la page de résultats sont localisés.
-> **Les AC #13 et #31 sont désormais satisfaits** (PDF, email, page de résultats) : un
-> canary de parité FR/EN dans les deux sens (`report::canary`) garantit l'absence de
-> mélange. La copie EN reste un brouillon agent à faire relire par le marketing.
+> **Historique des décisions (portée EN).** Le rapport contenait une prose analytique
+> générée en Rust en français (plan 30-60-90 dans `scoring/recommendations.rs`,
+> paragraphes de dimensions et résumé dans `report/data.rs`, provenance, libellés
+> NAF/tranche/dates), pas uniquement des libellés de templates.
+> 1. Première passe : livraison FR seul, charpente EN prête (rendu épinglé FR).
+> 2. Seconde passe : activation EN. Toute la prose a été déplacée dans le catalogue i18n
+>    et traduite (brouillon EN), `render_locale` débridé, sélecteur de langue exposé,
+>    page de résultats localisée. Un canary de parité FR/EN (`report::canary`) garantit
+>    l'absence de mélange.
+> 3. **Décision PO actée 2026-05-31 : EN désactivé pour l'affichage, pour le moment.**
+>    Le rendu est de nouveau épinglé FR (`render_locale` renvoie `Locale::Fr`), le sélecteur
+>    de langue est retiré de la page de résultats, le PDF et l'email sortent en FR. **Tout
+>    le mécanisme EN et les traductions restent en place** (catalogue, `LocaleExt`, route
+>    `POST /preferences/locale`, module email EN, tests canary de parité qui restent verts
+>    car ils rendent via `ReportData::build(.., En)` en direct). **Réactivation = faire
+>    renvoyer `requested` par `render_locale` + réafficher le sélecteur.** Motif : la copie
+>    EN (brouillon agent) doit d'abord être relue par le marketing.
+> Conséquence sur les AC : #13 et #31 sont satisfaits **au niveau du code** (traductions
+> complètes, parité testée) mais l'exposition EN est **différée** ; #29/#32/#33 (sélecteur,
+> nom de fichier EN, locale tokenisée EN) sont implémentés mais non exposés tant que
+> l'épinglage FR est en place.
 
 ### T-03-04 Définir l'enum `Locale`
 
@@ -250,10 +260,11 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 
 - [x] Réalisée
 
-> **DÉBLOQUÉ** : l'épinglage FR du rendu a été retiré (le PDF et l'email rendent dans
-> la locale courante). Le sélecteur est désormais exposé sur la page de résultats et
-> change effectivement la langue du rapport téléchargé. Mécanisme sous-jacent :
-> `POST /preferences/locale` (T-03-16) + extracteur `LocaleExt` (T-03-06).
+> **IMPLÉMENTÉ puis RETIRÉ de l'affichage (décision PO 2026-05-31).** Le sélecteur avait
+> été exposé et débridait le rendu EN. Il a été **retiré de la page de résultats** et le
+> rendu re-épinglé FR, le temps que la copie EN soit relue par le marketing. Le code reste
+> en place (`POST /preferences/locale` T-03-16, `LocaleExt` T-03-06) : réafficher le
+> formulaire dans `templates/results.html` + débrider `render_locale` suffit à le réactiver.
 
 ---
 

@@ -17,10 +17,12 @@ use axum::response::Response;
 
 /// Page de resultats HTML.
 ///
-/// Tous les libelles sont resolus depuis le `Catalog` dans la `locale` courante
-/// (resolue par `LocaleExt`). `locale_*` portent l'etat actif du selecteur de
-/// langue ; les recommandations portent deja leur `effort_label` localise (lot
-/// 4b), affiche par le template via `r.effort_label`.
+/// EN desactive pour l'affichage (decision PO 2026-05-31) : la page est rendue
+/// epinglee en FR. Le selecteur de langue et ses libelles ont ete retires du
+/// template ; les champs `locale_is_*` et les libelles de selecteur ne sont donc
+/// plus portes par la struct. Le mecanisme EN (catalogue, LocaleExt, canary)
+/// reste en place pour une reactivation. Les recommandations portent deja leur
+/// `effort_label` localise (lot 4b), affiche par le template via `r.effort_label`.
 #[derive(Template)]
 #[template(path = "results.html")]
 pub struct ResultsTemplate {
@@ -39,11 +41,9 @@ pub struct ResultsTemplate {
     pub recommendations_60: Vec<ActionItem>,
     pub recommendations_90: Vec<ActionItem>,
     pub primary_color: String,
-    // Code ISO de la locale courante ("fr"/"en") pour l'attribut lang et l'etat
-    // actif du selecteur.
+    // Code ISO de la locale courante ("fr") pour l'attribut lang. EN desactive
+    // pour l'affichage (decision PO 2026-05-31) : la page est toujours FR.
     pub locale_code: String,
-    pub locale_is_fr: bool,
-    pub locale_is_en: bool,
     // Libelles localises de la page (resolus depuis le Catalog).
     pub label_score_heading: String,
     pub label_gap: String,
@@ -55,9 +55,6 @@ pub struct ResultsTemplate {
     pub label_horizon_90: String,
     pub label_effort_prefix: String,
     pub label_download: String,
-    pub label_language_selector: String,
-    pub label_language_fr: String,
-    pub label_language_en: String,
     // Noms localises des 6 dimensions.
     pub label_dim_strategy: String,
     pub label_dim_data: String,
@@ -70,8 +67,12 @@ pub struct ResultsTemplate {
 pub async fn show_result(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    crate::i18n::LocaleExt(locale): crate::i18n::LocaleExt,
 ) -> AppResult<impl IntoResponse> {
+    // EN desactive pour l'affichage (decision PO 2026-05-31) : la page de
+    // resultats est rendue epinglee en FR. On n'utilise plus la locale resolue
+    // par LocaleExt (extracteur retire de la signature) ; les recos et les
+    // libelles sont resolus en FR. Mecanisme EN conserve pour reactivation.
+    let locale = crate::i18n::Locale::Fr;
     let assessment = Assessment::load(&state.db, &id).await?;
     let score = scoring::compute(&assessment);
     let recs = scoring::recommendations(&assessment, &score, locale);
@@ -97,8 +98,6 @@ pub async fn show_result(
         recommendations_90: recs.ninety_days,
         primary_color: state.config.company_primary_color,
         locale_code: locale.as_str().to_string(),
-        locale_is_fr: locale == crate::i18n::Locale::Fr,
-        locale_is_en: locale == crate::i18n::Locale::En,
         label_score_heading: page.score_heading.clone(),
         label_gap: page.gap_label.clone(),
         label_gap_suffix: page.gap_suffix.clone(),
@@ -109,9 +108,6 @@ pub async fn show_result(
         label_horizon_90: page.horizon_90.clone(),
         label_effort_prefix: page.effort_prefix.clone(),
         label_download: page.download_button.clone(),
-        label_language_selector: page.language_selector_label.clone(),
-        label_language_fr: page.language_option_fr.clone(),
-        label_language_en: page.language_option_en.clone(),
         label_dim_strategy: dims.strategy.clone(),
         label_dim_data: dims.data.clone(),
         label_dim_infrastructure: dims.infrastructure.clone(),
@@ -174,13 +170,15 @@ pub(crate) struct RenderedReport {
 
 /// Point UNIQUE de selection de la locale de rendu du rapport.
 ///
-/// La prose analytique (plan 30-60-90, paragraphes de dimensions, resume) et le
-/// chrome des templates sont desormais entierement traduits FR/EN : le rendu
-/// suit donc la locale demandee, resolue en amont par `LocaleExt` (route directe)
-/// ou par `report_token_locale` (route tokenisee). Le canary de parite FR/EN du
-/// PDF (voir `report::canary`) garantit qu'aucun melange de langues ne subsiste.
-pub(crate) fn render_locale(requested: crate::i18n::Locale) -> crate::i18n::Locale {
-    requested
+/// EN desactive pour l'affichage (decision PO 2026-05-31) : rendu epingle FR.
+/// Mecanisme EN conserve (catalogue traduit, LocaleExt, canary de parite).
+/// Reactivation = renvoyer `requested`.
+///
+/// L'epinglage ici force en FR toutes les sorties qui passent par ce point :
+/// `download_pdf`, la route tokenisee `serve_pdf_by_token` ET l'email (dont la
+/// locale de rendu derive de cette meme fonction).
+pub(crate) fn render_locale(_requested: crate::i18n::Locale) -> crate::i18n::Locale {
+    crate::i18n::Locale::Fr
 }
 
 /// Genere et renvoie le PDF de l'audit (`GET /audit/:id/report.pdf`).
@@ -568,31 +566,29 @@ mod integration {
         );
     }
 
-    // PAGE DE RESULTATS HTML (T-03-17) : show_result rend la page dans la locale
-    // resolue par LocaleExt. On rend le template en chaine et on verifie que les
-    // libelles suivent la locale (FR par defaut, EN sur session/Accept-Language EN).
-    // Rend la page de resultats dans la locale donnee et renvoie le HTML.
-    async fn rendre_page_resultats(locale: Locale) -> String {
+    // PAGE DE RESULTATS HTML (T-03-17) : EN desactive pour l'affichage (decision
+    // PO 2026-05-31). show_result rend desormais la page epinglee en FR, quelle
+    // que soit la locale de session (le parametre LocaleExt a ete retire de la
+    // signature). Le selecteur de langue a ete retire du template. On rend le
+    // template en chaine et on verifie que la page est en FR.
+    // Rend la page de resultats et renvoie le HTML.
+    async fn rendre_page_resultats() -> String {
         use super::show_result;
         use askama_axum::IntoResponse;
         use axum::extract::{Path, State};
 
         let state = state_de_test().await;
-        let response = show_result(
-            State(state),
-            Path(ID_COMPLET.to_string()),
-            LocaleExt(locale),
-        )
-        .await
-        .expect("show_result doit reussir sur un audit complet")
-        .into_response();
+        let response = show_result(State(state), Path(ID_COMPLET.to_string()))
+            .await
+            .expect("show_result doit reussir sur un audit complet")
+            .into_response();
         let bytes = corps_octets(response).await;
         String::from_utf8(bytes).expect("la page de resultats doit etre de l'UTF-8 valide")
     }
 
     #[tokio::test]
     async fn show_result_rend_en_francais_par_defaut() {
-        let html = rendre_page_resultats(Locale::Fr).await;
+        let html = rendre_page_resultats().await;
 
         assert!(
             html.contains("Votre score AI-Readiness"),
@@ -606,42 +602,50 @@ mod integration {
             html.contains("<span>Stratégie</span>"),
             "le nom de dimension FR Stratégie doit etre present"
         );
-        // Etat actif du selecteur : FR pressed.
+        // Selecteur de langue retire (EN desactive pour l'affichage).
         assert!(
-            html.contains("value=\"fr\" aria-pressed=\"true\""),
-            "le bouton FR doit etre marque aria-pressed=true en locale FR"
+            !html.contains("/preferences/locale"),
+            "le selecteur de langue doit avoir ete retire du template"
         );
     }
 
+    // EN desactive pour l'affichage (decision PO 2026-05-31) : meme avec une
+    // session EN, la page reste rendue en FR (epinglage). On le prouve en passant
+    // par le routeur reel avec un en-tete Accept-Language en, ce qui exercerait
+    // l'extracteur de locale s'il etait encore branche.
     #[tokio::test]
-    async fn show_result_rend_en_anglais_en_locale_en() {
-        let html = rendre_page_resultats(Locale::En).await;
+    async fn show_result_reste_fr_meme_en_session_en() {
+        use axum::body::Body;
+        use axum::http::Request;
+        use axum::routing::get;
+        use axum::Router;
+        use tower::ServiceExt;
+
+        let state = state_de_test().await;
+        let app = Router::new()
+            .route("/audit/:id/result", get(super::show_result))
+            .with_state(state);
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/audit/{ID_COMPLET}/result"))
+                    .header("accept-language", "en")
+                    .body(Body::empty())
+                    .expect("construction de la requete"),
+            )
+            .await
+            .expect("appel de la route show_result");
+        let bytes = corps_octets(response).await;
+        let html = String::from_utf8(bytes).expect("HTML UTF-8 valide");
 
         assert!(
-            html.contains("Your AI-Readiness score"),
-            "le titre de score EN doit etre present"
+            html.contains("Détail par dimension"),
+            "la page doit rester en FR meme en session EN (epinglage)"
         );
         assert!(
-            html.contains("Breakdown by dimension"),
-            "le titre de section dimensions EN doit etre present"
-        );
-        assert!(
-            html.contains("<span>Strategy</span>"),
-            "le nom de dimension EN Strategy doit etre present"
-        );
-        // Les libelles FR ne doivent plus apparaitre en locale EN.
-        assert!(
-            !html.contains("Détail par dimension"),
-            "aucun libelle FR ne doit subsister en locale EN"
-        );
-        // Etat actif du selecteur : EN pressed, FR non.
-        assert!(
-            html.contains("value=\"en\" aria-pressed=\"true\""),
-            "le bouton EN doit etre marque aria-pressed=true en locale EN"
-        );
-        assert!(
-            html.contains("value=\"fr\" aria-pressed=\"false\""),
-            "le bouton FR doit etre marque aria-pressed=false en locale EN"
+            !html.contains("Breakdown by dimension"),
+            "aucun libelle EN ne doit apparaitre (rendu epingle FR)"
         );
     }
 
