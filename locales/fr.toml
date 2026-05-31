@@ -281,6 +281,6 @@ talent_desc = "Recrutez ou formez un référent AI interne. Une formation courte
 governance_title = "Poser une gouvernance AI"
 governance_desc = "Adoptez une charte d'usage AI alignée sur le NIST AI RMF. Démarrez la mise en conformité avec l'AI Act européen. Désignez un responsable de la gouvernance des modèles et des données."
 infrastructure_title = "Déployer un socle MLOps"
-infrastructure_desc = "Mettez en place un environnement MLOps minimal pour industrialiser vos premiers modèles. Le couple Hugging Face et MLflow couvre l'expérimentation et le suivi. GitHub Actions automatise les déploiements."
+infrastructure_desc = "Le MLOps (Machine Learning Operations) applique les pratiques DevOps aux modèles d'IA : versionner les données et les modèles, automatiser l'entrainement, le déploiement et la surveillance. Objectif : passer de l'expérimentation a un service fiable et reproductible. Mettez en place un environnement MLOps minimal avec Hugging Face et MLflow pour l'expérimentation et le suivi, et GitHub Actions pour automatiser les déploiements."
 poc_title = "Livrer un POC mesurable"
 poc_desc = "Réalisez un POC du cas d'usage prioritaire avec une métrique de succès business définie. Limitez le périmètre pour livrer vite et apprendre. Décidez ensuite d'industrialiser ou d'arrêter sur des faits."
