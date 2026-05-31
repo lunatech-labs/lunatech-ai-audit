@@ -11,7 +11,7 @@ ETAPE 1 : Identifier l'entreprise (1 champ)
    v
 ETAPE 2 : Confirmer les infos pré-remplies (3 questions)
    v
-ETAPE 3 : Auto-évaluation des 6 dimensions (8 questions)
+ETAPE 3 : Auto-évaluation des 6 dimensions (11 questions)
    v
 ETAPE 4 : Votre premier cas d'usage AI (1 description + 3 questions)
    v
@@ -40,9 +40,9 @@ Q3. **Stade actuel d'adoption AI**
 - Aucun projet AI / Quelques POCs en cours / 1 à 2 projets en production / AI intégré dans plusieurs processus / AI cœur de notre modèle
 - *Source : niveaux 0 à 4 du AI-CAM (Bruton et al. 2023).*
 
-## ETAPE 3 - Auto-évaluation 6 dimensions (8 questions)
+## ETAPE 3 - Auto-évaluation 6 dimensions (11 questions)
 
-Une question par dimension Cisco, plus 2 questions transverses. Format : slider 1 à 5 ou choix multiple illustré.
+Une à deux questions par dimension Cisco, plus 2 questions transverses. Format : slider 1 à 5 ou choix multiple illustré.
 
 ### Stratégie
 
@@ -56,6 +56,12 @@ Q5. **Qualité et accessibilité de vos données métier**
 - Slider 1 à 5.
 - 1 = données en silos, qualité incertaine. 5 = data warehouse unifié, gouvernance active, accès API.
 - *Justification : Cisco pilier Data, Sadiq 2021.*
+
+Q5b. **Gouvernance et documentation de vos données** (`q5b_data_gov`)
+- Slider 1 à 5.
+- 1 = inexistant (pas de catalogue, pas d'ownership). 5 = mature et généralisé (catalogage, ownership, documentation systématiques).
+- Angle complémentaire à Q5 : Q5 mesure la qualité et l'accès, Q5b mesure le catalogage, l'ownership et la documentation.
+- *Justification : Cisco pilier Data, Sadiq 2021 (data governance).*
 
 ### Infrastructure
 
@@ -72,6 +78,12 @@ Q6. **Votre stack technique** (case à cocher, multi-réponse)
 Q7. **Compétences AI dans l'entreprise**
 - Aucune / 1 à 2 personnes intéressées / Une équipe data ou BI / Des data scientists ou ML engineers / Une équipe AI dédiée
 - *Justification : Cisco pilier Talent. Cross-checké avec offres France Travail et GitHub.*
+
+Q7b. **Formation et montée en compétences AI** (`q7b_talent_training`)
+- Slider 1 à 5.
+- 1 = inexistant (aucune action de formation). 5 = mature et généralisé (parcours de formation continus, montée en compétences pilotée).
+- Angle complémentaire à Q7 : Q7 mesure le stock de compétences, Q7b mesure la dynamique de formation.
+- *Justification : Cisco pilier Talent, McClure & Gerdau 2025 (organizational learning).*
 
 ### Gouvernance
 
@@ -90,6 +102,12 @@ Q9. **Adoption au quotidien**
 - Slider 1 à 5.
 - 1 = peu d'enthousiasme, scepticisme. 5 = expérimentation encouragée, formations régulières, AI utilisée par >50% des employés au quotidien.
 - *Justification : Hradecky 2023 sociotechnique, McClure & Gerdau 2025 organizational learning.*
+
+Q9b. **Soutien visible de la direction à l'AI** (`q9b_culture_exec`)
+- Slider 1 à 5.
+- 1 = inexistant (aucun sponsorship visible). 5 = mature et généralisé (direction sponsor active et visible de l'AI).
+- Angle complémentaire à Q9 : Q9 mesure l'adoption terrain, Q9b mesure le sponsorship culturel descendant.
+- *Justification : Cisco pilier Culture, Hradecky 2023 (sociotechnique).*
 
 ### Transverses
 
@@ -150,10 +168,13 @@ Q15. **Horizon souhaité de mise en production**
 | Q3 | Strategy | AI-CAM Bruton 2023 |
 | Q4 | Strategy | Cisco + AlSheibani 2024 |
 | Q5 | Data | Cisco + Sadiq 2021 |
+| Q5b | Data | Cisco + Sadiq 2021 (data governance) |
 | Q6 | Infrastructure | Cisco |
 | Q7 | Talent | Cisco + signaux France Travail |
+| Q7b | Talent | Cisco + McClure & Gerdau 2025 (organizational learning) |
 | Q8 | Governance | NIST AI RMF + MITRE Ethics |
 | Q9 | Culture | Hradecky 2023 + McClure 2025 |
+| Q9b | Culture | Cisco + Hradecky 2023 (sociotechnique) |
 | Q10 | Transverse | AlSheibani 2024 |
 | Q11 | Transverse | AlSheibani 2024 |
 | Q12-15 | Use case | Schaefer 2024 + McClure 2025 |

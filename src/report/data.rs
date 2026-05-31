@@ -718,6 +718,46 @@ mod tests {
     }
 
     #[test]
+    fn dimension_answer_keys_reste_a_huit_sans_les_nouvelles_questions() {
+        // Spec 11, decision du plan : les nouvelles questions q5b/q7b/q9b sont
+        // explicitement tolerees a l'absence (critere 7), donc elles ne doivent
+        // PAS entrer dans le seuil de completude. Les ajouter ferait basculer
+        // tous les audits legacy et le seed en "partiel". Le tableau reste a 8
+        // cles historiques. Ce test verrouille cette decision a la source.
+        assert_eq!(
+            DIMENSION_ANSWER_KEYS.len(),
+            8,
+            "le seuil de completude doit rester a 8 cles historiques"
+        );
+        for nouvelle in ["q5b_data_gov", "q7b_talent_training", "q9b_culture_exec"] {
+            assert!(
+                !DIMENSION_ANSWER_KEYS.contains(&nouvelle),
+                "{nouvelle} ne doit PAS figurer dans le seuil de completude"
+            );
+        }
+    }
+
+    #[test]
+    fn audit_avec_huit_cles_historiques_sans_nouvelles_non_marque_partiel() {
+        // Comportemental : un audit qui porte les 8 reponses historiques mais
+        // AUCUNE des nouvelles (q5b/q7b/q9b) reste un audit complet. C'est
+        // exactement le cas du seed et des audits legacy : la tolerance a
+        // l'absence des nouvelles questions ne doit pas degrader l'affichage.
+        let d = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+        )
+        .expect("build complet sans nouvelles questions");
+        assert!(
+            !d.partial,
+            "un audit aux 8 cles historiques, sans q5b/q7b/q9b, ne doit pas etre partiel"
+        );
+    }
+
+    #[test]
     fn serialisation_json_reussit() {
         let d = ReportData::build(
             &config(),

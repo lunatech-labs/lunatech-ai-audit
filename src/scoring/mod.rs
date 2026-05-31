@@ -249,6 +249,12 @@ mod tests {
             ("q7_talents", 2),
             ("q9_culture", 2),
             ("q10_budget", 2),
+            // Spec 11 : on inclut les trois nouvelles questions dans la branche
+            // haute (5) et basse (2) pour prouver qu'elles participent a la
+            // monotonie du global au meme titre que les questions historiques.
+            ("q5b_data_gov", 2),
+            ("q7b_talent_training", 2),
+            ("q9b_culture_exec", 2),
         ] {
             bas[k] = json!(v);
             haut[k] = json!(v + 3); // 5
@@ -266,6 +272,61 @@ mod tests {
             "global haut ({}) doit depasser bas ({})",
             s_haut.global,
             s_bas.global
+        );
+    }
+
+    #[test]
+    fn nouvelles_questions_q5b_q7b_q9b_participent_a_la_monotonie_globale() {
+        // Spec 11, T-11-05 : prouve que les trois nouvelles questions
+        // (q5b_data_gov, q7b_talent_training, q9b_culture_exec) participent
+        // effectivement au score. Deux audits identiques par ailleurs (memes
+        // q3 a q10, meme cas d'usage, meme enrichissement) ne different que par
+        // les trois nouvelles cles : HAUTES (5) dans une branche, BASSES (1)
+        // dans l'autre. Le global de la branche haute doit etre STRICTEMENT
+        // superieur. Si l'agregation tolerante ignorait ces cles, les deux
+        // globals seraient egaux et ce test echouerait.
+        let enrichment = json!({
+            "github": {"repos_count": 5, "recent_commits": true, "ai_related_repos": 1},
+            "france_travail": {"ai_offers_count": 2}
+        });
+        // Base commune : q3 a q10 figes a une valeur moyenne pour isoler l'effet
+        // des seules nouvelles questions. q5/q7/q9 a 3 (50.0) laissent de la
+        // marge a la moyenne dans les deux sens.
+        let base = json!({
+            "q3_stage": 3, "q4_roadmap": 3, "q5_data": 3,
+            "q6_stack": ["python", "cloud", "api"], "q7_talents": 3,
+            "q8_governance": ["charte", "dpo", "comite"], "q9_culture": 3, "q10_budget": 3,
+            "q13_data": "a_nettoyer", "q14_sponsor": "comex", "q15_horizon": "3_6"
+        });
+
+        let mut bas = base.clone();
+        let mut haut = base.clone();
+        for k in ["q5b_data_gov", "q7b_talent_training", "q9b_culture_exec"] {
+            bas[k] = json!(1);
+            haut[k] = json!(5);
+        }
+
+        let s_bas = compute(&assessment(bas, enrichment.clone()));
+        let s_haut = compute(&assessment(haut, enrichment));
+
+        assert!(
+            s_haut.global > s_bas.global,
+            "les nouvelles questions hautes doivent relever le global: haut {} doit depasser bas {}",
+            s_haut.global,
+            s_bas.global
+        );
+        // Et la contribution passe bien par les trois dimensions visees.
+        assert!(
+            s_haut.by_dimension.data > s_bas.by_dimension.data,
+            "q5b doit relever data"
+        );
+        assert!(
+            s_haut.by_dimension.talent > s_bas.by_dimension.talent,
+            "q7b doit relever talent"
+        );
+        assert!(
+            s_haut.by_dimension.culture > s_bas.by_dimension.culture,
+            "q9b doit relever culture"
         );
     }
 

@@ -10,11 +10,16 @@ pub fn from_answers(answers: &serde_json::Value) -> DimensionScores {
             slider_to_score(answers, "q4_roadmap"),
             slider_to_score(answers, "q10_budget"),
         ]),
-        data: slider_to_score(answers, "q5_data"),
+        // Dimensions sous-couvertes renforcées par une 2e question (spec 11).
+        // L'agrégation tolérante exclut une clé absente de la moyenne au lieu de
+        // la mélanger au neutre, ce qui préserve le seed de référence sans
+        // recalcul : un audit sans q5b/q7b/q9b retombe sur la seule question
+        // historique, donc sur exactement l'ancien score.
+        data: slider_avg_present(answers, &["q5_data", "q5b_data_gov"]),
         infrastructure: checkbox_score(answers, "q6_stack", 5),
-        talent: slider_to_score(answers, "q7_talents"),
+        talent: slider_avg_present(answers, &["q7_talents", "q7b_talent_training"]),
         governance: checkbox_score(answers, "q8_governance", 5),
-        culture: slider_to_score(answers, "q9_culture"),
+        culture: slider_avg_present(answers, &["q9_culture", "q9b_culture_exec"]),
     }
 }
 
@@ -136,6 +141,43 @@ fn slider_to_score(answers: &serde_json::Value, key: &str) -> f32 {
         Some(4) => 75.0,
         Some(5) => 100.0,
         _ => NEUTRAL_SCORE,
+    }
+}
+
+/// Vrai si `key` est présente ET parse en entier dans l'échelle 1 à 5.
+///
+/// Tolérant au type, cohérent avec `slider_to_score` : accepte un entier JSON
+/// ou une chaîne numérique ("4"). Lecture défensive, jamais de panic. Une clé
+/// absente, nulle, non numérique ou hors échelle 1 à 5 renvoie faux.
+fn has_slider(answers: &serde_json::Value, key: &str) -> bool {
+    let parsed = answers.get(key).and_then(|val| {
+        val.as_i64()
+            .or_else(|| val.as_str().and_then(|s| s.parse::<i64>().ok()))
+    });
+    matches!(parsed, Some(1..=5))
+}
+
+/// Moyenne des sliders présents parmi `keys`, en ignorant les clés absentes.
+///
+/// Une clé absente ne tire PAS la moyenne vers le neutre : elle est exclue.
+/// On collecte `slider_to_score` des seules clés où `has_slider` est vrai, puis
+/// on en fait la moyenne. Si AUCUNE clé n'est présente, on retombe sur
+/// `NEUTRAL_SCORE` (dégradation gracieuse pour un audit totalement vide).
+///
+/// Cette exclusion (et non un mélange avec le neutre) préserve le seed de
+/// référence sans recalcul : une nouvelle clé absente fait retomber la
+/// dimension sur la seule question historique présente, donc sur exactement
+/// l'ancien score (q5_data=4 seul donne 75.0, pas avg(75, 50) = 62.5).
+fn slider_avg_present(answers: &serde_json::Value, keys: &[&str]) -> f32 {
+    let present: Vec<f32> = keys
+        .iter()
+        .filter(|k| has_slider(answers, k))
+        .map(|k| slider_to_score(answers, k))
+        .collect();
+    if present.is_empty() {
+        NEUTRAL_SCORE
+    } else {
+        avg(&present)
     }
 }
 
@@ -474,6 +516,148 @@ mod tests {
         assert!(
             legacy > siret && siret > name && name > 50.0,
             "ordre attendu legacy > siret > name > 50: {legacy} {siret} {name}"
+        );
+    }
+
+    // --- Agregation tolerante a l'absence (spec 11, T-11-01 et T-11-02) ---
+
+    #[test]
+    fn slider_avg_present_cle_absente_exclue_pas_melangee_au_neutre() {
+        // VERROU de non-regression du seed : q5_data=4 seul, q5b absent, doit
+        // donner 75.0 (la seule question presente) et PAS avg(75, 50) = 62.5.
+        let answers = json!({ "q5_data": 4 });
+        assert_eq!(
+            slider_avg_present(&answers, &["q5_data", "q5b_data_gov"]),
+            75.0
+        );
+    }
+
+    #[test]
+    fn slider_avg_present_deux_cles_presentes_moyenne() {
+        // q5_data=4 (75.0) et q5b=2 (25.0) -> moyenne 50.0.
+        let answers = json!({ "q5_data": 4, "q5b_data_gov": 2 });
+        assert_eq!(
+            slider_avg_present(&answers, &["q5_data", "q5b_data_gov"]),
+            50.0
+        );
+    }
+
+    #[test]
+    fn slider_avg_present_aucune_cle_retombe_sur_neutre() {
+        let answers = json!({});
+        assert_eq!(
+            slider_avg_present(&answers, &["q5_data", "q5b_data_gov"]),
+            NEUTRAL_SCORE
+        );
+    }
+
+    #[test]
+    fn slider_avg_present_accepte_chaine_numerique() {
+        // Filet de securite : valeur persistee en chaine, coherent avec
+        // slider_to_score et has_slider.
+        let answers = json!({ "q5_data": "4", "q5b_data_gov": "2" });
+        assert_eq!(
+            slider_avg_present(&answers, &["q5_data", "q5b_data_gov"]),
+            50.0
+        );
+    }
+
+    #[test]
+    fn has_slider_vrai_pour_entier_et_chaine_dans_l_echelle() {
+        assert!(has_slider(&json!({ "k": 4 }), "k"));
+        assert!(has_slider(&json!({ "k": "4" }), "k"));
+        assert!(has_slider(&json!({ "k": 1 }), "k"));
+        assert!(has_slider(&json!({ "k": 5 }), "k"));
+    }
+
+    #[test]
+    fn has_slider_faux_pour_absent_null_non_numerique_et_hors_echelle() {
+        assert!(!has_slider(&json!({}), "k"), "cle absente");
+        assert!(!has_slider(&json!({ "k": null }), "k"), "valeur nulle");
+        assert!(!has_slider(&json!({ "k": "abc" }), "k"), "non numerique");
+        assert!(!has_slider(&json!({ "k": 0 }), "k"), "sous l'echelle");
+        assert!(
+            !has_slider(&json!({ "k": 6 }), "k"),
+            "au-dessus de l'echelle"
+        );
+    }
+
+    #[test]
+    fn q5b_ne_touche_que_data_pas_talent_ni_culture() {
+        // Comptage par pilier : une reponse a q5b ne deplace QUE Donnees.
+        // On part d'une base ou q5/q7/q9 valent 4 (75.0), puis on ajoute q5b=2
+        // qui doit faire passer data a 50.0 sans bouger talent ni culture.
+        let base = json!({ "q5_data": 4, "q7_talents": 4, "q9_culture": 4 });
+        let avec_q5b = json!({
+            "q5_data": 4, "q5b_data_gov": 2,
+            "q7_talents": 4, "q9_culture": 4
+        });
+
+        let d_base = from_answers(&base);
+        let d_q5b = from_answers(&avec_q5b);
+
+        assert_eq!(d_base.data, 75.0, "data avant q5b");
+        assert_eq!(d_q5b.data, 50.0, "data apres q5b=2 -> moyenne(75,25)");
+        assert_eq!(
+            d_q5b.talent, d_base.talent,
+            "talent inchange par une reponse a q5b"
+        );
+        assert_eq!(
+            d_q5b.culture, d_base.culture,
+            "culture inchangee par une reponse a q5b"
+        );
+    }
+
+    #[test]
+    fn q7b_ne_touche_que_talent_pas_data_ni_culture() {
+        // Comptage par pilier, symetrique a q5b : une reponse a q7b ne deplace
+        // QUE Talents. Base ou q5/q7/q9 valent 4 (75.0), q7b=2 fait passer
+        // talent a moyenne(75,25)=50.0 sans bouger data ni culture.
+        let base = json!({ "q5_data": 4, "q7_talents": 4, "q9_culture": 4 });
+        let avec_q7b = json!({
+            "q5_data": 4,
+            "q7_talents": 4, "q7b_talent_training": 2,
+            "q9_culture": 4
+        });
+
+        let d_base = from_answers(&base);
+        let d_q7b = from_answers(&avec_q7b);
+
+        assert_eq!(d_base.talent, 75.0, "talent avant q7b");
+        assert_eq!(d_q7b.talent, 50.0, "talent apres q7b=2 -> moyenne(75,25)");
+        assert_eq!(
+            d_q7b.data, d_base.data,
+            "data inchangee par une reponse a q7b"
+        );
+        assert_eq!(
+            d_q7b.culture, d_base.culture,
+            "culture inchangee par une reponse a q7b"
+        );
+    }
+
+    #[test]
+    fn q9b_ne_touche_que_culture_pas_data_ni_talent() {
+        // Comptage par pilier, symetrique a q5b/q7b : une reponse a q9b ne
+        // deplace QUE Culture. q9b=2 fait passer culture a moyenne(75,25)=50.0
+        // sans bouger data ni talent.
+        let base = json!({ "q5_data": 4, "q7_talents": 4, "q9_culture": 4 });
+        let avec_q9b = json!({
+            "q5_data": 4, "q7_talents": 4,
+            "q9_culture": 4, "q9b_culture_exec": 2
+        });
+
+        let d_base = from_answers(&base);
+        let d_q9b = from_answers(&avec_q9b);
+
+        assert_eq!(d_base.culture, 75.0, "culture avant q9b");
+        assert_eq!(d_q9b.culture, 50.0, "culture apres q9b=2 -> moyenne(75,25)");
+        assert_eq!(
+            d_q9b.data, d_base.data,
+            "data inchangee par une reponse a q9b"
+        );
+        assert_eq!(
+            d_q9b.talent, d_base.talent,
+            "talent inchange par une reponse a q9b"
         );
     }
 }

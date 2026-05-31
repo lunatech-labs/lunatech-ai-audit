@@ -402,6 +402,32 @@ mod tests {
         assert_eq!(v.get("q6_stack"), Some(&Value::String("cloud".into())));
     }
 
+    #[test]
+    fn nouvelles_questions_q5b_q7b_q9b_typees_en_nombre() {
+        // Spec 11 + spec 05 : les trois nouveaux sliders (q5b_data_gov,
+        // q7b_talent_training, q9b_culture_exec) sont des occurrences uniques a
+        // valeur numerique. parse_answers, generique, doit les coercer en
+        // Value::Number et PAS les laisser en chaine, exactement comme q3 a q10.
+        // C'est ce typage entier qui permet a slider_avg_present de les lire via
+        // has_slider et de les agreger dans data/talent/culture.
+        let v = parse_answers(b"q5b_data_gov=4&q7b_talent_training=3&q9b_culture_exec=5");
+        assert_eq!(
+            v.get("q5b_data_gov"),
+            Some(&Value::Number(4.into())),
+            "q5b_data_gov doit etre un Number, pas une chaine"
+        );
+        assert_eq!(
+            v.get("q7b_talent_training"),
+            Some(&Value::Number(3.into())),
+            "q7b_talent_training doit etre un Number, pas une chaine"
+        );
+        assert_eq!(
+            v.get("q9b_culture_exec"),
+            Some(&Value::Number(5.into())),
+            "q9b_culture_exec doit etre un Number, pas une chaine"
+        );
+    }
+
     // --- read_signals : lecture defensive des signaux secondaires ---
 
     #[test]
