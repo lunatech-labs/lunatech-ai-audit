@@ -262,7 +262,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : extraction texte `lopdf` contient le titre, les trois modalités, `4 à 6 semaines`, l'email injecté, `offert et sans engagement` et le numéro de référence ; canary : aucun em dash, emoji, ni superlatif (`exceptionnel`, `incontournable`, `leader`, `révolutionnaire`) dans la page, dans les deux langues.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -348,7 +348,7 @@ Chaque tâche cible donc un delta réel et observable. Les tâches qui touchent 
 **Critère d'acceptation** : tests d'intégration : token valide -> 200 PDF ; token inconnu -> 404 sans leak ; token expiré -> 410 + page FR ; token malformé -> 404 sans requête DB ; token `report_token_locale='en'` -> PDF en libellés EN même avec session FR.
 **Effort estimé** : ~55 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 

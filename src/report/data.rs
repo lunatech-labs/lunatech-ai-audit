@@ -61,6 +61,13 @@ pub struct ReportData {
     /// Serialise en chaine simple pour etre lu tel quel par le template Typst
     /// (`data.reference`).
     pub reference: String,
+    /// Email de contact Lunatech affiche dans la section "Prochaines etapes"
+    /// (spec 03, AC 28), peuple depuis `config.lunatech_contact_email`. Place au
+    /// niveau racine (comme `reference`) plutot que dans `branding` : c'est une
+    /// coordonnee de contact destinee au lecteur, pas un jeton de presentation de
+    /// marque. Lu cote Typst via `data.contact_email`. N'est jamais l'email du
+    /// client : l'invariant AC 27 (aucun email client dans le payload) tient.
+    pub contact_email: String,
     /// Entreprise, SIREN, NAF, effectif, date de l'audit.
     pub meta: ReportMeta,
     /// Faits entreprise consolides (colonnes puis repli enrichment) : secteur,
@@ -293,6 +300,7 @@ impl ReportData {
         Ok(ReportData {
             locale,
             reference,
+            contact_email: config.lunatech_contact_email.clone(),
             meta,
             company,
             data_sources,
@@ -717,6 +725,24 @@ mod tests {
         assert_eq!(d1.meta.audit_date, "30 mai 2026");
         // Determinisme : deux builds donnent exactement la meme reference.
         assert_eq!(d1.reference, d2.reference);
+    }
+
+    #[test]
+    fn contact_email_est_peuple_depuis_la_config() {
+        // L'email de contact de la section "Prochaines etapes" (spec 03, AC 28)
+        // est repris tel quel de config.lunatech_contact_email, jamais de l'email
+        // du client.
+        let data = ReportData::build(
+            &config(),
+            &complete_assessment(),
+            &score_with(0.0),
+            &recs(),
+            None,
+            Locale::Fr,
+        )
+        .expect("build avec contact_email");
+        assert_eq!(data.contact_email, config().lunatech_contact_email);
+        assert_eq!(data.contact_email, "ai-audit@lunatech.com");
     }
 
     #[test]

@@ -117,6 +117,10 @@ pub const REPORT_TEMPLATE_SOURCES: &[(&str, &str)] = &[
         include_str!("../../templates/report/sections/action_plan.typ"),
     ),
     (
+        "/sections/cta.typ",
+        include_str!("../../templates/report/sections/cta.typ"),
+    ),
+    (
         "/sections/data_provenance.typ",
         include_str!("../../templates/report/sections/data_provenance.typ"),
     ),
@@ -1264,7 +1268,7 @@ mod tests {
     // donc evalue a la compilation des tests).
     #[test]
     fn templates_report_sans_em_dash() {
-        let sources: [(&str, &str); 10] = [
+        let sources: [(&str, &str); 11] = [
             (
                 "report.typ",
                 include_str!("../../templates/report/report.typ"),
@@ -1296,6 +1300,10 @@ mod tests {
             (
                 "sections/action_plan.typ",
                 include_str!("../../templates/report/sections/action_plan.typ"),
+            ),
+            (
+                "sections/cta.typ",
+                include_str!("../../templates/report/sections/cta.typ"),
             ),
             (
                 "sections/data_provenance.typ",

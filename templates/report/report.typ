@@ -18,6 +18,7 @@
 #import "/sections/dimensions.typ": dimensions
 #import "/sections/usecase.typ": usecase
 #import "/sections/action_plan.typ": action-plan
+#import "/sections/cta.typ": cta
 #import "/sections/data_provenance.typ": data-provenance
 #import "/sections/methodology.typ": methodology
 
@@ -85,6 +86,13 @@
 // Section 7 : provenance des donnees (spec 06). Prolonge le plan d'action en
 // detaillant les sources publiques sur lesquelles l'audit repose.
 #data-provenance(data, brand)
+#pagebreak()
+
+// Section "Prochaines etapes avec Lunatech" (spec 03, AC 28). Demi-page placee
+// juste avant la methodologie, conformement a l'AC 28 : elle cloture la partie
+// operationnelle sur une ouverture, la methodologie restant le materiau de
+// confiance en fin de document.
+#cta(data, brand)
 #pagebreak()
 
 // Section 8 : methodologie et sources.
