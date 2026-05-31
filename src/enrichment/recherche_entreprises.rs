@@ -17,6 +17,12 @@ use crate::{
 /// Timeout par requete de resolution d'identifiant (regle d'or projet : 3 s).
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// Borne d'affichage des entites candidates sur la page de selection (AC 8).
+/// On demande `per_page=12` a l'API ET on plafonne localement a la meme valeur :
+/// la borne devient un invariant local, independant du respect de `per_page`
+/// par l'API tierce.
+const MAX_ENTITIES: usize = 12;
+
 #[derive(Deserialize)]
 struct ApiResponse {
     results: Vec<ApiResult>,
@@ -146,13 +152,21 @@ fn to_entity_choice(result: &ApiResult, locale: Locale) -> EntityChoice {
 /// `total_results` reprend la valeur de l'API (0 si absente) et `truncated`
 /// signale que des resultats au-dela des entites affichees existent.
 fn build_entity_search(resp: ApiResponse, locale: Locale) -> EntitySearch {
+    // Nombre de correspondances effectivement renvoyees par l'API (avant cap).
+    let returned = resp.results.len();
+    // Plafonnement local a MAX_ENTITIES : garde-fou si l'API n'honore pas
+    // `per_page`, pour que la borne d'affichage reste un invariant local (AC 8).
     let entities: Vec<EntityChoice> = resp
         .results
         .iter()
+        .take(MAX_ENTITIES)
         .map(|r| to_entity_choice(r, locale))
         .collect();
     let total_results = resp.total_results.unwrap_or(0);
-    let truncated = total_results as usize > entities.len();
+    // Tronque si le total annonce par l'API depasse l'affichage, ou si on a
+    // cape localement plus de correspondances que la borne (cas ou l'API
+    // renvoie plus de MAX_ENTITIES alors que total_results serait absent ou faux).
+    let truncated = total_results as usize > entities.len() || returned > entities.len();
 
     EntitySearch {
         entities,
@@ -319,6 +333,63 @@ pub async fn resolve_one(
     }
 }
 
+/// Recherche des entites candidates a partir d'un nom libre via l'API
+/// Recherche d'Entreprises.
+///
+/// Appelle `GET /search?q=<name>&per_page=12` avec un timeout de 3 s (regle d'or
+/// projet). Le rendu est epingle en francais (coherent avec les specs 02 et 03),
+/// d'ou `Locale::Fr` en dur pour la resolution des libelles NAF.
+///
+/// Toute indisponibilite de la source (erreur reseau, timeout, statut non 2xx,
+/// JSON illisible) est journalisee cote serveur puis convertie en
+/// `AppError::CompanyLookupUnavailable`, sans fuiter le detail technique.
+///
+/// Contrairement a `resolve_one`, une liste vide n'est PAS une erreur : la
+/// fonction renvoie alors un `EntitySearch` avec `entities` vide et
+/// `total_results = 0`. C'est au handler de decider du message d'absence de
+/// resultat.
+pub async fn search_entities(
+    http: &reqwest::Client,
+    config: &AppConfig,
+    name: &str,
+) -> AppResult<EntitySearch> {
+    let url = format!("{}/search", config.recherche_entreprises_base);
+    // per_page aligne sur la borne d'affichage locale (MAX_ENTITIES) pour eviter
+    // toute derive entre la demande a l'API et le plafond applique au resultat.
+    let per_page = MAX_ENTITIES.to_string();
+    let resp = match http
+        .get(&url)
+        .query(&[("q", name), ("per_page", per_page.as_str())])
+        .timeout(RESOLVE_TIMEOUT)
+        .send()
+        .await
+    {
+        Ok(resp) => resp,
+        Err(e) => {
+            // Echec d'envoi ou timeout : on journalise le detail cote serveur
+            // mais on ne le propage pas (la variante n'a pas de payload).
+            tracing::warn!(error = %e, "Recherche d'Entreprises : echec reseau lors de la recherche par nom");
+            return Err(AppError::CompanyLookupUnavailable);
+        }
+    };
+
+    let status = resp.status();
+    if !status.is_success() {
+        tracing::warn!(%status, "Recherche d'Entreprises : statut non 2xx lors de la recherche par nom");
+        return Err(AppError::CompanyLookupUnavailable);
+    }
+
+    let body: ApiResponse = match resp.json().await {
+        Ok(body) => body,
+        Err(e) => {
+            tracing::warn!(error = %e, "Recherche d'Entreprises : reponse JSON illisible");
+            return Err(AppError::CompanyLookupUnavailable);
+        }
+    };
+
+    Ok(build_entity_search(body, Locale::Fr))
+}
+
 /// Construit un `Company` pour une entree SIRET en fixant l'etablissement de
 /// contexte.
 ///
@@ -395,7 +466,10 @@ mod tests {
             tranche_effectif_salarie: Some("32".to_string()),
             ..base_result()
         };
-        assert_eq!(base_company(result, "q").size_bucket.as_deref(), Some("ETI"));
+        assert_eq!(
+            base_company(result, "q").size_bucket.as_deref(),
+            Some("ETI")
+        );
     }
 
     #[test]
@@ -830,11 +904,11 @@ mod tests {
 
 #[cfg(test)]
 mod resolve_tests {
-    use super::resolve_one;
+    use super::{resolve_one, search_entities};
     use crate::config::AppConfig;
     use crate::enrichment::input::QueryKind;
     use crate::error::AppError;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     /// Monte une reponse 200 servant le corps JSON fourni sur `/search`.
@@ -1302,5 +1376,414 @@ mod resolve_tests {
         assert_eq!(company.name, "LA POSTE");
         assert_eq!(company.naf_code.as_deref(), Some("53.10Z"));
         assert_eq!(company.size_bucket.as_deref(), Some("ETI"));
+    }
+
+    // ---------------------------------------------------------------------
+    // search_entities : recherche par nom, troncature, indisponibilite.
+    // ---------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn search_entities_nom_ambigu_renvoie_les_entites_dans_l_ordre_et_tronque() {
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 42,
+                "results": [
+                    {
+                        "siren": "503932568",
+                        "nom_complet": "CARREFOUR",
+                        "activite_principale": "68.32A",
+                        "etat_administratif": "A",
+                        "siege": {
+                            "siret": "50393256800010",
+                            "adresse": "1 AVENUE DES ECOLES 06110 LE CANNET"
+                        }
+                    },
+                    {
+                        "siren": "510761505",
+                        "nom_complet": "CARREFOUR (CTIM)",
+                        "activite_principale": "68.32A",
+                        "etat_administratif": "A"
+                    }
+                ]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let search = search_entities(&http, &config, "Carrefour")
+            .await
+            .expect("nom ambigu doit renvoyer un EntitySearch");
+
+        assert_eq!(search.entities.len(), 2);
+        // Ordre preserve.
+        assert_eq!(search.entities[0].siren, "503932568");
+        assert_eq!(search.entities[1].siren, "510761505");
+        assert_eq!(search.total_results, 42);
+        assert!(search.truncated);
+
+        // Verifie le mapping des champs d'affichage sur la premiere entite.
+        let first = &search.entities[0];
+        assert_eq!(first.display_name, "CARREFOUR");
+        assert!(first.naf_label.is_some());
+        assert_eq!(
+            first.siege_address.as_deref(),
+            Some("1 AVENUE DES ECOLES 06110 LE CANNET")
+        );
+    }
+
+    #[tokio::test]
+    async fn search_entities_demande_per_page_douze() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .and(query_param("per_page", "12"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "total_results": 1,
+                "results": [{ "siren": "503932568", "nom_complet": "CARREFOUR" }]
+            })))
+            .mount(&server)
+            .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let search = search_entities(&http, &config, "Carrefour")
+            .await
+            .expect("la requete doit porter per_page=12");
+
+        assert_eq!(search.entities.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn search_entities_nom_unique_une_entite_non_tronque() {
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "activite_principale": "53.10Z",
+                    "etat_administratif": "A"
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let search = search_entities(&http, &config, "La Poste")
+            .await
+            .expect("nom unique doit renvoyer une entite");
+
+        assert_eq!(search.entities.len(), 1);
+        assert_eq!(search.entities[0].siren, "356000000");
+        assert_eq!(search.total_results, 1);
+        assert!(!search.truncated);
+    }
+
+    #[tokio::test]
+    async fn search_entities_nom_inconnu_renvoie_liste_vide_sans_erreur() {
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({ "results": [], "total_results": 0 }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let search = search_entities(&http, &config, "Entreprise Inexistante XYZ")
+            .await
+            .expect("un nom inconnu ne doit pas etre une erreur");
+
+        assert!(search.entities.is_empty());
+        assert_eq!(search.total_results, 0);
+        assert!(!search.truncated);
+    }
+
+    #[tokio::test]
+    async fn search_entities_plafond_dix_mille_marque_tronque() {
+        let server = MockServer::start().await;
+        // 12 entites mais un total plafonne a 10000 : signal d'ambiguite forte.
+        let mut results = Vec::new();
+        for i in 0..12 {
+            results.push(serde_json::json!({
+                "siren": format!("10000000{:01}", i),
+                "nom_complet": format!("SOCIETE {}", i),
+                "etat_administratif": "A"
+            }));
+        }
+        mount_search(
+            &server,
+            serde_json::json!({ "total_results": 10000, "results": results }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let search = search_entities(&http, &config, "Societe")
+            .await
+            .expect("doit renvoyer un EntitySearch");
+
+        assert_eq!(search.entities.len(), 12);
+        assert_eq!(search.total_results, 10000);
+        assert!(search.truncated);
+    }
+
+    #[tokio::test]
+    async fn search_entities_statut_non_2xx_donne_lookup_unavailable() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let result = search_entities(&http, &config, "Carrefour").await;
+
+        assert!(matches!(result, Err(AppError::CompanyLookupUnavailable)));
+    }
+
+    #[tokio::test]
+    async fn search_entities_indisponibilite_reseau_donne_lookup_unavailable() {
+        // Port mort : l'envoi reseau echoue, comme un timeout.
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = "http://127.0.0.1:1".to_string();
+        let http = reqwest::Client::new();
+
+        let result = search_entities(&http, &config, "Carrefour").await;
+
+        assert!(matches!(result, Err(AppError::CompanyLookupUnavailable)));
+    }
+
+    // ---------------------------------------------------------------------
+    // search_entities : cas limites complementaires (T-12-06).
+    // JSON illisible en 200, 429, naf_label mixte, ordre, total absent, borne 12.
+    // ---------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn search_entities_corps_illisible_en_200_donne_lookup_unavailable() {
+        // Statut 200 mais corps non-JSON : la deserialisation echoue et doit
+        // retomber sur CompanyLookupUnavailable, branche distincte du 503 (echec
+        // de desserialisation et non d'envoi ou de statut).
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("pas du json"))
+            .mount(&server)
+            .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let result = search_entities(&http, &config, "Carrefour").await;
+
+        assert!(matches!(result, Err(AppError::CompanyLookupUnavailable)));
+    }
+
+    #[tokio::test]
+    async fn search_entities_statut_429_donne_lookup_unavailable() {
+        // Rate limit : tout statut non-2xx est traite comme une indisponibilite,
+        // pas seulement le 503. Verrouille la regle "tout non-2xx".
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .respond_with(ResponseTemplate::new(429))
+            .mount(&server)
+            .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let result = search_entities(&http, &config, "Carrefour").await;
+
+        assert!(matches!(result, Err(AppError::CompanyLookupUnavailable)));
+    }
+
+    #[tokio::test]
+    async fn search_entities_naf_label_present_seulement_si_activite_principale() {
+        // Dans une meme reponse, une entite avec activite_principale doit avoir
+        // un naf_label Some, et une entite sans activite_principale un None.
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 2,
+                "results": [
+                    {
+                        "siren": "503932568",
+                        "nom_complet": "AVEC NAF",
+                        "activite_principale": "68.32A",
+                        "etat_administratif": "A"
+                    },
+                    {
+                        "siren": "510761505",
+                        "nom_complet": "SANS NAF",
+                        "etat_administratif": "A"
+                    }
+                ]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let search = search_entities(&http, &config, "test")
+            .await
+            .expect("doit renvoyer un EntitySearch");
+
+        assert_eq!(search.entities.len(), 2);
+        // Entite avec activite_principale : libelle NAF resolu.
+        assert!(search.entities[0].naf_label.is_some());
+        // Entite sans activite_principale : pas de libelle (l'API ne fournit
+        // jamais le libelle en clair).
+        assert_eq!(search.entities[1].naf_label, None);
+    }
+
+    #[tokio::test]
+    async fn search_entities_preserve_l_ordre_de_l_api() {
+        // Trois entites de sirens distincts dans un ordre donne : search_entities
+        // ne trie pas cote client, l'ordre de l'API est conserve tel quel.
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 3,
+                "results": [
+                    { "siren": "900000003", "nom_complet": "TROISIEME", "etat_administratif": "A" },
+                    { "siren": "100000001", "nom_complet": "PREMIER", "etat_administratif": "A" },
+                    { "siren": "500000002", "nom_complet": "DEUXIEME", "etat_administratif": "A" }
+                ]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let search = search_entities(&http, &config, "test")
+            .await
+            .expect("doit renvoyer un EntitySearch");
+
+        // Ordre identique a celui de la reponse de l'API, sans tri par siren.
+        let sirens: Vec<&str> = search.entities.iter().map(|e| e.siren.as_str()).collect();
+        assert_eq!(sirens, vec!["900000003", "100000001", "500000002"]);
+    }
+
+    #[tokio::test]
+    async fn search_entities_total_results_absent_avec_entites_donne_zero_non_tronque() {
+        // total_results omis du JSON : build_entity_search retombe a 0, donc
+        // truncated reste false meme s'il y a des entites (coherence documentee).
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "results": [
+                    { "siren": "100000001", "nom_complet": "ALPHA", "etat_administratif": "A" },
+                    { "siren": "200000002", "nom_complet": "BETA", "etat_administratif": "A" }
+                ]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let search = search_entities(&http, &config, "test")
+            .await
+            .expect("doit renvoyer un EntitySearch");
+
+        assert_eq!(search.entities.len(), 2);
+        assert_eq!(search.total_results, 0);
+        assert!(!search.truncated);
+    }
+
+    #[tokio::test]
+    async fn search_entities_plafonne_a_douze_cote_serveur() {
+        // Garde-fou local (AC 8, revue SUG-01) : si l'API renvoyait plus de 12
+        // resultats dans `results` (ici 13), search_entities plafonne a 12 cote
+        // serveur, independamment du respect de per_page par l'API. La liste est
+        // donc bornee et `truncated` signale l'omission.
+        let server = MockServer::start().await;
+        let mut results = Vec::new();
+        for i in 0..13 {
+            results.push(serde_json::json!({
+                "siren": format!("90000{:04}", i),
+                "nom_complet": format!("SOCIETE {}", i),
+                "etat_administratif": "A"
+            }));
+        }
+        mount_search(
+            &server,
+            serde_json::json!({ "total_results": 13, "results": results }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let search = search_entities(&http, &config, "Societe")
+            .await
+            .expect("doit renvoyer un EntitySearch");
+
+        // Plafonnement a 12 entites affichees, le reste est omis et signale.
+        assert_eq!(search.entities.len(), 12);
+        assert_eq!(search.total_results, 13);
+        assert!(search.truncated);
+        // L'ordre est preserve : la premiere entite reste la premiere de l'API.
+        assert_eq!(search.entities[0].siren, "900000000");
+    }
+
+    #[tokio::test]
+    async fn search_entities_plafonne_meme_si_total_results_absent() {
+        // Cas ou l'API renvoie plus de 12 resultats SANS total_results fiable :
+        // le cap local s'applique quand meme et truncated reste vrai grace au
+        // nombre de correspondances renvoyees (returned > borne).
+        let server = MockServer::start().await;
+        let mut results = Vec::new();
+        for i in 0..13 {
+            results.push(serde_json::json!({
+                "siren": format!("90000{:04}", i),
+                "nom_complet": format!("SOCIETE {}", i)
+            }));
+        }
+        mount_search(&server, serde_json::json!({ "results": results })).await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let search = search_entities(&http, &config, "Societe")
+            .await
+            .expect("doit renvoyer un EntitySearch");
+
+        assert_eq!(search.entities.len(), 12);
+        assert_eq!(search.total_results, 0);
+        assert!(search.truncated, "13 correspondances capees a 12 doivent marquer tronque");
     }
 }

@@ -71,6 +71,7 @@ Ordre exécutable, dépendances en premier. Chaque tâche est atomique (moins de
 **Dépend de** : T-12-02, T-12-04
 **Critère d'acceptation** : tests avec mock : nom ambigu -> plusieurs `EntityChoice`, `truncated` vrai quand `total_results` dépasse la liste ; nom unique -> 1 entité ; nom inconnu -> liste vide (le handler décidera du message). `total_results = 10000` marque `truncated`.
 **Effort estimé** : ~40 min
+- [x] Réalisée
 
 ---
 
