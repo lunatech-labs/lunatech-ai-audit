@@ -208,7 +208,7 @@ pub async fn create_campaign(
                     primary_color: state.config.company_primary_color.clone(),
                     rows: invite_rows(),
                     error: Some(format!(
-                        "Nombre d'invites invalide : attendu 3 a 8, recu {n}."
+                        "Nombre d'invités invalide : attendu 3 à 8, reçu {n}."
                     )),
                 }
                 .render(),
@@ -464,10 +464,10 @@ pub async fn show_tracking(
 /// Libelle FR sobre d'un role, pour l'affichage des liens d'invitation.
 fn role_label(role: Role) -> String {
     match role {
-        Role::Decideur => "Decideur",
+        Role::Decideur => "Décideur",
         Role::Manager => "Manager",
         Role::Technique => "Technique",
-        Role::Operationnel => "Operationnel",
+        Role::Operationnel => "Opérationnel",
     }
     .to_string()
 }
@@ -475,10 +475,10 @@ fn role_label(role: Role) -> String {
 /// Libelle FR sobre de l'etat d'une campagne pour la page de suivi.
 fn state_label(state: CampaignState) -> String {
     match state {
-        CampaignState::Open => "ouverte (en attente de reponses)",
-        CampaignState::Closed => "close (rapport en cours de generation)",
-        CampaignState::ReportSent => "rapport envoye",
-        CampaignState::Purged => "donnees purgees",
+        CampaignState::Open => "ouverte (en attente de réponses)",
+        CampaignState::Closed => "close (rapport en cours de génération)",
+        CampaignState::ReportSent => "rapport envoyé",
+        CampaignState::Purged => "données purgées",
     }
     .to_string()
 }
@@ -810,7 +810,7 @@ mod tests {
         let html = String::from_utf8_lossy(&body);
         // Le compteur du role Decideur (1) est present, mais aucune valeur de
         // reponse individuelle ne fuite.
-        assert!(html.contains("Decideur"));
+        assert!(html.contains("Décideur"));
         assert!(
             !html.contains("verbatim secret du terrain"),
             "aucune reponse individuelle ne doit apparaitre sur la page de suivi"
@@ -831,7 +831,7 @@ mod tests {
         let html = String::from_utf8_lossy(&body);
 
         // La section de partage et le lien complet (base_url + token) sont presents.
-        assert!(html.contains("Liens a partager"));
+        assert!(html.contains("Liens à partager"));
         let lien_attendu = format!("{}/invite/{}", state.config.base_url, token);
         assert!(
             html.contains(&lien_attendu),
@@ -1187,7 +1187,7 @@ mod e2e {
         let res = get(&router, &tracking_loc).await;
         assert_eq!(res.status(), StatusCode::OK);
         let html = corps_str(res).await;
-        assert!(html.contains("Decideur"));
+        assert!(html.contains("Décideur"));
         for fuite in [
             "La direction avance vite",
             "on ne voit aucun changement",

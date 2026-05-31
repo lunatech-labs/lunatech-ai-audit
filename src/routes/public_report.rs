@@ -482,7 +482,7 @@ mod integration {
         );
         let html = String::from_utf8_lossy(&body);
         assert!(
-            html.contains("expire"),
+            html.contains("expiré"),
             "la page 410 doit mentionner l'expiration"
         );
     }

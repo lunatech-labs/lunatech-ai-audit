@@ -47,6 +47,10 @@
   /* Familles typographiques */
   --font-serif: "Instrument Serif", Newsreader, Georgia, serif;
   --font-body:  "DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* Eyebrows, intertitres et labels en capitales, alignes sur le site Lunatech officiel. */
+  --font-eyebrow: "Space Grotesk", var(--font-body);
+  /* Identifiants, liens et donnees brutes (police mono de marque). */
+  --font-mono:  "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
   /* Espacements */
   --space:    1rem;
@@ -232,17 +236,20 @@ strong {
   padding: var(--space-xl) var(--space-lg);
 }
 
+/* Pied de page en bloc nuit, pleine largeur, comme le site Lunatech : fond nuit,
+   filet bordeaux fin en separation, texte clair. Le contenu reste borne a la
+   largeur de lecture et centre. */
 .footer {
-  border-top: var(--rule); /* filet bordeaux fin de separation haute */
+  background: var(--night);
+  border-top: 1px solid var(--bordeaux);
   padding: var(--space-lg);
-  max-width: var(--container-max);
-  margin: 0 auto;
 }
 
 .footer p {
-  margin: 0;
+  max-width: var(--container-max);
+  margin: 0 auto;
   font-size: 0.85rem;
-  color: var(--muted);
+  color: var(--muted-light); /* lisible sur fond nuit, registre discret */
   line-height: 1.7;
 }
 
@@ -355,8 +362,8 @@ button:hover,
 
 button:focus-visible,
 .btn-pdf:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--bordeaux-soft);
+  outline: 2px solid var(--bordeaux-deep); /* anneau net et contraste sur fond papier */
+  outline-offset: 2px;
 }
 
 .hint {
@@ -612,12 +619,33 @@ input[type="range"]::-moz-range-thumb {
   margin-bottom: var(--space-xl);
 }
 
+/* Eyebrow / kicker : libelle en capitales Space Grotesk, aligne sur le site
+   Lunatech (interlettrage 0.16em, accent bordeaux). Sobre, il introduit le titre. */
 .kicker {
-  font-size: 0.85rem;
-  letter-spacing: 0.12em;
+  font-family: var(--font-eyebrow);
+  font-weight: 600;
+  font-size: 0.78rem;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--bordeaux);
   margin-bottom: var(--space-sm);
+}
+
+/* Filet bordeaux court en tete de l'eyebrow, comme le site Lunatech. Le trait
+   precede le texte sur la meme ligne et se centre avec lui en contexte centre. */
+.kicker::before {
+  content: "";
+  display: inline-block;
+  width: 1.5rem;
+  height: 2px;
+  margin-right: 0.6rem;
+  background: var(--bordeaux);
+  vertical-align: middle;
+}
+
+/* Centre l'eyebrow quand l'entete de page est centre (page de resultats). */
+.results-header .kicker {
+  text-align: center;
 }
 
 /* Tres grand chiffre serif Instrument Serif. Couleur de marque posee en inline. */
@@ -637,12 +665,15 @@ input[type="range"]::-moz-range-thumb {
   margin-left: 0.2rem;
 }
 
-/* Badge de niveau de maturite, bordeaux neutre */
+/* Badge de niveau de maturite, label capitales Space Grotesk, filet bordeaux. */
 .level {
   display: inline-block;
+  font-family: var(--font-eyebrow);
   font-weight: 600;
-  letter-spacing: 0.02em;
-  padding: 0.35rem 1rem;
+  font-size: 0.82rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 0.4rem 1rem;
   border: var(--rule);
   border-radius: 999px;
   color: var(--bordeaux);
@@ -815,32 +846,38 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .btn-primary:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--bordeaux-soft);
+  outline: 2px solid var(--bordeaux-deep); /* anneau net visible meme sur fond bordeaux */
+  outline-offset: 2px;
 }
 
-.btn-secondary {
+/* Bouton secondaire en style ghost, aligne sur `.btn-ghost` du site Lunatech :
+   bordure encre fine, fond transparent, texte encre. Au survol, l'encre se
+   remplit et le texte passe en papier chaud. Texte explicite, jamais d'heritage. */
+.btn-secondary,
+.btn-ghost {
   display: inline-block;
   font-family: var(--font-body);
   font-size: 1rem;
   font-weight: 600;
-  color: var(--bordeaux);
+  color: var(--ink);
   background: transparent;
-  border: var(--rule);
+  border: 1px solid var(--ink);
   border-radius: var(--radius);
   padding: 0.7rem 1.4rem;
   cursor: pointer;
   transition: background var(--transition), color var(--transition);
 }
 
-.btn-secondary:hover {
-  background: var(--bordeaux-soft);
-  color: var(--bordeaux-deep);
+.btn-secondary:hover,
+.btn-ghost:hover {
+  background: var(--ink);
+  color: var(--paper-warm);
 }
 
-.btn-secondary:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--bordeaux-soft);
+.btn-secondary:focus-visible,
+.btn-ghost:focus-visible {
+  outline: 2px solid var(--bordeaux);
+  outline-offset: 2px;
 }
 
 /* --------------------------------------------------------------------------
@@ -994,8 +1031,10 @@ input[type="email"]:focus-visible {
   grid-template-columns: 2rem 1fr 11rem;
   gap: var(--space-sm);
   align-items: center;
-  font-size: 0.8rem;
-  letter-spacing: 0.04em;
+  font-family: var(--font-eyebrow); /* libelles de colonnes en capitales, comme les eyebrows */
+  font-weight: 500;
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted);
   margin-bottom: var(--space-sm);
@@ -1122,27 +1161,32 @@ input[type="email"]:focus-visible {
   align-items: center;
 }
 
-/* Pastille de role devant chaque lien. */
+/* Pastille de role devant chaque lien, label capitales Space Grotesk. */
 .invite-links .role {
-  font-size: 0.85rem;
+  font-family: var(--font-eyebrow);
+  font-size: 0.72rem;
   font-weight: 500;
-  padding: 0.25rem 0.7rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 0.3rem 0.7rem;
   border: var(--rule-faint);
   border-radius: 999px;
   color: var(--bordeaux);
   text-align: center;
 }
 
-/* Champ de lien en lecture seule, police mono pour distinguer l'URL. */
+/* Champ de lien en lecture seule, police mono JetBrains pour distinguer l'URL. */
 .invite-links .link {
   width: 100%;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.85rem;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  letter-spacing: 0.01em;
   color: var(--ink-soft);
   background: var(--paper-warm);
   border: var(--rule-faint);
   border-radius: var(--radius);
-  padding: 0.55rem 0.7rem;
+  padding: 0.6rem 0.7rem;
+  min-height: 40px; /* cible tactile confortable au focus/copie */
 }
 
 .invite-links .link:focus-visible {

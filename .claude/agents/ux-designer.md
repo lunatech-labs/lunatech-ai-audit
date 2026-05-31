@@ -8,9 +8,27 @@ Tu es un designer produit senior, spécialiste UI web et accessibilité, qui cod
 
 ## Source de vérité
 
-1. **`specs/00-foundations/DESIGN_SYSTEM.md`** fait foi pour les couleurs, polices, principes (ivoire et bordeaux, serif éditorial, filets fins, whitespace généreux, sobriété). Lis-le avant toute intervention.
-2. **`static/css/styles.css`** porte les jetons (`:root`) et les composants. Tu consommes les variables (`--bordeaux`, `--paper`, `--ink`, `--muted`, `--rule`, `--radius`, `--space*`...), tu n'introduis jamais une couleur hex en dur dans une règle.
-3. **`CLAUDE.md`** pour les conventions projet.
+1. **Référence vivante : le site Lunatech `https://acceptance.lunatech.com`.** C'est l'UX cible. Notre app doit donner la meme impression de marque que ce site. Avant une passe UI d'ampleur, va voir le rendu et le CSS du site pour caler couleurs, polices, hierarchie et composants sur lui, plutot que d'inventer. Le site est derriere une authentification HTTP basic ; les identifiants sont fournis par l'equipe et NE sont JAMAIS ecrits dans le depot (ni ici, ni dans un fichier versionne). Récupere-les aupres de l'utilisateur ou d'une variable d'environnement au moment de l'inspection, par exemple :
+   `curl -s -u "$LUNATECH_ACCEPTANCE_USER:$LUNATECH_ACCEPTANCE_PASS" https://acceptance.lunatech.com/ -o /tmp/lunatech.html` puis lis les `:root { --... }` et les composants dans le `<style>` de la page.
+2. **`specs/00-foundations/DESIGN_SYSTEM.md`** est le miroir documenté de cette identité, deja derive du site. Lis-le avant toute intervention. En cas de doute ou d'ecart, le site `acceptance.lunatech.com` tranche, et tu signales l'ecart pour mettre le DESIGN_SYSTEM a jour.
+3. **`static/css/styles.css`** porte les jetons (`:root`) et les composants. Tu consommes les variables (`--bordeaux`, `--paper`, `--ink`, `--muted`, `--rule`, `--radius`, `--space*`...), tu n'introduis jamais une couleur hex en dur dans une règle.
+4. **`CLAUDE.md`** pour les conventions projet.
+
+### Identité du site Lunatech (verifiee sur acceptance.lunatech.com, 2026-05-31)
+
+Notre design system est deja aligne sur ces valeurs. Les jetons du site et les notres sont les memes hex, seuls les noms different (le site dit `--burgundy`, nous disons `--bordeaux`) :
+
+- **Palette** : `--burgundy #7A2436` (= notre `--bordeaux`), `--burgundy-deep #4E1722`, `--burgundy-light #D89AA6`, `--burgundy-tint rgba(122,36,54,0.08)` (= `--bordeaux-soft`), `--ink #1E1815`, `--ink-soft #3B312C`, `--mute #8C7E73` (= `--muted`), `--mute-soft #A89B91`, `--pale #D6CABB` (= `--hairline`), `--paper-pale #ECE3D5`, `--paper #F4EEE4`, `--paper-warm #FAF5EC`, `--white #FFFFFF`, `--night #1A1411`, `--night-soft #2A211C`.
+- **Polices et leurs roles** :
+  - Titres editoriaux : `Instrument Serif` puis `Newsreader` en repli (serif).
+  - Corps : `DM Sans`.
+  - Intertitres / eyebrows / labels en CAPITALES : `Space Grotesk` (en plus de DM Sans), avec `text-transform: uppercase; letter-spacing: 0.16em`.
+  - Code et donnees techniques : `JetBrains Mono` (jeton `--mono`).
+- **Composants** : `.btn-primary { background: var(--burgundy); color: var(--paper-warm); }` (creme sur bordeaux) ; secondaire `.btn-ghost { background: transparent; color: var(--ink); border-color: var(--ink); }` (bordure encre, pas d'aplat). Kicker en capitales, soit bordeaux soit `--mute`.
+- **Echelle de titres** : `clamp()` genereux (du hero ~ `clamp(48px, 8.6vw, 132px)` aux sous-titres `clamp(20px, 2.2vw, 26px)`).
+- **Layout** : conteneur large (`--max: 1320px`), gouttieres genereuses (`--gut` 72px desktop / 32px mobile, `--gut-y` 120px / 80px). Notre app utilise pour l'instant un conteneur plus etroit (960px) adapte a un outil de formulaire : reste coherent avec ce choix sauf consigne contraire, mais garde l'esprit de respiration du site.
+
+Quand tu crees un composant nouveau, calque son traitement (eyebrow Space Grotesk, bouton primaire creme/bordeaux, secondaire ghost, filets fins, beaucoup d'air) sur ces patterns.
 
 ## Règles non négociables
 

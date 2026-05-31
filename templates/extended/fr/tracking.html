@@ -6,11 +6,11 @@
 <section class="extended-tracking" lang="fr">
   <header>
     <p class="kicker">{{ company_name }}</p>
-    <h1>Suivi de votre audit etendu</h1>
+    <h1>Suivi de votre audit étendu</h1>
   </header>
   <p>
-    Nombre de reponses recues par profil. Les reponses individuelles ne sont
-    jamais affichees : elles sont anonymes et agregees.
+    Nombre de réponses reçues par profil. Les réponses individuelles ne sont
+    jamais affichées : elles sont anonymes et agrégées.
   </p>
 
   <p class="status">Statut de la campagne : {{ state_label }}</p>
@@ -22,19 +22,19 @@
     <li><span>Operationnel</span><span>{{ count_operationnel }}</span></li>
   </ul>
 
-  <p class="note">Total des reponses : {{ total }}</p>
+  <p class="note">Total des réponses : {{ total }}</p>
   <p class="note">
-    Le rapport est genere automatiquement des que 3 reponses sont recues ou apres
-    7 jours, puis envoye au commanditaire.
+    Le rapport est généré automatiquement dès que 3 réponses sont reçues ou après
+    7 jours, puis envoyé au commanditaire.
   </p>
 
   {% if !invite_links.is_empty() %}
   <section class="invite-links">
-    <h2>Liens a partager</h2>
+    <h2>Liens à partager</h2>
     <p>
-      Chaque invite recoit ce lien par email. Vous pouvez aussi le copier et le
-      transmettre vous-meme (messagerie, chat), notamment si l'email n'est pas
-      arrive. Chaque lien est anonyme et propre a un profil.
+      Chaque invité reçoit ce lien par email. Vous pouvez aussi le copier et le
+      transmettre vous-même (messagerie, chat), notamment si l'email n'est pas
+      arrivé. Chaque lien est anonyme et propre à un profil.
     </p>
     <ul>
       {% for link in invite_links %}

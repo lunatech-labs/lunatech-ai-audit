@@ -6,48 +6,48 @@
 <section class="invitee" lang="fr">
   <header>
     <p class="kicker">{{ company_name }}</p>
-    <h1>Votre avis sur la maturite AI</h1>
+    <h1>Votre avis sur la maturité AI</h1>
   </header>
   <p>
-    6 questions, environ 3 minutes. Vos reponses sont anonymes et ne sont
-    rattachees qu'a votre profil, jamais a votre nom ni a votre adresse.
+    6 questions, environ 3 minutes. Vos réponses sont anonymes et ne sont
+    rattachées qu'à votre profil, jamais à votre nom ni à votre adresse.
   </p>
 
   <form method="post" action="/invite/{{ token }}" class="invitee-form">
     <label class="field">
-      <span>1. Stade actuel d'adoption AI percu</span>
+      <span>1. Stade actuel d'adoption AI perçu</span>
       <select name="q3_stage" required>
         <option value="aucun">Aucune initiative</option>
         <option value="exploration">Exploration</option>
         <option value="pilote">Pilote</option>
         <option value="production">En production</option>
-        <option value="echelle">A l'echelle</option>
+        <option value="echelle">À l'échelle</option>
       </select>
     </label>
 
     <label class="field">
-      <span>2. Existence d'une roadmap AI a 12 mois (1 a 5)</span>
+      <span>2. Existence d'une roadmap AI à 12 mois (1 à 5)</span>
       <input type="range" name="q4_roadmap" min="1" max="5" value="3">
     </label>
 
     <label class="field">
-      <span>3. Competences AI dans l'entreprise (1 a 5)</span>
+      <span>3. Compétences AI dans l'entreprise (1 à 5)</span>
       <input type="range" name="q7_talents" min="1" max="5" value="3">
     </label>
 
     <label class="field">
-      <span>4. Adoption de l'AI au quotidien (1 a 5)</span>
+      <span>4. Adoption de l'AI au quotidien (1 à 5)</span>
       <input type="range" name="q9_culture" min="1" max="5" value="3">
     </label>
 
     <label class="field">
-      <span>5. Principal obstacle percu</span>
+      <span>5. Principal obstacle perçu</span>
       <select name="q11_obstacle" required>
         <option value="budget">Budget</option>
-        <option value="competences">Competences</option>
-        <option value="donnees">Donnees</option>
+        <option value="competences">Compétences</option>
+        <option value="donnees">Données</option>
         <option value="priorisation">Priorisation</option>
-        <option value="conformite">Conformite</option>
+        <option value="conformite">Conformité</option>
         <option value="culture">Culture</option>
       </select>
     </label>
@@ -55,11 +55,11 @@
     <label class="field">
       <span>6. Un frein ou un signal en quelques mots</span>
       <input type="text" name="free_text" maxlength="160"
-             placeholder="optionnel, 160 caracteres max">
+             placeholder="optionnel, 160 caractères max">
     </label>
 
     <button type="submit" class="btn-primary" style="background: {{ primary_color }}">
-      Envoyer mes reponses
+      Envoyer mes réponses
     </button>
   </form>
 </section>
