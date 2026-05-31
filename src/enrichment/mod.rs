@@ -10,6 +10,10 @@
 pub mod bodacc;
 pub mod france_travail;
 pub mod github;
+// Detection d'entree (SIREN/SIRET/nom). Branchee dans start_audit a partir de
+// T-12-05 (resolve_one) et T-12-09 (dispatch) ; dead_code tolere d'ici la.
+#[allow(dead_code)]
+pub mod input;
 pub mod insee_sirene;
 pub mod recherche_entreprises;
 pub mod website_scraper;

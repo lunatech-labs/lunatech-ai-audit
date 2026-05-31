@@ -15,6 +15,7 @@ Ordre exécutable, dépendances en premier. Chaque tâche est atomique (moins de
 **Dépend de** : aucune
 **Critère d'acceptation** : tests unitaires table de cas verts : "552081317" -> Siren ; "55208131700024" -> Siret ; "Carrefour" -> Name ; "Web3 SAS" -> Name ; "123 456 789" -> Siren après nettoyage ; "1234567890" (10 chiffres) -> Name. Couvre AC 1, 2, 3.
 **Effort estimé** : ~30 min
+- [x] Réalisée
 
 ---
 
