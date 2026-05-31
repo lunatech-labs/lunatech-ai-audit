@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+
+{% block title %}AI questionnaire - {{ company_name }}{% endblock %}
+
+{% block content %}
+<section class="invitee" lang="en">
+  <header>
+    <p class="kicker">{{ company_name }}</p>
+    <h1>Your view on AI maturity</h1>
+  </header>
+  <p>
+    6 questions, about 3 minutes. Your answers are anonymous and tied only to
+    your profile, never to your name or address.
+  </p>
+
+  <form method="post" action="/invite/{{ token }}" class="invitee-form">
+    <label class="field">
+      <span>1. Perceived current AI adoption stage</span>
+      <select name="q3_stage" required>
+        <option value="aucun">No initiative</option>
+        <option value="exploration">Exploration</option>
+        <option value="pilote">Pilot</option>
+        <option value="production">In production</option>
+        <option value="echelle">At scale</option>
+      </select>
+    </label>
+
+    <label class="field">
+      <span>2. Existence of a 12 month AI roadmap (1 to 5)</span>
+      <input type="range" name="q4_roadmap" min="1" max="5" value="3">
+    </label>
+
+    <label class="field">
+      <span>3. AI skills in the company (1 to 5)</span>
+      <input type="range" name="q7_talents" min="1" max="5" value="3">
+    </label>
+
+    <label class="field">
+      <span>4. Day to day AI adoption (1 to 5)</span>
+      <input type="range" name="q9_culture" min="1" max="5" value="3">
+    </label>
+
+    <label class="field">
+      <span>5. Main perceived obstacle</span>
+      <select name="q11_obstacle" required>
+        <option value="budget">Budget</option>
+        <option value="competences">Skills</option>
+        <option value="donnees">Data</option>
+        <option value="priorisation">Prioritisation</option>
+        <option value="conformite">Compliance</option>
+        <option value="culture">Culture</option>
+      </select>
+    </label>
+
+    <label class="field">
+      <span>6. A blocker or a signal in a few words</span>
+      <input type="text" name="free_text" maxlength="160"
+             placeholder="optional, 160 characters max">
+    </label>
+
+    <button type="submit" class="btn-primary" style="background: {{ primary_color }}">
+      Submit my answers
+    </button>
+  </form>
+</section>
+{% endblock %}

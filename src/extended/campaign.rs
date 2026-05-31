@@ -143,33 +143,140 @@ pub async fn find_by_id(db: &SqlitePool, id: &str) -> AppResult<Option<Campaign>
     .fetch_optional(db)
     .await?;
 
-    match row {
-        Some((
-            id,
-            assessment_id,
-            siren,
-            commissioner_email,
-            locale,
-            state,
-            opened_at,
-            closed_at,
-            report_sent_at,
-            purged_at,
-        )) => Ok(Some(Campaign {
-            id,
-            assessment_id,
-            siren,
-            commissioner_email,
-            locale: locale.parse().unwrap_or_else(|_| Locale::default()),
-            state: CampaignState::from_str(&state)?,
-            opened_at: parse_dt(Some(&opened_at))
-                .ok_or_else(|| AppError::BadRequest("opened_at illisible en base".to_string()))?,
-            closed_at: parse_dt(closed_at.as_deref()),
-            report_sent_at: parse_dt(report_sent_at.as_deref()),
-            purged_at: parse_dt(purged_at.as_deref()),
-        })),
-        None => Ok(None),
-    }
+    row.map(map_campaign_row).transpose()
+}
+
+/// Colonnes SELECT communes a toutes les lectures de campagne.
+const CAMPAIGN_COLUMNS: &str = "id, assessment_id, siren, commissioner_email, locale, state, \
+     opened_at, closed_at, report_sent_at, purged_at";
+
+/// Tuple de ligne d'une campagne tel que renvoye par `CAMPAIGN_COLUMNS`.
+#[allow(clippy::type_complexity)]
+type CampaignRow = (
+    String,
+    String,
+    String,
+    Option<String>,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// Mappe une ligne SQL (colonnes `CAMPAIGN_COLUMNS`) vers un `Campaign`.
+fn map_campaign_row(row: CampaignRow) -> AppResult<Campaign> {
+    let (
+        id,
+        assessment_id,
+        siren,
+        commissioner_email,
+        locale,
+        state,
+        opened_at,
+        closed_at,
+        report_sent_at,
+        purged_at,
+    ) = row;
+    Ok(Campaign {
+        id,
+        assessment_id,
+        siren,
+        commissioner_email,
+        locale: locale.parse().unwrap_or_else(|_| Locale::default()),
+        state: CampaignState::from_str(&state)?,
+        opened_at: parse_dt(Some(&opened_at))
+            .ok_or_else(|| AppError::BadRequest("opened_at illisible en base".to_string()))?,
+        closed_at: parse_dt(closed_at.as_deref()),
+        report_sent_at: parse_dt(report_sent_at.as_deref()),
+        purged_at: parse_dt(purged_at.as_deref()),
+    })
+}
+
+/// Liste les campagnes dans un etat donne (`open`, `closed`, ...).
+///
+/// Sert au scheduler (T-02-13) pour balayer les campagnes a clore (`open`) puis
+/// celles a traiter (`closed`). Les lectures s'appuient sur les index
+/// `idx_campaign_state_*` de la migration 0005.
+pub async fn list_by_state(db: &SqlitePool, state: CampaignState) -> AppResult<Vec<Campaign>> {
+    let rows: Vec<CampaignRow> = sqlx::query_as(&format!(
+        "SELECT {CAMPAIGN_COLUMNS} FROM campaign WHERE state = ? ORDER BY opened_at"
+    ))
+    .bind(state.as_str())
+    .fetch_all(db)
+    .await?;
+
+    rows.into_iter().map(map_campaign_row).collect()
+}
+
+/// Lit une campagne par son token de partage de rapport. `Ok(None)` si inconnu.
+///
+/// Le token est celui pose par le scheduler (`set_report_token`) et porte par la
+/// colonne `campaign.report_token` (migration 0006), distinct du token solo de la
+/// table `assessment`. Sert la route publique `GET /rapport-etendu/:token`.
+pub async fn find_by_report_token(db: &SqlitePool, token: &str) -> AppResult<Option<Campaign>> {
+    let row: Option<CampaignRow> = sqlx::query_as(&format!(
+        "SELECT {CAMPAIGN_COLUMNS} FROM campaign WHERE report_token = ?"
+    ))
+    .bind(token)
+    .fetch_optional(db)
+    .await?;
+
+    row.map(map_campaign_row).transpose()
+}
+
+/// Lit le token de partage de rapport et son expiration d'une campagne.
+///
+/// Renvoie `(token, expires_at)` bruts (TEXT), ou `(None, None)` si absent. La
+/// route publique controle l'expiration a partir de ces valeurs.
+pub async fn report_token_of(
+    db: &SqlitePool,
+    id: &str,
+) -> AppResult<(Option<String>, Option<String>)> {
+    let row: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT report_token, report_token_expires_at FROM campaign WHERE id = ?")
+            .bind(id)
+            .fetch_optional(db)
+            .await?;
+    Ok(row.unwrap_or((None, None)))
+}
+
+/// Pose le token de partage du rapport etendu et son expiration sur la campagne.
+///
+/// Idempotent au sens ou un nouvel appel ecrase le token precedent. Appele par le
+/// scheduler avant l'envoi de l'email, pour que le lien soit servable.
+pub async fn set_report_token(
+    db: &SqlitePool,
+    id: &str,
+    token: &str,
+    expires_at: DateTime<Utc>,
+) -> AppResult<()> {
+    sqlx::query("UPDATE campaign SET report_token = ?, report_token_expires_at = ? WHERE id = ?")
+        .bind(token)
+        .bind(expires_at.to_rfc3339())
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Marque une campagne `closed` comme `report_sent` et pose `report_sent_at`.
+///
+/// La transition se fait par `UPDATE ... WHERE id = ? AND state = 'closed'`, qui
+/// ne touche la ligne qu'une fois (garde contre le double traitement). On ne pose
+/// `report_sent_at` que sur un envoi reussi (graceful degradation : un envoi
+/// echoue laisse la campagne `closed`, rejouee au tick suivant).
+pub async fn mark_report_sent(db: &SqlitePool, id: &str, now: DateTime<Utc>) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE campaign SET state = 'report_sent', report_sent_at = ? \
+         WHERE id = ? AND state = 'closed'",
+    )
+    .bind(now.to_rfc3339())
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Duree de la fenetre d'une campagne avant cloture automatique (AC #7).

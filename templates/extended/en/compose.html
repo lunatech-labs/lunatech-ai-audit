@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block title %}Invite colleagues - {{ company_name }}{% endblock %}
+
+{% block content %}
+<section class="extended-compose" lang="en">
+  <header>
+    <p class="kicker">{{ company_name }}</p>
+    <h1>Invite your colleagues</h1>
+  </header>
+  <p>
+    Enter your address then 3 to 8 colleagues with their profile. Each will
+    receive an anonymous link to a short questionnaire.
+  </p>
+
+  {% if let Some(error) = error %}
+  <p class="form-error" role="alert">{{ error }}</p>
+  {% endif %}
+
+  <form method="post" action="/audit/{{ audit_id }}/extend" class="compose-form">
+    <label class="field">
+      <span>Your email address (commissioner)</span>
+      <input type="email" name="commissioner_email" required>
+    </label>
+
+    <fieldset class="invites">
+      <legend>Invitees (3 to 8)</legend>
+      {% for row in rows %}
+      <div class="invite-row">
+        <input type="email" name="email_{{ row.index }}" placeholder="colleague email"
+               {% if row.required %}required{% endif %}>
+        <select name="role_{{ row.index }}">
+          <option value="decideur">Decision maker</option>
+          <option value="manager">Manager</option>
+          <option value="technique">Technical</option>
+          <option value="operationnel">Operational</option>
+        </select>
+      </div>
+      {% endfor %}
+    </fieldset>
+
+    <button type="submit" class="btn-primary" style="background: {{ primary_color }}">
+      Send invitations
+    </button>
+  </form>
+</section>
+{% endblock %}

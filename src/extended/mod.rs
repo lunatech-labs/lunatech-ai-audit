@@ -23,9 +23,18 @@ pub mod response;
 pub mod trigger;
 pub mod verbatim;
 
-pub use campaign::{Campaign, CampaignState};
+// API publique du module etendu. Certains items sont consommes via leur chemin
+// complet (`crate::extended::campaign::...`) par le scheduler et les routes, ce
+// qui laisse ces re-exports inutilises ; on les conserve comme surface stable.
+#[allow(unused_imports)]
+pub use campaign::{create_from_assessment, Campaign, CampaignState};
+#[allow(unused_imports)]
 pub use consensus::{compute_consensus, ConsensusScores, DimensionConsensus, Friction};
+#[allow(unused_imports)]
 pub use invitation::{Invitation, Role};
+#[allow(unused_imports)]
 pub use questionnaire::{InviteeQuestion, QuestionKind, INVITEE_QUESTIONS};
+#[allow(unused_imports)]
 pub use response::ExtendedResponse;
+#[allow(unused_imports)]
 pub use verbatim::{extract_verbatims, Verbatim};

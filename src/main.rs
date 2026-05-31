@@ -32,6 +32,9 @@ mod i18n;
 mod models;
 mod report;
 mod routes;
+// Tache periodique de l'audit etendu (spec 02). Cablee dans main, sa logique de
+// tick est extraite dans `scheduler::run_tick` pour rester testable sans boucle.
+mod scheduler;
 mod scoring;
 
 use config::AppConfig;
@@ -69,6 +72,10 @@ async fn main() -> Result<()> {
         token_cache: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
         email,
     };
+
+    // Tache de fond de l'audit etendu : cloture, rapports, purge RGPD. Detachee,
+    // elle ne bloque pas l'amorcage du serveur (spec 02, T-02-13).
+    scheduler::spawn_scheduler(state.clone());
 
     let app = Router::new()
         .merge(routes::router(state.clone()))

@@ -10,6 +10,7 @@ use axum::{
 use tower_sessions::{MemoryStore, SessionManagerLayer};
 
 mod enrich;
+mod extended;
 mod home;
 mod preferences;
 mod public_report;
@@ -35,6 +36,22 @@ pub fn router(state: AppState) -> Router {
         .route("/audit/:id/report.pdf", get(report::download_pdf))
         // Acces public au rapport par token de partage (spec 03, T-03-25)
         .route("/rapport/:token", get(public_report::serve_pdf_by_token))
+        // Audit etendu multi-repondants (spec 02, T-02-17)
+        .route(
+            "/audit/:id/extend",
+            get(extended::show_propose).post(extended::create_campaign),
+        )
+        .route("/audit/:id/extend/compose", get(extended::show_compose))
+        .route(
+            "/invite/:token",
+            get(extended::show_invitee).post(extended::submit_invitee),
+        )
+        .route("/invite/:token/thanks", get(extended::show_thanks))
+        .route("/campaign/:id/tracking", get(extended::show_tracking))
+        .route(
+            "/rapport-etendu/:token",
+            get(extended::serve_extended_report),
+        )
         // Preference de langue (spec 03)
         .route("/preferences/locale", post(preferences::set_locale))
         // API health

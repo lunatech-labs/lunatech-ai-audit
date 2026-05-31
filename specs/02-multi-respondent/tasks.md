@@ -191,7 +191,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test d'intégration avec intervalle court : campagne avec `opened_at` à J-8 et 0 réponse => le tick la passe `closed` puis `report_sent`, `StubProvider` reçoit 1 email. Si l'envoi échoue, `report_sent_at` reste NULL et est retenté. Couvre AC #7.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -239,7 +239,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : `GET /audit/:id/extend` => 200 page de proposition. `POST` valide => campagne créée et `StubProvider` reçoit les emails d'invitation. `GET /invite/:token-valide` => 200 formulaire une page. `POST` puis re-`POST` même token => 409. Token inconnu => 404, campagne close => 410. `GET /campaign/:id/tracking` => compteur par rôle sans réponse individuelle. Couvre AC #1, #2, #3, #4, #6.
 **Effort estimé** : ~55 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
