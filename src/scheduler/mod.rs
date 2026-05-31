@@ -130,12 +130,24 @@ async fn close_one(state: &AppState, campaign: &Campaign, now: DateTime<Utc>) ->
     Ok(new_state == CampaignState::Closed && campaign.state == CampaignState::Open)
 }
 
-/// Traite une campagne `closed` : genere le rapport etendu, persiste un token de
-/// partage, envoie l'email au commanditaire, et ne marque `report_sent` qu'en cas
-/// d'envoi reussi. Renvoie `true` si la campagne est passee `report_sent`.
+/// Traite une campagne `closed` selon un schema claim-then-send avec revert.
 ///
-/// Graceful degradation : un echec de rendu, de token ou d'envoi laisse la
-/// campagne `closed` (sans `report_sent_at`), rejouee au prochain tick.
+/// 1. Valide le pipeline (rendu du PDF etendu) sans encore rien persister.
+/// 2. Genere le token de partage et son expiration.
+/// 3. Reclame atomiquement la campagne (`campaign::claim_report`) : en une
+///    requete, pose `report_sent`, `report_sent_at`, token et expiration sous
+///    garde `state = 'closed'`. Si le claim est perdu (`false`), une autre
+///    execution a deja traite ce rapport : on renvoie `Ok(false)` sans envoyer.
+/// 4. Envoie l'email. En cas d'echec d'envoi, REVERT (`revert_report_claim`) :
+///    la campagne redevient `closed` (rejouee au prochain tick) et aucun token de
+///    partage vivant ne subsiste sans lien diffuse ; l'erreur est propagee.
+///
+/// Renvoie `true` si la campagne est passee `report_sent` et l'email envoye.
+///
+/// Graceful degradation : un echec de rendu, de claim ou d'envoi laisse la
+/// campagne `closed` (sans `report_sent_at` ni token vivant), rejouee au prochain
+/// tick. Le claim atomique evite par ailleurs le double envoi entre ticks
+/// concurrents (futur multi-process).
 async fn process_closed(
     state: &AppState,
     campaign: &Campaign,
@@ -151,15 +163,32 @@ async fn process_closed(
         "rapport etendu genere"
     );
 
-    // Token de partage persiste AVANT l'envoi, pour que le lien soit servable.
     let token = crate::report::token::generate();
     let expires_at = crate::report::token::report_link_expiry(now);
-    campaign::set_report_token(&state.db, &campaign.id, &token, expires_at).await?;
 
-    // Email au commanditaire. Un echec ici NE pose pas report_sent_at.
-    send_report_email(state, campaign, &token).await?;
+    // Claim atomique : pose l'etat report_sent + token sous garde state='closed'.
+    // Un claim perdu signifie qu'une autre execution a deja traite ce rapport.
+    if !campaign::claim_report(&state.db, &campaign.id, &token, expires_at, now).await? {
+        tracing::debug!(
+            campaign_id = %campaign.id,
+            "rapport deja reclame par une autre execution, envoi ignore"
+        );
+        return Ok(false);
+    }
 
-    campaign::mark_report_sent(&state.db, &campaign.id, now).await?;
+    // Email au commanditaire. En cas d'echec, on annule le claim (la campagne
+    // redevient closed, aucun token vivant ne subsiste) avant de propager l'erreur.
+    if let Err(send_err) = send_report_email(state, campaign, &token).await {
+        if let Err(revert_err) = campaign::revert_report_claim(&state.db, &campaign.id).await {
+            tracing::error!(
+                campaign_id = %campaign.id,
+                erreur = %revert_err,
+                "echec du revert du claim de rapport apres un envoi en echec"
+            );
+        }
+        return Err(send_err);
+    }
+
     Ok(true)
 }
 

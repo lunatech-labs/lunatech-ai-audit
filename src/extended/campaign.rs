@@ -179,12 +179,20 @@ fn map_campaign_row(row: CampaignRow) -> AppResult<Campaign> {
         report_sent_at,
         purged_at,
     ) = row;
+    let parsed_locale = locale.parse().unwrap_or_else(|_| {
+        tracing::warn!(
+            campaign_id = %id,
+            valeur = %locale,
+            "locale de campagne illisible, repli sur FR"
+        );
+        Locale::default()
+    });
     Ok(Campaign {
         id,
         assessment_id,
         siren,
         commissioner_email,
-        locale: locale.parse().unwrap_or_else(|_| Locale::default()),
+        locale: parsed_locale,
         state: CampaignState::from_str(&state)?,
         opened_at: parse_dt(Some(&opened_at))
             .ok_or_else(|| AppError::BadRequest("opened_at illisible en base".to_string()))?,
@@ -261,18 +269,52 @@ pub async fn set_report_token(
     Ok(())
 }
 
-/// Marque une campagne `closed` comme `report_sent` et pose `report_sent_at`.
+/// Reclame atomiquement une campagne `closed` pour l'envoi de son rapport.
 ///
-/// La transition se fait par `UPDATE ... WHERE id = ? AND state = 'closed'`, qui
-/// ne touche la ligne qu'une fois (garde contre le double traitement). On ne pose
-/// `report_sent_at` que sur un envoi reussi (graceful degradation : un envoi
-/// echoue laisse la campagne `closed`, rejouee au tick suivant).
-pub async fn mark_report_sent(db: &SqlitePool, id: &str, now: DateTime<Utc>) -> AppResult<()> {
-    sqlx::query(
-        "UPDATE campaign SET state = 'report_sent', report_sent_at = ? \
+/// En UNE requete `UPDATE ... WHERE id = ? AND state = 'closed'`, pose l'etat
+/// `report_sent`, le `report_sent_at`, le token de partage et son expiration.
+/// Renvoie `true` si exactement une ligne a ete modifiee (le claim est gagne),
+/// `false` si la campagne n'etait plus `closed` (une autre execution a deja
+/// reclame ce rapport : aucun envoi a refaire). Ce claim atomique evite le double
+/// envoi entre deux ticks concurrents (futur multi-process).
+///
+/// Le token est pose AVANT l'envoi pour que le lien soit servable, mais sous garde
+/// d'etat : en cas d'echec d'envoi, l'appelant doit appeler `revert_report_claim`
+/// pour qu'aucun token vivant ne subsiste sans lien diffuse.
+pub async fn claim_report(
+    db: &SqlitePool,
+    id: &str,
+    token: &str,
+    expires_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> AppResult<bool> {
+    let result = sqlx::query(
+        "UPDATE campaign \
+         SET state = 'report_sent', report_sent_at = ?, \
+             report_token = ?, report_token_expires_at = ? \
          WHERE id = ? AND state = 'closed'",
     )
     .bind(now.to_rfc3339())
+    .bind(token)
+    .bind(expires_at.to_rfc3339())
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Annule un claim de rapport : ramene la campagne en `closed` et efface le token.
+///
+/// Appele apres un echec d'envoi consecutif a un `claim_report` reussi. La
+/// campagne redevient `closed` (rejouee au prochain tick) et aucun token de
+/// partage vivant ne subsiste alors qu'aucun lien n'a ete diffuse.
+pub async fn revert_report_claim(db: &SqlitePool, id: &str) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE campaign \
+         SET state = 'closed', report_sent_at = NULL, \
+             report_token = NULL, report_token_expires_at = NULL \
+         WHERE id = ?",
+    )
     .bind(id)
     .execute(db)
     .await?;
