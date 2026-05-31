@@ -50,6 +50,18 @@ comemo = "0.4"
 # Charts in PDF (we will render SVG charts then embed)
 plotters = { version = "0.3", default-features = false, features = ["svg_backend", "line_series", "histogram"] }
 
+# Numero de reference LUNA : hash deterministe (spec 03, T-03-07)
+blake3 = "1.5"
+# Token de partage : CSPRNG de l'OS + encodage base64url (spec 03, T-03-20)
+rand = "0.8"
+base64 = "0.22"
+# Catalogues de chaines bilingues FR + EN (spec 03, i18n)
+toml = "0.8"
+# Resolution de l'entete HTTP Accept-Language (spec 03, LocaleExt)
+accept-language = "3"
+# Session signee cote serveur pour persister la locale courante (spec 03, i18n)
+tower-sessions = "0.12"
+
 [profile.release]
 opt-level = 3
 lto = "thin"
@@ -57,3 +69,9 @@ strip = true
 
 [dev-dependencies]
 wiremock = "0.6.5"
+# Extraction texte + metadonnees des PDF rendus pour les tests (spec 03)
+lopdf = "0.34"
+# Snapshots des sources Typst generes et des templates email (spec 03)
+insta = "1"
+# Capture des logs tracing dans les tests de graceful degradation (spec 03)
+tracing-test = "0.2"
