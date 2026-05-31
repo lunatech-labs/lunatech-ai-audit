@@ -26,6 +26,7 @@ Ordre exécutable, dépendances en premier. Chaque tâche est atomique (moins de
 **Dépend de** : aucune
 **Critère d'acceptation** : tests de désérialisation sur fixtures JSON réelles (extraits de `specs/00-foundations/api-research/recherche-entreprises.md`, ex Carrefour multi-entités) : un `EntityChoice` porte siren, display_name (nom_complet sinon raison_sociale sinon siren), naf_label résolu, siege_address, open_establishments. Compilation verte.
 **Effort estimé** : ~45 min
+- [x] Réalisée
 
 ---
 
