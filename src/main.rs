@@ -19,6 +19,11 @@ mod config;
 mod email;
 mod enrichment;
 mod error;
+// Audit etendu multi-repondants (spec 02). Le domaine et les acces base sont
+// poses par le Lot C ; les consommateurs (scheduler, routes) viennent ensuite,
+// d'ou des avertissements de code mort temporaires.
+#[allow(dead_code)]
+mod extended;
 // API i18n introduite par la spec 03, consommee par les taches suivantes
 // (rendu Typst, charts, emails, routes). Les avertissements de code mort
 // disparaitront a mesure que ces consommateurs sont branches.

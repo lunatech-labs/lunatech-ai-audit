@@ -95,7 +95,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test d'intégration sur DB de test : insertion d'une campagne, d'invitations et de réponses, relecture cohérente, comptage par rôle correct. `cargo test` passe.
 **Effort estimé** : ~50 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -107,7 +107,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test unitaire : la constante contient exactement 6 questions, dont une libre, mappées à Stratégie/Talent/Culture, et chaque question non libre référence un identifiant de question solo valide. Couvre AC #4.
 **Effort estimé** : ~40 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
@@ -119,7 +119,7 @@ Le plan a été rédigé avant les derniers changements. Ajustements actés :
 **Critère d'acceptation** : Test unitaire sur DB de test : campagne ouverte il y a 5 mois => false, il y a 7 mois => true. Couvre l'anti-abus de la spec.
 **Effort estimé** : ~30 min
 
-- [ ] Réalisée
+- [x] Réalisée
 
 ---
 
