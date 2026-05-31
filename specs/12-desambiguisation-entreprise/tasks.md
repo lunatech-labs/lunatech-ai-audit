@@ -60,6 +60,8 @@ Ordre exécutable, dépendances en premier. Chaque tâche est atomique (moins de
 **Critère d'acceptation** : test d'intégration avec mock (`recherche_entreprises_base` pointé sur un wiremock) : SIREN -> Company avec bon siren ; SIRET -> Company avec context_siret renseigné ; serveur muet/timeout -> `CompanyLookupUnavailable`.
 **Effort estimé** : ~45 min
 
+- [x] Réalisée
+
 ---
 
 ### T-12-06 search_entities : recherche par nom + troncature [tests]

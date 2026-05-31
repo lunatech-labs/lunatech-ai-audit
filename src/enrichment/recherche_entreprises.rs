@@ -2,13 +2,20 @@
 //! Identification d'une entreprise à partir d'un SIREN ou d'un nom.
 //! Doc : https://api.gouv.fr/documentation/api-recherche-entreprises
 
+use std::time::Duration;
+
+use serde::Deserialize;
+
 use crate::{
     config::AppConfig,
+    enrichment::input::QueryKind,
     error::{AppError, AppResult},
     i18n::Locale,
     models::Company,
 };
-use serde::Deserialize;
+
+/// Timeout par requete de resolution d'identifiant (regle d'or projet : 3 s).
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Deserialize)]
 struct ApiResponse {
@@ -199,15 +206,17 @@ pub async fn find(http: &reqwest::Client, config: &AppConfig, query: &str) -> Ap
         AppError::BadRequest(format!("Aucune entreprise trouvée pour '{}'", query))
     })?;
 
-    Ok(to_company(first, query))
+    Ok(base_company(first, query))
 }
 
-/// Convertit un resultat de l'API Recherche d'Entreprises en `Company`.
+/// Construit les champs de base d'un `Company` a partir d'un resultat d'API.
 ///
-/// Le `size_bucket` est normalise via `tranche_to_bucket` : la valeur brute
-/// `tranche_effectif_salarie` suit la nomenclature INSEE des tranches
-/// d'effectif, identique a celle de l'API Sirene.
-fn to_company(result: ApiResult, query: &str) -> Company {
+/// Couvre `siren`, `name` (avec repli `query`), `naf_code`, `size_bucket`
+/// (normalise via `tranche_to_bucket`, nomenclature INSEE) et l'adresse du
+/// siege. Le contexte d'etablissement (`context_siret`, `context_is_siege`)
+/// est laisse a None : c'est a l'appelant de le renseigner si pertinent
+/// (resolve_one pour une entree SIRET).
+fn base_company(result: ApiResult, query: &str) -> Company {
     Company {
         siren: result.siren,
         name: result
@@ -222,17 +231,145 @@ fn to_company(result: ApiResult, query: &str) -> Company {
         website: None,
         address: result.siege.and_then(|s| s.adresse),
         created_year: None,
-        // Contexte d'etablissement non determine par cette conversion generique.
-        // resolve_one (T-12-05) le renseigne pour une entree de type SIRET.
         context_siret: None,
         context_is_siege: None,
     }
 }
 
+/// Resout un identifiant (SIREN ou SIRET) en `Company` via l'API Recherche
+/// d'Entreprises.
+///
+/// Seuls les `QueryKind::Siren` et `QueryKind::Siret` sont acceptes : passer un
+/// `QueryKind::Name` renvoie `AppError::BadRequest` (mauvais usage, les noms
+/// passent par la recherche d'entites). La requete porte un timeout de 3 s
+/// (regle d'or projet).
+///
+/// Toute indisponibilite de la source (erreur reseau, timeout, statut non 2xx,
+/// JSON illisible) est journalisee cote serveur puis convertie en
+/// `AppError::CompanyLookupUnavailable`, sans fuiter le detail technique. Un
+/// resultat vide (identifiant inconnu) donne un `AppError::BadRequest` invitant
+/// a reformuler, ce qui n'est pas une indisponibilite.
+///
+/// Pour un SIRET, l'etablissement de contexte est resolu : `context_siret` est
+/// renseigne, `context_is_siege` est determine via l'etablissement remonte dans
+/// `matching_etablissements` (la recherche par SIRET y renvoie l'etablissement
+/// vise) ou via le siege, et l'adresse est remplacee par celle de cet
+/// etablissement si disponible.
+pub async fn resolve_one(
+    http: &reqwest::Client,
+    config: &AppConfig,
+    kind: &QueryKind,
+) -> AppResult<Company> {
+    let value = match kind {
+        QueryKind::Siren(s) | QueryKind::Siret(s) => s.as_str(),
+        QueryKind::Name(_) => {
+            return Err(AppError::BadRequest(
+                "resolve_one ne resout que des identifiants SIREN ou SIRET, pas un nom".to_string(),
+            ));
+        }
+    };
+
+    let url = format!("{}/search", config.recherche_entreprises_base);
+    let resp = match http
+        .get(&url)
+        .query(&[("q", value), ("per_page", "1")])
+        .timeout(RESOLVE_TIMEOUT)
+        .send()
+        .await
+    {
+        Ok(resp) => resp,
+        Err(e) => {
+            // Echec d'envoi ou timeout : on journalise le detail cote serveur
+            // mais on ne le propage pas (la variante n'a pas de payload).
+            tracing::warn!(error = %e, "Recherche d'Entreprises : echec reseau lors de la resolution");
+            return Err(AppError::CompanyLookupUnavailable);
+        }
+    };
+
+    let status = resp.status();
+    if !status.is_success() {
+        tracing::warn!(%status, "Recherche d'Entreprises : statut non 2xx lors de la resolution");
+        return Err(AppError::CompanyLookupUnavailable);
+    }
+
+    let body: ApiResponse = match resp.json().await {
+        Ok(body) => body,
+        Err(e) => {
+            tracing::warn!(error = %e, "Recherche d'Entreprises : reponse JSON illisible");
+            return Err(AppError::CompanyLookupUnavailable);
+        }
+    };
+
+    let first = body.results.into_iter().next().ok_or_else(|| {
+        AppError::BadRequest(format!(
+            "Aucune entreprise trouvée pour '{}', merci de reformuler votre recherche",
+            value
+        ))
+    })?;
+
+    match kind {
+        QueryKind::Siren(_) => Ok(base_company(first, value)),
+        QueryKind::Siret(siret) => Ok(company_for_siret(first, value, siret)),
+        // Inatteignable (Name est filtre en tete de fonction). Par securite on
+        // renvoie la meme erreur d'usage que le filtre amont plutot qu'une
+        // indisponibilite, et sans paniquer.
+        QueryKind::Name(_) => Err(AppError::BadRequest(
+            "resolve_one ne resout que des identifiants SIREN ou SIRET, pas un nom".to_string(),
+        )),
+    }
+}
+
+/// Construit un `Company` pour une entree SIRET en fixant l'etablissement de
+/// contexte.
+///
+/// On cherche l'etablissement correspondant au SIRET demande d'abord dans
+/// `matching_etablissements` (une recherche par SIRET y renvoie l'etablissement
+/// vise), sinon dans le siege. Si on le trouve, `context_is_siege` reflete son
+/// etat de siege et l'adresse de base est remplacee par celle de cet
+/// etablissement quand elle est disponible. Si on ne le trouve pas, on conserve
+/// `context_siret` (l'utilisateur l'a saisi) avec `context_is_siege = None` et
+/// l'adresse du siege.
+fn company_for_siret(result: ApiResult, query: &str, siret: &str) -> Company {
+    // On lit le contexte d'etablissement avant que base_company ne consomme
+    // le siege.
+    let matching = result.matching_etablissements.as_ref().and_then(|etabs| {
+        etabs
+            .iter()
+            .find(|e| e.siret.as_deref() == Some(siret))
+            .map(|e| (e.adresse.clone(), e.est_siege))
+    });
+
+    let siege_match = result.siege.as_ref().and_then(|s| {
+        if s.siret.as_deref() == Some(siret) {
+            // Un siege qui correspond est par definition le siege.
+            Some((s.adresse.clone(), Some(true)))
+        } else {
+            None
+        }
+    });
+
+    let establishment = matching.or(siege_match);
+
+    let mut company = base_company(result, query);
+    company.context_siret = Some(siret.to_string());
+    match establishment {
+        Some((address, est_siege)) => {
+            company.context_is_siege = est_siege;
+            if let Some(address) = address {
+                company.address = Some(address);
+            }
+        }
+        None => {
+            company.context_is_siege = None;
+        }
+    }
+    company
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        build_entity_search, matching_to_establishment, siege_to_establishment, to_company,
+        base_company, build_entity_search, matching_to_establishment, siege_to_establishment,
         ApiResponse, ApiResult, MatchingEtablissement, Siege,
     };
     use crate::i18n::Locale;
@@ -253,24 +390,24 @@ mod tests {
     }
 
     #[test]
-    fn to_company_normalise_la_tranche_connue() {
+    fn base_company_normalise_la_tranche_connue() {
         let result = ApiResult {
             tranche_effectif_salarie: Some("32".to_string()),
             ..base_result()
         };
-        assert_eq!(to_company(result, "q").size_bucket.as_deref(), Some("ETI"));
+        assert_eq!(base_company(result, "q").size_bucket.as_deref(), Some("ETI"));
     }
 
     #[test]
-    fn to_company_renvoie_none_sur_tranche_non_exploitable() {
+    fn base_company_renvoie_none_sur_tranche_non_exploitable() {
         let result = ApiResult {
             tranche_effectif_salarie: Some("NN".to_string()),
             ..base_result()
         };
-        assert_eq!(to_company(result, "q").size_bucket, None);
+        assert_eq!(base_company(result, "q").size_bucket, None);
 
         let absent = base_result();
-        assert_eq!(to_company(absent, "q").size_bucket, None);
+        assert_eq!(base_company(absent, "q").size_bucket, None);
     }
 
     // Extrait reel de l'exemple Carrefour (recherche-entreprises.md, exemple A).
@@ -688,5 +825,482 @@ mod tests {
             etat_administratif: Some("A".to_string()),
         };
         assert!(siege_to_establishment(&siege).is_none());
+    }
+}
+
+#[cfg(test)]
+mod resolve_tests {
+    use super::resolve_one;
+    use crate::config::AppConfig;
+    use crate::enrichment::input::QueryKind;
+    use crate::error::AppError;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    /// Monte une reponse 200 servant le corps JSON fourni sur `/search`.
+    async fn mount_search(server: &MockServer, body: serde_json::Value) {
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn resolve_one_siren_connu_renvoie_company_sans_contexte_siret() {
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "503932568",
+                    "nom_complet": "CARREFOUR",
+                    "activite_principale": "68.32A",
+                    "etat_administratif": "A",
+                    "siege": {
+                        "siret": "50393256800010",
+                        "adresse": "1 AVENUE DES ECOLES 06110 LE CANNET",
+                        "code_postal": "06110",
+                        "libelle_commune": "LE CANNET",
+                        "est_siege": true
+                    }
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let company = resolve_one(&http, &config, &QueryKind::Siren("503932568".to_string()))
+            .await
+            .expect("SIREN connu doit resoudre");
+
+        assert_eq!(company.siren, "503932568");
+        assert_eq!(company.name, "CARREFOUR");
+        assert_eq!(
+            company.address.as_deref(),
+            Some("1 AVENUE DES ECOLES 06110 LE CANNET")
+        );
+        assert_eq!(company.context_siret, None);
+        assert_eq!(company.context_is_siege, None);
+    }
+
+    #[tokio::test]
+    async fn resolve_one_siret_fixe_le_contexte_depuis_matching_etablissements() {
+        let server = MockServer::start().await;
+        // Recherche par SIRET : matching_etablissements contient l'etablissement
+        // vise, ici un etablissement secondaire avec sa propre adresse.
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "activite_principale": "53.10Z",
+                    "etat_administratif": "A",
+                    "siege": {
+                        "siret": "35600000000048",
+                        "adresse": "9 RUE DU COLONEL PIERRE AVIA 75015 PARIS",
+                        "code_postal": "75015",
+                        "libelle_commune": "PARIS",
+                        "est_siege": true
+                    },
+                    "matching_etablissements": [{
+                        "siret": "35600000024221",
+                        "adresse": "12 RUE DU PORT 72300 SABLE-SUR-SARTHE",
+                        "code_postal": "72300",
+                        "libelle_commune": "SABLE-SUR-SARTHE",
+                        "est_siege": false,
+                        "etat_administratif": "A"
+                    }]
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let company = resolve_one(
+            &http,
+            &config,
+            &QueryKind::Siret("35600000024221".to_string()),
+        )
+        .await
+        .expect("SIRET connu doit resoudre");
+
+        assert_eq!(company.siren, "356000000");
+        assert_eq!(company.context_siret.as_deref(), Some("35600000024221"));
+        assert_eq!(company.context_is_siege, Some(false));
+        assert_eq!(
+            company.address.as_deref(),
+            Some("12 RUE DU PORT 72300 SABLE-SUR-SARTHE")
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_one_zero_resultat_donne_bad_request() {
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({ "results": [], "total_results": 0 }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let err = resolve_one(&http, &config, &QueryKind::Siren("000000000".to_string()))
+            .await
+            .expect_err("0 resultat doit echouer");
+
+        assert!(matches!(err, AppError::BadRequest(_)));
+    }
+
+    #[tokio::test]
+    async fn resolve_one_statut_non_2xx_donne_lookup_unavailable() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let err = resolve_one(&http, &config, &QueryKind::Siren("503932568".to_string()))
+            .await
+            .expect_err("un 503 doit echouer");
+
+        assert!(matches!(err, AppError::CompanyLookupUnavailable));
+    }
+
+    #[tokio::test]
+    async fn resolve_one_indisponibilite_reseau_donne_lookup_unavailable() {
+        // Port mort : l'envoi reseau echoue, comme un timeout.
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = "http://127.0.0.1:1".to_string();
+        let http = reqwest::Client::new();
+
+        let err = resolve_one(&http, &config, &QueryKind::Siren("503932568".to_string()))
+            .await
+            .expect_err("un port mort doit echouer");
+
+        assert!(matches!(err, AppError::CompanyLookupUnavailable));
+    }
+
+    #[tokio::test]
+    async fn resolve_one_refuse_un_name() {
+        // resolve_one ne resout que des identifiants : un Name est un mauvais usage.
+        let config = AppConfig::for_tests();
+        let http = reqwest::Client::new();
+
+        let err = resolve_one(&http, &config, &QueryKind::Name("Carrefour".to_string()))
+            .await
+            .expect_err("un Name doit etre refuse");
+
+        assert!(matches!(err, AppError::BadRequest(_)));
+    }
+
+    // ---------------------------------------------------------------------
+    // Cas limites SIRET : siege, introuvable, etablissement non-siege.
+    // ---------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn resolve_one_siret_egal_au_siege_pose_le_contexte_siege() {
+        // Le SIRET demande est celui du siege et n'apparait PAS dans
+        // matching_etablissements : la resolution doit retomber sur le siege,
+        // poser context_is_siege = true et l'adresse du siege.
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "activite_principale": "53.10Z",
+                    "etat_administratif": "A",
+                    "siege": {
+                        "siret": "35600000000048",
+                        "adresse": "9 RUE DU COLONEL PIERRE AVIA 75015 PARIS",
+                        "code_postal": "75015",
+                        "libelle_commune": "PARIS",
+                        "est_siege": true
+                    }
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let company = resolve_one(
+            &http,
+            &config,
+            &QueryKind::Siret("35600000000048".to_string()),
+        )
+        .await
+        .expect("SIRET du siege doit resoudre");
+
+        assert_eq!(company.context_siret.as_deref(), Some("35600000000048"));
+        // Un siege qui correspond est par definition le siege.
+        assert_eq!(company.context_is_siege, Some(true));
+        assert_eq!(
+            company.address.as_deref(),
+            Some("9 RUE DU COLONEL PIERRE AVIA 75015 PARIS")
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_one_siret_introuvable_degrade_sans_erreur() {
+        // L'entite est renvoyee mais ni matching ni siege ne portent le SIRET
+        // demande : degradation gracieuse, on garde le SIRET saisi, is_siege None
+        // et l'adresse du siege. Aucune erreur.
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "activite_principale": "53.10Z",
+                    "etat_administratif": "A",
+                    "siege": {
+                        "siret": "35600000000048",
+                        "adresse": "9 RUE DU COLONEL PIERRE AVIA 75015 PARIS",
+                        "code_postal": "75015",
+                        "libelle_commune": "PARIS",
+                        "est_siege": true
+                    },
+                    "matching_etablissements": [{
+                        "siret": "35600000024221",
+                        "adresse": "12 RUE DU PORT 72300 SABLE-SUR-SARTHE",
+                        "code_postal": "72300",
+                        "libelle_commune": "SABLE-SUR-SARTHE",
+                        "est_siege": false,
+                        "etat_administratif": "A"
+                    }]
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        // SIRET demande absent de matching et du siege.
+        let company = resolve_one(
+            &http,
+            &config,
+            &QueryKind::Siret("35600000099999".to_string()),
+        )
+        .await
+        .expect("SIRET introuvable doit degrader, pas echouer");
+
+        assert_eq!(company.context_siret.as_deref(), Some("35600000099999"));
+        assert_eq!(company.context_is_siege, None);
+        // Adresse du siege conservee faute de mieux.
+        assert_eq!(
+            company.address.as_deref(),
+            Some("9 RUE DU COLONEL PIERRE AVIA 75015 PARIS")
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_one_siret_non_siege_utilise_l_adresse_de_l_etablissement() {
+        // L'etablissement vise est dans matching avec est_siege=false et une
+        // adresse propre. On verifie que l'adresse de l'etablissement est
+        // utilisee et NON celle du siege.
+        let server = MockServer::start().await;
+        let siege_address = "9 RUE DU COLONEL PIERRE AVIA 75015 PARIS";
+        let etab_address = "12 RUE DU PORT 72300 SABLE-SUR-SARTHE";
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "activite_principale": "53.10Z",
+                    "etat_administratif": "A",
+                    "siege": {
+                        "siret": "35600000000048",
+                        "adresse": siege_address,
+                        "code_postal": "75015",
+                        "libelle_commune": "PARIS",
+                        "est_siege": true
+                    },
+                    "matching_etablissements": [{
+                        "siret": "35600000024221",
+                        "adresse": etab_address,
+                        "code_postal": "72300",
+                        "libelle_commune": "SABLE-SUR-SARTHE",
+                        "est_siege": false,
+                        "etat_administratif": "A"
+                    }]
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let company = resolve_one(
+            &http,
+            &config,
+            &QueryKind::Siret("35600000024221".to_string()),
+        )
+        .await
+        .expect("SIRET non-siege doit resoudre");
+
+        assert_eq!(company.context_is_siege, Some(false));
+        assert_eq!(company.address.as_deref(), Some(etab_address));
+        // Verification explicite que l'adresse du siege n'a pas ete utilisee.
+        assert_ne!(company.address.as_deref(), Some(siege_address));
+    }
+
+    // ---------------------------------------------------------------------
+    // Cas limites indisponibilite : JSON illisible en 200, autre statut non-2xx.
+    // ---------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn resolve_one_corps_illisible_en_200_donne_lookup_unavailable() {
+        // Statut 200 mais corps qui n'est pas du JSON : la deserialisation
+        // echoue, on doit retomber sur CompanyLookupUnavailable (pas un 500).
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("pas du json"))
+            .mount(&server)
+            .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let err = resolve_one(&http, &config, &QueryKind::Siren("503932568".to_string()))
+            .await
+            .expect_err("un corps illisible doit echouer");
+
+        assert!(matches!(err, AppError::CompanyLookupUnavailable));
+    }
+
+    #[tokio::test]
+    async fn resolve_one_statut_429_donne_lookup_unavailable() {
+        // Rate limit : tout statut non-2xx est traite comme une indisponibilite,
+        // pas seulement le 503.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .respond_with(ResponseTemplate::new(429))
+            .mount(&server)
+            .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let err = resolve_one(&http, &config, &QueryKind::Siren("503932568".to_string()))
+            .await
+            .expect_err("un 429 doit echouer");
+
+        assert!(matches!(err, AppError::CompanyLookupUnavailable));
+    }
+
+    // ---------------------------------------------------------------------
+    // Cas reel SIREN pur : matching_etablissements vide, parite to_company.
+    // ---------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn resolve_one_siren_avec_matching_vide_ne_panique_pas() {
+        // Une recherche par SIREN pur renvoie un matching_etablissements vide :
+        // le Company doit etre correct, sans contexte SIRET, sans panique.
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "activite_principale": "53.10Z",
+                    "etat_administratif": "A",
+                    "matching_etablissements": [],
+                    "siege": {
+                        "siret": "35600000000048",
+                        "adresse": "9 RUE DU COLONEL PIERRE AVIA 75015 PARIS",
+                        "code_postal": "75015",
+                        "libelle_commune": "PARIS",
+                        "est_siege": true
+                    }
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let company = resolve_one(&http, &config, &QueryKind::Siren("356000000".to_string()))
+            .await
+            .expect("SIREN avec matching vide doit resoudre");
+
+        assert_eq!(company.siren, "356000000");
+        assert_eq!(company.context_siret, None);
+        assert_eq!(company.context_is_siege, None);
+        assert_eq!(
+            company.address.as_deref(),
+            Some("9 RUE DU COLONEL PIERRE AVIA 75015 PARIS")
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_one_siren_porte_name_naf_et_size_bucket() {
+        // Parite avec to_company : on s'assure que base_company remonte bien
+        // name, naf_code et size_bucket (tranche INSEE normalisee).
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "activite_principale": "53.10Z",
+                    // Tranche INSEE "32" -> bucket ETI (cf. test to_company).
+                    "tranche_effectif_salarie": "32",
+                    "etat_administratif": "A"
+                }]
+            }),
+        )
+        .await;
+
+        let mut config = AppConfig::for_tests();
+        config.recherche_entreprises_base = server.uri();
+        let http = reqwest::Client::new();
+
+        let company = resolve_one(&http, &config, &QueryKind::Siren("356000000".to_string()))
+            .await
+            .expect("SIREN doit resoudre");
+
+        assert_eq!(company.name, "LA POSTE");
+        assert_eq!(company.naf_code.as_deref(), Some("53.10Z"));
+        assert_eq!(company.size_bucket.as_deref(), Some("ETI"));
     }
 }
