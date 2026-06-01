@@ -31,6 +31,10 @@ pub fn router(state: AppState) -> Router {
             "/audit/select-entity",
             get(enrich::show_select_entity).post(enrich::submit_select_entity),
         )
+        .route(
+            "/audit/select-establishment",
+            get(enrich::show_select_establishment).post(enrich::submit_select_establishment),
+        )
         // Questionnaire (HTMX)
         .route(
             "/audit/:id/step/:n",

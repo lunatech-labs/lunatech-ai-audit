@@ -335,6 +335,7 @@ entity_truncated = "D'autres résultats existent. Pour affiner, ajoutez une vill
 no_result_title = "Aucune entreprise trouvée"
 no_result_body = "Aucune entreprise ne correspond à votre recherche. Vérifiez l'orthographe, ou saisissez directement un SIREN."
 label_siren = "SIREN"
+label_siret = "SIRET"
 label_activity = "Activité"
 establishments_suffix = "établissements ouverts"
 establishment_title = "Quel établissement ?"

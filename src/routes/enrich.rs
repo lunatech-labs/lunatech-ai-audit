@@ -7,7 +7,7 @@
 
 use crate::enrichment;
 use crate::enrichment::input::QueryKind;
-use crate::enrichment::recherche_entreprises::{self, EntityChoice};
+use crate::enrichment::recherche_entreprises::{self, EntityChoice, EstablishmentChoice};
 use crate::i18n::{Catalog, DisambiguationStrings, Locale};
 use crate::models::Company;
 use crate::{
@@ -132,6 +132,109 @@ pub async fn submit_select_entity(
         &state.http,
         &state.config,
         &QueryKind::Siren(form.siren),
+    )
+    .await?;
+    let id = create_audit(&state, company).await?;
+    Ok(Redirect::to(&format!("/audit/{}/step/1", id)).into_response())
+}
+
+/// Page de selection d'etablissement (rendu epingle FR).
+///
+/// Porte la marque (`company_name`, `primary_color`), la liste des
+/// etablissements selectionnables, un drapeau `degraded` (vrai quand seul le
+/// siege est enumerable alors que l'entite a plusieurs etablissements ouverts)
+/// et une reference statique vers les libelles i18n FR (`labels`). Le rendu
+/// reste FR (coherent avec specs 02 et 03).
+#[derive(Template)]
+#[template(path = "select_establishment.html")]
+struct SelectEstablishmentTemplate {
+    company_name: String,
+    primary_color: String,
+    establishments: Vec<EstablishmentChoice>,
+    degraded: bool,
+    labels: &'static DisambiguationStrings,
+}
+
+/// Parametres de la page de selection d'etablissement : le SIREN de l'entite
+/// choisie en amont (purement numerique, donc URL-safe).
+#[derive(Deserialize)]
+pub struct SelectEstablishmentQuery {
+    pub siren: String,
+}
+
+/// Formulaire de selection d'un etablissement : le SIRET de l'etablissement
+/// choisi (poste par la carte selectionnee).
+#[derive(Deserialize)]
+pub struct SelectEstablishmentForm {
+    pub siret: String,
+}
+
+/// `GET /audit/select-establishment?siren=<siren>` : page de selection
+/// d'etablissement (AC 9, 10, 11, 14).
+///
+/// Resout d'abord l'entite par son SIREN pour recuperer son nom (necessaire a
+/// la recherche des etablissements) et une `Company` de repli, puis liste les
+/// etablissements selectionnables. En degradation extreme (aucun etablissement
+/// enumerable, meme pas le siege), on cree directement l'audit avec la `Company`
+/// de repli et on redirige (303) vers le questionnaire : pas de page a afficher.
+/// Sinon on rend la page (200). Le drapeau `degraded` signale le cas ou seul le
+/// siege ressort alors que l'entite compte plusieurs etablissements ouverts.
+/// Une indisponibilite de la source se propage en 503 via `?`.
+pub async fn show_select_establishment(
+    State(state): State<AppState>,
+    Query(query): Query<SelectEstablishmentQuery>,
+) -> AppResult<Response> {
+    let company = recherche_entreprises::resolve_one(
+        &state.http,
+        &state.config,
+        &QueryKind::Siren(query.siren.clone()),
+    )
+    .await?;
+
+    let establishments = recherche_entreprises::search_establishments(
+        &state.http,
+        &state.config,
+        &query.siren,
+        &company.name,
+    )
+    .await?;
+
+    // Degradation extreme : meme le siege manque. On cree l'audit directement
+    // avec la Company telle quelle et on file au questionnaire (pas de page).
+    if establishments.is_empty() {
+        let id = create_audit(&state, company).await?;
+        return Ok(Redirect::to(&format!("/audit/{}/step/1", id)).into_response());
+    }
+
+    // Un seul etablissement ressort (le siege seul, matching vide ou tous
+    // fermes) alors qu'on arrive ici parce que l'entite a plusieurs
+    // etablissements ouverts : on affiche la mention de degradation.
+    let degraded = establishments.len() == 1;
+    let labels = &Catalog::global().get(Locale::Fr).disambiguation;
+    Ok(SelectEstablishmentTemplate {
+        company_name: state.config.company_name.clone(),
+        primary_color: state.config.company_primary_color.clone(),
+        establishments,
+        degraded,
+        labels,
+    }
+    .into_response())
+}
+
+/// `POST /audit/select-establishment` : traite l'etablissement choisi (AC 9, 14).
+///
+/// Resout le SIRET retenu en `Company` deja contextualisee (resolve_one pose
+/// `context_siret`, `context_is_siege` et l'adresse de l'etablissement), cree
+/// l'audit et redirige (303) vers le questionnaire. Les erreurs se propagent en
+/// 503/BadRequest standard via `?`.
+pub async fn submit_select_establishment(
+    State(state): State<AppState>,
+    Form(form): Form<SelectEstablishmentForm>,
+) -> AppResult<Response> {
+    let company = recherche_entreprises::resolve_one(
+        &state.http,
+        &state.config,
+        &QueryKind::Siret(form.siret),
     )
     .await?;
     let id = create_audit(&state, company).await?;
@@ -450,5 +553,213 @@ mod tests {
             .await
             .expect("comptage assessment");
         assert_eq!(count, 1);
+    }
+
+    // -----------------------------------------------------------------------
+    // Page de selection d'etablissement (T-12-12).
+    // -----------------------------------------------------------------------
+
+    /// Entite avec son siege et deux etablissements secondaires actifs. Une
+    /// reponse unique riche : `resolve_one(siren)` y trouve l'entite par son
+    /// premier resultat ; `search_establishments` y trouve l'entite par son
+    /// siren et exploite siege + matching.
+    fn entite_avec_etablissements() -> serde_json::Value {
+        serde_json::json!({
+            "total_results": 1,
+            "results": [{
+                "siren": "356000000",
+                "nom_complet": "LA POSTE",
+                "activite_principale": "53.10Z",
+                "etat_administratif": "A",
+                "nombre_etablissements_ouverts": 3,
+                "siege": {
+                    "siret": "35600000000048",
+                    "adresse": "9 RUE DU COLONEL PIERRE AVIA 75015 PARIS",
+                    "code_postal": "75015",
+                    "libelle_commune": "PARIS",
+                    "est_siege": true,
+                    "etat_administratif": "A"
+                },
+                "matching_etablissements": [
+                    {
+                        "siret": "35600000024221",
+                        "adresse": "12 RUE DU PORT 72300 SABLE-SUR-SARTHE",
+                        "code_postal": "72300",
+                        "libelle_commune": "SABLE-SUR-SARTHE",
+                        "est_siege": false,
+                        "etat_administratif": "A"
+                    },
+                    {
+                        "siret": "35600000024230",
+                        "adresse": "3 PLACE DE LA GARE 72120 SAINT-CALAIS",
+                        "code_postal": "72120",
+                        "libelle_commune": "SAINT-CALAIS",
+                        "est_siege": false,
+                        "etat_administratif": "A"
+                    }
+                ]
+            }]
+        })
+    }
+
+    #[tokio::test]
+    async fn get_select_establishment_liste_les_etablissements_et_le_siege() {
+        let server = MockServer::start().await;
+        mount_search(&server, entite_avec_etablissements()).await;
+        let (_state, router) = monter(&server).await;
+
+        let res = get(&router, "/audit/select-establishment?siren=356000000").await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let html = corps_str(res).await;
+        // Les trois SIRET sont listes.
+        assert!(html.contains("35600000000048"));
+        assert!(html.contains("35600000024221"));
+        assert!(html.contains("35600000024230"));
+        // Les adresses sont presentes.
+        assert!(html.contains("SABLE-SUR-SARTHE"));
+        // Badge siege (libelle FR epingle).
+        assert!(html.contains("Siège"));
+        // Bouton de soumission (FR epingle).
+        assert!(html.contains("Continuer"));
+    }
+
+    #[tokio::test]
+    async fn get_select_establishment_siege_seul_affiche_la_degradation() {
+        let server = MockServer::start().await;
+        // L'entite a plusieurs etablissements ouverts declares, mais le seul
+        // etablissement remonte par le matching est FERME ("C"). Apres filtrage
+        // des fermes, seul le siege ressort : cas de degradation.
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "activite_principale": "53.10Z",
+                    "etat_administratif": "A",
+                    "nombre_etablissements_ouverts": 4,
+                    "siege": {
+                        "siret": "35600000000048",
+                        "adresse": "9 RUE DU COLONEL PIERRE AVIA 75015 PARIS",
+                        "code_postal": "75015",
+                        "libelle_commune": "PARIS",
+                        "est_siege": true,
+                        "etat_administratif": "A"
+                    },
+                    "matching_etablissements": [
+                        { "siret": "35600000099999", "adresse": "AGENCE FERMEE", "est_siege": false, "etat_administratif": "C" }
+                    ]
+                }]
+            }),
+        )
+        .await;
+        let (_state, router) = monter(&server).await;
+
+        let res = get(&router, "/audit/select-establishment?siren=356000000").await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let html = corps_str(res).await;
+        // Le siege reste propose.
+        assert!(html.contains("35600000000048"));
+        // L'etablissement ferme est exclu : son SIRET ne doit PAS apparaitre
+        // (contraste negatif, confirme que la degradation ne liste que le siege).
+        assert!(!html.contains("35600000099999"));
+        // La mention de degradation est presente (sous-chaine sans apostrophe
+        // pour ignorer l'echappement HTML d'Askama).
+        assert!(html.contains("Seul le siège est disponible"));
+    }
+
+    #[tokio::test]
+    async fn get_select_establishment_aucun_etablissement_cree_l_audit_directement() {
+        let server = MockServer::start().await;
+        // Le siege est sans SIRET : aucun etablissement enumerable. resolve_one
+        // (premier resultat) reussit, search_establishments retombe a vide.
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "activite_principale": "53.10Z",
+                    "etat_administratif": "A",
+                    "siege": {
+                        "adresse": "9 RUE DU COLONEL PIERRE AVIA 75015 PARIS",
+                        "est_siege": true,
+                        "etat_administratif": "A"
+                    }
+                }]
+            }),
+        )
+        .await;
+        let (state, router) = monter(&server).await;
+
+        let res = get(&router, "/audit/select-establishment?siren=356000000").await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let location = res
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .expect("entete Location");
+        assert!(location.starts_with("/audit/"));
+        assert!(location.ends_with("/step/1"));
+
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment WHERE siren = ?")
+            .bind("356000000")
+            .fetch_one(&state.db)
+            .await
+            .expect("comptage assessment");
+        assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn post_select_establishment_cree_l_audit_et_pose_le_contexte_siret() {
+        let server = MockServer::start().await;
+        mount_search(&server, entite_avec_etablissements()).await;
+        let (state, router) = monter(&server).await;
+
+        let res = post_form(
+            &router,
+            "/audit/select-establishment",
+            "siret=35600000024221",
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let location = res
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .expect("entete Location");
+        assert!(location.starts_with("/audit/"));
+        assert!(location.ends_with("/step/1"));
+
+        // Une ligne assessment est creee et son blob enrichment porte le SIRET
+        // choisi (context_siret pose par resolve_one(Siret)).
+        let blob: String = sqlx::query_scalar("SELECT enrichment FROM assessment WHERE siren = ?")
+            .bind("356000000")
+            .fetch_one(&state.db)
+            .await
+            .expect("lecture enrichment");
+        assert!(blob.contains("35600000024221"));
+    }
+
+    #[tokio::test]
+    async fn post_select_establishment_siret_inconnu_donne_bad_request() {
+        let server = MockServer::start().await;
+        // 0 resultat : resolve_one(Siret) renvoie BadRequest.
+        mount_search(
+            &server,
+            serde_json::json!({ "results": [], "total_results": 0 }),
+        )
+        .await;
+        let (_state, router) = monter(&server).await;
+
+        let res = post_form(
+            &router,
+            "/audit/select-establishment",
+            "siret=00000000000000",
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 }

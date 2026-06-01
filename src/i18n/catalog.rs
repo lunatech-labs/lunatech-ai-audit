@@ -45,6 +45,7 @@ pub struct DisambiguationStrings {
     pub no_result_title: String,
     pub no_result_body: String,
     pub label_siren: String,
+    pub label_siret: String,
     pub label_activity: String,
     pub establishments_suffix: String,
     pub establishment_title: String,

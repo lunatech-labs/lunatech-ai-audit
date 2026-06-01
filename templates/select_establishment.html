@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block title %}{{ labels.establishment_title }} - {{ company_name }}{% endblock %}
+
+{% block content %}
+<section class="select-establishment" lang="fr">
+  <header>
+    <p class="kicker">{{ company_name }}</p>
+    <h1>{{ labels.establishment_title }}</h1>
+  </header>
+  <p class="lead-sm">{{ labels.establishment_intro }}</p>
+
+  {% if degraded %}
+  <p class="select-degraded">{{ labels.establishment_degraded }}</p>
+  {% endif %}
+
+  <ul class="select-list">
+    {% for establishment in establishments %}
+    <li class="select-card">
+      <form method="post" action="/audit/select-establishment" class="select-card-form">
+        <input type="hidden" name="siret" value="{{ establishment.siret }}">
+        {% if establishment.is_siege %}
+        <p class="select-card-badge">{{ labels.establishment_siege_label }}</p>
+        {% endif %}
+        <p class="select-card-line">{{ labels.label_siret }} {{ establishment.siret }}</p>
+        {% if let Some(address) = establishment.address %}
+        <p class="select-card-line">{{ address }}</p>
+        {% endif %}
+        {% if let Some(postal_code) = establishment.postal_code %}
+        <p class="select-card-line">{{ postal_code }}{% if let Some(city) = establishment.city %} {{ city }}{% endif %}</p>
+        {% else if let Some(city) = establishment.city %}
+        <p class="select-card-line">{{ city }}</p>
+        {% endif %}
+        <button type="submit" class="btn-primary" style="background: {{ primary_color }}">
+          {{ labels.submit_button }}
+        </button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}

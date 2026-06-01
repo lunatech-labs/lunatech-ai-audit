@@ -320,6 +320,7 @@ entity_truncated = "More results exist. To narrow down, add a city or postal cod
 no_result_title = "No company found"
 no_result_body = "No company matches your search. Check the spelling, or enter a SIREN directly."
 label_siren = "SIREN"
+label_siret = "SIRET"
 label_activity = "Activity"
 establishments_suffix = "open establishments"
 establishment_title = "Which establishment?"

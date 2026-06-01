@@ -136,6 +136,7 @@ Ordre exécutable, dépendances en premier. Chaque tâche est atomique (moins de
 **Dépend de** : T-12-07, T-12-11
 **Critère d'acceptation** : test handler : entité multi-établissements affiche la page avec siège + établissements ; POST select-establishment persiste `context_siret` dans `enrichment.company` ; entité mono-établissement ne passe jamais par cette page (siège retenu d'office, AC 11).
 **Effort estimé** : ~50 min
+- [x] Réalisée
 
 ---
 
