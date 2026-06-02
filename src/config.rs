@@ -131,11 +131,7 @@ fn mask(secret: &Option<String>) -> &'static str {
 impl AppConfig {
     pub fn from_env() -> Result<Self> {
         let config = Self {
-            binding_address: env_or("APP_BINDING_ADDRESS", "0.0.0.0:3000")
-                .parse()
-                .context(
-                "APP_BINDING_ADDRESS invalide, format attendu hote:port, par exemple 0.0.0.0:3000",
-            )?,
+            binding_address: resolve_binding_address()?,
             database_url: env_or("DATABASE_URL", "sqlite://data/local/audit.db"),
 
             insee_api_base: env_or("INSEE_API_BASE", "https://api.insee.fr/api-sirene/3.11"),
@@ -320,6 +316,32 @@ fn env_or(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
 }
 
+/// Resout l'adresse d'ecoute du serveur.
+///
+/// Les PaaS (Clever Cloud, Heroku, etc.) injectent la variable `PORT` et exigent
+/// que l'application ecoute dessus sur toutes les interfaces. `PORT` prime donc :
+/// s'il est present, on ecoute sur `0.0.0.0:$PORT`. Sinon on retombe sur
+/// `APP_BINDING_ADDRESS` (defaut `0.0.0.0:3000`), pratique en local pour fixer
+/// hote et port d'un coup.
+fn resolve_binding_address() -> Result<SocketAddr> {
+    let port = std::env::var("PORT").ok().filter(|s| !s.is_empty());
+    let app_binding = env_or("APP_BINDING_ADDRESS", "0.0.0.0:3000");
+    binding_address_from(port.as_deref(), &app_binding)
+}
+
+/// Coeur pur de `resolve_binding_address`, sans lecture d'environnement (donc
+/// testable sans muter de variable globale). `port`, s'il est `Some`, prime et
+/// force l'ecoute sur `0.0.0.0:<port>` ; sinon on parse `app_binding`.
+fn binding_address_from(port: Option<&str>, app_binding: &str) -> Result<SocketAddr> {
+    let raw = match port {
+        Some(port) => format!("0.0.0.0:{port}"),
+        None => app_binding.to_string(),
+    };
+    raw.parse().with_context(|| {
+        format!("adresse d'ecoute invalide ({raw}), format attendu hote:port, par exemple 0.0.0.0:3000")
+    })
+}
+
 /// Email de contact Lunatech par defaut, utilise si la variable est absente ou invalide.
 const DEFAULT_CONTACT_EMAIL: &str = "ai-audit@lunatech.com";
 
@@ -366,6 +388,36 @@ fn is_plausible_email(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binding_port_prime_sur_app_binding() {
+        // PORT (PaaS) prime et force l'ecoute sur toutes les interfaces.
+        let addr = binding_address_from(Some("8080"), "127.0.0.1:3000").unwrap();
+        assert_eq!(addr.to_string(), "0.0.0.0:8080");
+    }
+
+    #[test]
+    fn binding_sans_port_utilise_app_binding() {
+        // Absence de PORT : comportement historique, on parse APP_BINDING_ADDRESS.
+        let addr = binding_address_from(None, "0.0.0.0:3000").unwrap();
+        assert_eq!(addr.to_string(), "0.0.0.0:3000");
+        let addr = binding_address_from(None, "127.0.0.1:9000").unwrap();
+        assert_eq!(addr.to_string(), "127.0.0.1:9000");
+    }
+
+    #[test]
+    fn binding_port_non_numerique_echoue() {
+        let err = binding_address_from(Some("abc"), "0.0.0.0:3000")
+            .expect_err("un port non numerique doit echouer");
+        let msg = err.to_string();
+        assert!(msg.contains("adresse d'ecoute invalide"), "message clair : {msg}");
+        assert!(!msg.contains('\u{2014}'), "pas d'em dash");
+    }
+
+    #[test]
+    fn binding_app_binding_invalide_echoue() {
+        assert!(binding_address_from(None, "pas une adresse").is_err());
+    }
 
     #[test]
     fn email_valide() {
