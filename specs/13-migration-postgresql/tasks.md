@@ -93,6 +93,7 @@ qu'une fois les helpers de montage portes (T-13-05). On s'appuie donc sur les TE
 **Dépend de** : T-13-05
 **Critère d'acceptation** : `TESTCONTAINERS_RYUK_DISABLED=true cargo test --bin lunatech-ai-audit extended::campaign` vert (insert, find, claim/revert, états).
 **Effort estimé** : ~50 min
+- [x] Réalisée
 
 ---
 

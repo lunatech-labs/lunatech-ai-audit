@@ -95,14 +95,14 @@ pub async fn insert(
     sqlx::query(
         "INSERT INTO campaign \
              (id, assessment_id, siren, commissioner_email, locale, state, opened_at) \
-         VALUES (?, ?, ?, ?, ?, 'open', ?)",
+         VALUES ($1, $2, $3, $4, $5, 'open', $6)",
     )
     .bind(&id)
     .bind(assessment_id)
     .bind(siren)
     .bind(commissioner_email)
     .bind(locale.as_str())
-    .bind(opened_at.to_rfc3339())
+    .bind(opened_at)
     .execute(db)
     .await?;
 
@@ -122,23 +122,9 @@ pub async fn insert(
 
 /// Lit une campagne par son identifiant. `Ok(None)` si l'id est inconnu.
 pub async fn find_by_id(db: &PgPool, id: &str) -> AppResult<Option<Campaign>> {
-    #[allow(clippy::type_complexity)]
-    let row: Option<(
-        String,
-        String,
-        String,
-        Option<String>,
-        String,
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    )> = sqlx::query_as(
-        "SELECT id, assessment_id, siren, commissioner_email, locale, state, \
-                opened_at, closed_at, report_sent_at, purged_at \
-         FROM campaign WHERE id = ?",
-    )
+    let row: Option<CampaignRow> = sqlx::query_as(&format!(
+        "SELECT {CAMPAIGN_COLUMNS} FROM campaign WHERE id = $1"
+    ))
     .bind(id)
     .fetch_optional(db)
     .await?;
@@ -151,6 +137,8 @@ const CAMPAIGN_COLUMNS: &str = "id, assessment_id, siren, commissioner_email, lo
      opened_at, closed_at, report_sent_at, purged_at";
 
 /// Tuple de ligne d'une campagne tel que renvoye par `CAMPAIGN_COLUMNS`.
+///
+/// Les colonnes de date sont des `timestamptz` lues directement en `DateTime<Utc>`.
 #[allow(clippy::type_complexity)]
 type CampaignRow = (
     String,
@@ -159,10 +147,10 @@ type CampaignRow = (
     Option<String>,
     String,
     String,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
+    DateTime<Utc>,
+    Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
 );
 
 /// Mappe une ligne SQL (colonnes `CAMPAIGN_COLUMNS`) vers un `Campaign`.
@@ -194,11 +182,10 @@ fn map_campaign_row(row: CampaignRow) -> AppResult<Campaign> {
         commissioner_email,
         locale: parsed_locale,
         state: CampaignState::from_str(&state)?,
-        opened_at: parse_dt(Some(&opened_at))
-            .ok_or_else(|| AppError::BadRequest("opened_at illisible en base".to_string()))?,
-        closed_at: parse_dt(closed_at.as_deref()),
-        report_sent_at: parse_dt(report_sent_at.as_deref()),
-        purged_at: parse_dt(purged_at.as_deref()),
+        opened_at,
+        closed_at,
+        report_sent_at,
+        purged_at,
     })
 }
 
@@ -209,7 +196,7 @@ fn map_campaign_row(row: CampaignRow) -> AppResult<Campaign> {
 /// `idx_campaign_state_*` de la migration 0005.
 pub async fn list_by_state(db: &PgPool, state: CampaignState) -> AppResult<Vec<Campaign>> {
     let rows: Vec<CampaignRow> = sqlx::query_as(&format!(
-        "SELECT {CAMPAIGN_COLUMNS} FROM campaign WHERE state = ? ORDER BY opened_at"
+        "SELECT {CAMPAIGN_COLUMNS} FROM campaign WHERE state = $1 ORDER BY opened_at"
     ))
     .bind(state.as_str())
     .fetch_all(db)
@@ -225,7 +212,7 @@ pub async fn list_by_state(db: &PgPool, state: CampaignState) -> AppResult<Vec<C
 /// table `assessment`. Sert la route publique `GET /rapport-etendu/:token`.
 pub async fn find_by_report_token(db: &PgPool, token: &str) -> AppResult<Option<Campaign>> {
     let row: Option<CampaignRow> = sqlx::query_as(&format!(
-        "SELECT {CAMPAIGN_COLUMNS} FROM campaign WHERE report_token = ?"
+        "SELECT {CAMPAIGN_COLUMNS} FROM campaign WHERE report_token = $1"
     ))
     .bind(token)
     .fetch_optional(db)
@@ -236,15 +223,18 @@ pub async fn find_by_report_token(db: &PgPool, token: &str) -> AppResult<Option<
 
 /// Lit le token de partage de rapport et son expiration d'une campagne.
 ///
-/// Renvoie `(token, expires_at)` bruts (TEXT), ou `(None, None)` si absent. La
-/// route publique controle l'expiration a partir de ces valeurs.
+/// Renvoie `(token, expires_at)` ou `(None, None)` si absent. L'expiration est lue
+/// depuis la colonne `timestamptz` et reserialisee en RFC3339 pour preserver la
+/// signature attendue par la route publique, qui controle l'expiration a partir de
+/// cette valeur.
 pub async fn report_token_of(db: &PgPool, id: &str) -> AppResult<(Option<String>, Option<String>)> {
-    let row: Option<(Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT report_token, report_token_expires_at FROM campaign WHERE id = ?")
+    let row: Option<(Option<String>, Option<DateTime<Utc>>)> =
+        sqlx::query_as("SELECT report_token, report_token_expires_at FROM campaign WHERE id = $1")
             .bind(id)
             .fetch_optional(db)
             .await?;
-    Ok(row.unwrap_or((None, None)))
+    let (token, expires_at) = row.unwrap_or((None, None));
+    Ok((token, expires_at.map(|dt| dt.to_rfc3339())))
 }
 
 /// Pose le token de partage du rapport etendu et son expiration sur la campagne.
@@ -257,12 +247,14 @@ pub async fn set_report_token(
     token: &str,
     expires_at: DateTime<Utc>,
 ) -> AppResult<()> {
-    sqlx::query("UPDATE campaign SET report_token = ?, report_token_expires_at = ? WHERE id = ?")
-        .bind(token)
-        .bind(expires_at.to_rfc3339())
-        .bind(id)
-        .execute(db)
-        .await?;
+    sqlx::query(
+        "UPDATE campaign SET report_token = $1, report_token_expires_at = $2 WHERE id = $3",
+    )
+    .bind(token)
+    .bind(expires_at)
+    .bind(id)
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -287,13 +279,13 @@ pub async fn claim_report(
 ) -> AppResult<bool> {
     let result = sqlx::query(
         "UPDATE campaign \
-         SET state = 'report_sent', report_sent_at = ?, \
-             report_token = ?, report_token_expires_at = ? \
-         WHERE id = ? AND state = 'closed'",
+         SET state = 'report_sent', report_sent_at = $1, \
+             report_token = $2, report_token_expires_at = $3 \
+         WHERE id = $4 AND state = 'closed'",
     )
-    .bind(now.to_rfc3339())
+    .bind(now)
     .bind(token)
-    .bind(expires_at.to_rfc3339())
+    .bind(expires_at)
     .bind(id)
     .execute(db)
     .await?;
@@ -310,7 +302,7 @@ pub async fn revert_report_claim(db: &PgPool, id: &str) -> AppResult<()> {
         "UPDATE campaign \
          SET state = 'closed', report_sent_at = NULL, \
              report_token = NULL, report_token_expires_at = NULL \
-         WHERE id = ?",
+         WHERE id = $1",
     )
     .bind(id)
     .execute(db)
@@ -363,7 +355,7 @@ pub async fn create_from_assessment(
     let now = Utc::now();
 
     // SIREN de l'audit solo, denormalise sur la campagne pour l'anti-abus.
-    let siren: (String,) = sqlx::query_as("SELECT siren FROM assessment WHERE id = ?")
+    let siren: (String,) = sqlx::query_as("SELECT siren FROM assessment WHERE id = $1")
         .bind(assessment_id)
         .fetch_optional(&state.db)
         .await?
@@ -450,12 +442,6 @@ fn compose_invitation(
     }
 }
 
-/// Parse une date RFC3339 stockee en TEXT, tolerant a l'absence.
-fn parse_dt(s: Option<&str>) -> Option<DateTime<Utc>> {
-    s.and_then(|v| DateTime::parse_from_rfc3339(v).ok())
-        .map(|dt| dt.with_timezone(&Utc))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -464,9 +450,9 @@ mod tests {
     use crate::extended::invitation::Role;
     use std::sync::Arc;
 
-    /// Monte un `AppState` de test : SQLite en memoire (une seule connexion pour
-    /// partager l'etat) avec migrations et un audit solo seed, et un
-    /// `StubProvider` clone pour inspecter les messages captures.
+    /// Monte un `AppState` de test : une base PostgreSQL ephemere isolee (via
+    /// `test_support::isolated_pool_with_assessment`) migree avec un audit solo seed
+    /// `a1`, et un `StubProvider` clone pour inspecter les messages captures.
     async fn state_de_test() -> (AppState, StubProvider) {
         let db = crate::test_support::isolated_pool_with_assessment().await;
 
@@ -514,7 +500,7 @@ mod tests {
 
         // 3 invitations persistees avec tokens uniques et non sequentiels.
         let rows: Vec<(Option<String>,)> =
-            sqlx::query_as("SELECT token FROM invitation WHERE campaign_id = ?")
+            sqlx::query_as("SELECT token FROM invitation WHERE campaign_id = $1")
                 .bind(&campaign.id)
                 .fetch_all(&state.db)
                 .await
@@ -572,6 +558,185 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, AppError::ExtendedAuditQuotaReached));
+    }
+
+    #[tokio::test]
+    async fn insert_puis_find_by_id_aller_retour() {
+        let (state, _stub) = state_de_test().await;
+        let opened_at = Utc::now();
+        let inserted = insert(
+            &state.db,
+            "a1",
+            "123456789",
+            "boss@example.test",
+            Locale::Fr,
+            opened_at,
+        )
+        .await
+        .expect("insert campagne");
+
+        let found = find_by_id(&state.db, &inserted.id)
+            .await
+            .expect("lecture campagne")
+            .expect("campagne presente");
+
+        assert_eq!(found.id, inserted.id);
+        assert_eq!(found.assessment_id, "a1");
+        assert_eq!(found.siren, "123456789");
+        assert_eq!(
+            found.commissioner_email.as_deref(),
+            Some("boss@example.test")
+        );
+        assert_eq!(found.state, CampaignState::Open);
+        // La date relue doit coller a la seconde pres (precision timestamptz).
+        assert!((found.opened_at - opened_at).num_seconds().abs() <= 1);
+        assert!(found.closed_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn find_by_id_inconnu_rend_none() {
+        let (state, _stub) = state_de_test().await;
+        let found = find_by_id(&state.db, "inconnu").await.expect("lecture");
+        assert!(found.is_none());
+    }
+
+    #[tokio::test]
+    async fn set_report_token_puis_find_by_report_token() {
+        let (state, _stub) = state_de_test().await;
+        let campaign = insert(
+            &state.db,
+            "a1",
+            "123456789",
+            "boss@example.test",
+            Locale::Fr,
+            Utc::now(),
+        )
+        .await
+        .expect("insert campagne");
+
+        let expires = Utc::now() + Duration::days(3);
+        set_report_token(&state.db, &campaign.id, "tok-partage", expires)
+            .await
+            .expect("pose du token");
+
+        let found = find_by_report_token(&state.db, "tok-partage")
+            .await
+            .expect("lecture par token")
+            .expect("campagne presente");
+        assert_eq!(found.id, campaign.id);
+
+        // Token reserialise en RFC3339, expiration relue a la seconde pres.
+        let (tok, exp) = report_token_of(&state.db, &campaign.id)
+            .await
+            .expect("lecture du token");
+        assert_eq!(tok.as_deref(), Some("tok-partage"));
+        let parsed = DateTime::parse_from_rfc3339(exp.as_deref().expect("expiration presente"))
+            .expect("expiration RFC3339")
+            .with_timezone(&Utc);
+        assert!((parsed - expires).num_seconds().abs() <= 1);
+
+        assert!(find_by_report_token(&state.db, "absent")
+            .await
+            .expect("lecture")
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn list_by_state_filtre_et_ordonne() {
+        let (state, _stub) = state_de_test().await;
+        let base = Utc::now();
+        // Deux campagnes ouvertes, inserees dans le desordre temporel.
+        let recente = insert(
+            &state.db,
+            "a1",
+            "123456789",
+            "r@example.test",
+            Locale::Fr,
+            base + Duration::hours(1),
+        )
+        .await
+        .expect("insert recente");
+        let ancienne = insert(
+            &state.db,
+            "a1",
+            "123456789",
+            "a@example.test",
+            Locale::Fr,
+            base,
+        )
+        .await
+        .expect("insert ancienne");
+
+        let ouvertes = list_by_state(&state.db, CampaignState::Open)
+            .await
+            .expect("liste open");
+        let ids: Vec<_> = ouvertes.iter().map(|c| c.id.clone()).collect();
+        assert_eq!(ids, vec![ancienne.id.clone(), recente.id.clone()]);
+
+        // Aucune campagne close pour l'instant.
+        let closes = list_by_state(&state.db, CampaignState::Closed)
+            .await
+            .expect("liste closed");
+        assert!(closes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn claim_report_atomique_puis_revert() {
+        let (state, _stub) = state_de_test().await;
+        let campaign = insert(
+            &state.db,
+            "a1",
+            "123456789",
+            "boss@example.test",
+            Locale::Fr,
+            Utc::now(),
+        )
+        .await
+        .expect("insert campagne");
+
+        // La campagne doit etre close pour qu'un claim reussisse.
+        sqlx::query("UPDATE campaign SET state = 'closed', closed_at = now() WHERE id = $1")
+            .bind(&campaign.id)
+            .execute(&state.db)
+            .await
+            .expect("passage en closed");
+
+        let now = Utc::now();
+        let expires = now + Duration::days(7);
+        let claimed = claim_report(&state.db, &campaign.id, "tok-rapport", expires, now)
+            .await
+            .expect("claim");
+        assert!(claimed, "le premier claim doit gagner");
+
+        // Etat passe a report_sent et token pose.
+        let after = find_by_id(&state.db, &campaign.id)
+            .await
+            .expect("relecture")
+            .expect("campagne presente");
+        assert_eq!(after.state, CampaignState::ReportSent);
+        assert!(after.report_sent_at.is_some());
+
+        // Un second claim echoue : la campagne n'est plus close (claim atomique).
+        let again = claim_report(&state.db, &campaign.id, "tok-bis", expires, now)
+            .await
+            .expect("second claim");
+        assert!(!again, "un second claim ne doit pas regagner");
+
+        // Revert : retour en closed, token efface.
+        revert_report_claim(&state.db, &campaign.id)
+            .await
+            .expect("revert");
+        let reverted = find_by_id(&state.db, &campaign.id)
+            .await
+            .expect("relecture")
+            .expect("campagne presente");
+        assert_eq!(reverted.state, CampaignState::Closed);
+        assert!(reverted.report_sent_at.is_none());
+        let (tok, exp) = report_token_of(&state.db, &campaign.id)
+            .await
+            .expect("token apres revert");
+        assert!(tok.is_none());
+        assert!(exp.is_none());
     }
 
     #[test]
