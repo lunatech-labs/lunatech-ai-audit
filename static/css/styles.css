@@ -1222,6 +1222,140 @@ input[type="email"]:focus-visible {
 }
 
 /* --------------------------------------------------------------------------
+   5 sexies. Desambiguisation d'entreprise : pages de selection d'entite et
+   d'etablissement. Liste verticale de cartes, chaque carte est un formulaire
+   a bouton submit reel. Largeur de lecture resserree comme les autres pages du
+   parcours, filets fins, beaucoup d'air. Nom d'entreprise en avant, infos
+   secondaires en gris legende. (T-12-13)
+   -------------------------------------------------------------------------- */
+.select-entity,
+.select-establishment {
+  max-width: 46rem; /* meme largeur de lecture que .extended-compose */
+  margin: 0 auto;
+}
+
+/* Rappel de la requete saisie, en mono discret comme une donnee brute. */
+.select-query {
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+  color: var(--muted);
+  margin-bottom: var(--space-lg);
+}
+
+/* Liste verticale de cartes, sans puces. */
+.select-list {
+  list-style: none;
+  margin: 0 0 var(--space-lg);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+}
+
+/* Carte d'option : surface blanche, filet hairline fin, radius, interieur aere.
+   Pas d'ombre lourde. Etat de focus signale au niveau de la carte entiere. */
+.select-card {
+  background: var(--surface);
+  border: var(--rule-faint);
+  border-radius: var(--radius-lg);
+  transition: border-color var(--transition);
+}
+
+/* Retour visuel discret quand le bouton interne a le focus clavier : le filet
+   passe en bordeaux pour situer la carte active sans bruit visuel. */
+.select-card:focus-within {
+  border-color: var(--bordeaux);
+}
+
+/* Le formulaire occupe toute la carte et porte le padding interne. */
+.select-card-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: var(--space-lg);
+}
+
+/* Nom d'entreprise : titre de carte mis en avant en serif editoriale. */
+.select-card-name {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  font-size: 1.5rem;
+  line-height: 1.2;
+  color: var(--ink);
+  margin: 0;
+}
+
+/* Lignes d'info secondaires : SIREN/SIRET, adresse, activite, compteur. */
+.select-card-line {
+  font-size: 0.95rem;
+  /* Info de desambiguisation (SIREN, adresse, activite) : c'est le critere de
+     choix de la bonne entite, donc texte porteur d'information en encre douce
+     (contraste AA plein), pas en gris legende. */
+  color: var(--ink-soft);
+  margin: 0;
+}
+
+/* Badge "Siege" : capitales Space Grotesk interlettrees, filet bordeaux fin,
+   comme les eyebrows. Aligne a gauche au-dessus des infos. */
+.select-card-badge {
+  align-self: flex-start;
+  font-family: var(--font-eyebrow);
+  font-weight: 600;
+  font-size: 0.7rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--bordeaux);
+  border: var(--rule);
+  border-radius: 999px;
+  padding: 0.2rem 0.7rem;
+  margin: 0 0 0.2rem;
+}
+
+/* Bouton d'action de la carte : align en bas a gauche, marge haute pour le
+   detacher des infos. Cible tactile confortable (padding btn-primary >= 40px). */
+.select-card-form .btn-primary {
+  align-self: flex-start;
+  margin-top: var(--space-sm);
+}
+
+/* Invite a affiner la recherche, sous la liste : mention discrete en legende. */
+.select-truncated {
+  font-size: 0.9rem;
+  color: var(--muted);
+  margin-top: var(--space);
+}
+
+/* Mention de degradation de service : encart sobre, voile bordeaux discret,
+   ton neutre (pas une erreur). Filet bordeaux fin comme reperage. */
+.select-degraded {
+  background: var(--bordeaux-soft);
+  border: var(--rule);
+  border-radius: var(--radius);
+  padding: 0.7rem 1rem;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+  margin-bottom: var(--space-lg);
+}
+
+/* Bloc "aucun resultat" : centre, aere, titre puis texte puis lien de retour. */
+.select-empty {
+  text-align: center;
+  padding: var(--space-xl) var(--space);
+}
+
+.select-empty h2 {
+  margin-bottom: var(--space);
+}
+
+.select-empty p {
+  color: var(--ink-soft);
+}
+
+.select-empty p:last-child {
+  margin-top: var(--space-lg);
+}
+
+/* --------------------------------------------------------------------------
    6. Responsive : breakpoint principal autour de 720px
    -------------------------------------------------------------------------- */
 @media (max-width: 720px) {
@@ -1292,5 +1426,17 @@ input[type="email"]:focus-visible {
 
   .invite-links .role {
     justify-self: start;
+  }
+
+  /* Cartes de selection : padding reduit, bouton pleine largeur, pas de
+     debordement. La liste verticale reste deja en une seule colonne. */
+  .select-card-form {
+    padding: var(--space);
+  }
+
+  .select-card-form .btn-primary {
+    align-self: stretch;
+    width: 100%;
+    text-align: center;
   }
 }

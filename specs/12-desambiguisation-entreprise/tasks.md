@@ -148,6 +148,7 @@ Ordre exécutable, dépendances en premier. Chaque tâche est atomique (moins de
 **Dépend de** : T-12-11, T-12-12
 **Critère d'acceptation** : les classes utilisées par `select_entity.html` et `select_establishment.html` ont toutes une règle CSS (aucune classe orpheline) ; navigation clavier (Tab/Entrée) fonctionnelle avec focus visible ; aucun em dash.
 **Effort estimé** : ~40 min
+- [x] Réalisée
 
 ---
 
