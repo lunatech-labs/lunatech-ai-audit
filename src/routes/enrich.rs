@@ -405,7 +405,7 @@ mod tests {
     use axum::Router;
     use std::sync::Arc;
     use tower::ServiceExt;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     /// Monte un `AppState` de test (SQLite memoire migree, provider email stub)
@@ -1125,5 +1125,390 @@ mod tests {
 
         let res = post_form(&router, "/audit", "siren_or_name=").await;
         assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    // -----------------------------------------------------------------------
+    // Parcours de bout en bout enchaines (T-12-14).
+    //
+    // On suit les redirections 303 d'un bout a l'autre : on lit l'entete
+    // Location de chaque reponse et on rejoue une requete (GET ou POST selon le
+    // contrat PRG) sur ce chemin via le MEME router. L'assertion forte est
+    // l'ETAT FINAL (nombre d'audits crees, contenu du blob enrichment), pas le
+    // detail d'implementation. Le mock /search sert une reponse unique calibree
+    // pour satisfaire toutes les requetes d'un meme parcours (par nom, puis par
+    // SIREN, puis par SIRET).
+    // -----------------------------------------------------------------------
+
+    /// Lit l'entete Location d'une reponse 303 (panique si absente : un parcours
+    /// de redirection cassé doit faire echouer le test).
+    fn location(res: &Response) -> String {
+        res.headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .expect("entete Location attendu sur une 303")
+            .to_string()
+    }
+
+    /// Lit le blob enrichment de l'unique audit cree pour ce SIREN.
+    async fn enrichment_blob(state: &AppState, siren: &str) -> String {
+        sqlx::query_scalar("SELECT enrichment FROM assessment WHERE siren = ?")
+            .bind(siren)
+            .fetch_one(&state.db)
+            .await
+            .expect("lecture du blob enrichment")
+    }
+
+    /// Reponse riche unique : entite multi-etablissements (open > 1) avec siege
+    /// porteur d'un SIRET et deux etablissements secondaires actifs. Couvre tout
+    /// le parcours nom -> entite -> etablissement : recherche par nom (plusieurs
+    /// entites homonymes pour declencher la page de selection), resolution par
+    /// SIREN (premier resultat), liste des etablissements (selection par siren),
+    /// et resolution par SIRET (matching_etablissements porte le SIRET choisi).
+    fn poste_multi_etablissements() -> serde_json::Value {
+        serde_json::json!({
+            "total_results": 2,
+            "results": [
+                {
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "activite_principale": "53.10Z",
+                    "etat_administratif": "A",
+                    "nombre_etablissements_ouverts": 3,
+                    "siege": {
+                        "siret": "35600000000048",
+                        "adresse": "9 RUE DU COLONEL PIERRE AVIA 75015 PARIS",
+                        "code_postal": "75015",
+                        "libelle_commune": "PARIS",
+                        "est_siege": true,
+                        "etat_administratif": "A"
+                    },
+                    "matching_etablissements": [
+                        {
+                            "siret": "35600000024221",
+                            "adresse": "12 RUE DU PORT 72300 SABLE-SUR-SARTHE",
+                            "code_postal": "72300",
+                            "libelle_commune": "SABLE-SUR-SARTHE",
+                            "est_siege": false,
+                            "etat_administratif": "A"
+                        },
+                        {
+                            "siret": "35600000024230",
+                            "adresse": "3 PLACE DE LA GARE 72120 SAINT-CALAIS",
+                            "code_postal": "72120",
+                            "libelle_commune": "SAINT-CALAIS",
+                            "est_siege": false,
+                            "etat_administratif": "A"
+                        }
+                    ]
+                },
+                {
+                    "siren": "999999999",
+                    "nom_complet": "LA POSTE MOBILE",
+                    "activite_principale": "61.20Z",
+                    "etat_administratif": "A",
+                    "nombre_etablissements_ouverts": 1,
+                    "siege": { "siret": "99999999900011", "adresse": "AILLEURS", "est_siege": true }
+                }
+            ]
+        })
+    }
+
+    /// Reponse a UNE seule entite (356000000), telle que la vraie API la renvoie
+    /// pour une recherche par identifiant (q=siren) ou par nom_complet exact
+    /// (q=LA POSTE) ou par SIRET. Sert a calibrer les requetes du parcours multi
+    /// par `query_param` plutot que de servir la liste a toutes les queries, ce
+    /// qui ferait reposer le test sur l'ordre des resultats.
+    fn poste_356_only() -> serde_json::Value {
+        let multi = poste_multi_etablissements();
+        serde_json::json!({
+            "total_results": 1,
+            "results": [multi["results"][0].clone()]
+        })
+    }
+
+    #[tokio::test]
+    async fn e2e_nom_ambigu_vers_entite_multi_etablissements_jusqu_a_l_audit() {
+        // Parcours complet AC 4, 5, 9, 10 : nom ambigu -> page de selection
+        // d'entite -> choix d'une entite multi-etablissements -> page de
+        // selection d'etablissement -> choix d'un SIRET -> audit cree sur le bon
+        // SIREN avec le SIRET retenu comme contexte.
+        let server = MockServer::start().await;
+        // Mocks calibres par query_param (comme le ferait la vraie API) pour ne
+        // pas dependre de l'ordre des resultats : la recherche par nom renvoie la
+        // liste des homonymes, tandis que la resolution par SIREN, par nom_complet
+        // (search_establishments) et par SIRET ne renvoient que l'entite visee.
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .and(query_param("q", "La Poste"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(poste_multi_etablissements()))
+            .mount(&server)
+            .await;
+        for q in ["356000000", "LA POSTE", "35600000024221"] {
+            Mock::given(method("GET"))
+                .and(path("/search"))
+                .and(query_param("q", q))
+                .respond_with(ResponseTemplate::new(200).set_body_json(poste_356_only()))
+                .mount(&server)
+                .await;
+        }
+        let (state, router) = monter(&server).await;
+
+        // 1. POST /audit avec un nom ambigu (2 entites) -> 303 vers select-entity.
+        let res = post_form(&router, "/audit", "siren_or_name=La+Poste").await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let loc = location(&res);
+        assert!(
+            loc.starts_with("/audit/select-entity?q="),
+            "Location inattendu : {loc}"
+        );
+        // Aucun audit cree a ce stade (PRG, AC 7).
+        assert_eq!(count_assessments(&state, "356000000").await, 0);
+
+        // 2. GET le Location -> 200 listant les entites homonymes.
+        let res = get(&router, &loc).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let html = corps_str(res).await;
+        assert!(html.contains("LA POSTE"));
+        assert!(html.contains("356000000"));
+
+        // 3. POST /audit/select-entity avec le SIREN d'une entite multi (open=3)
+        //    -> 303 vers select-establishment, toujours aucun audit.
+        let res = post_form(
+            &router,
+            "/audit/select-entity",
+            "siren=356000000&open_establishments=3",
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let loc = location(&res);
+        assert_eq!(loc, "/audit/select-establishment?siren=356000000");
+        assert_eq!(count_assessments(&state, "356000000").await, 0);
+
+        // 4. GET le Location -> 200 listant le siege + les etablissements actifs.
+        let res = get(&router, &loc).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let html = corps_str(res).await;
+        assert!(html.contains("35600000000048")); // siege
+        assert!(html.contains("35600000024221")); // etablissement secondaire
+        assert!(html.contains("35600000024230"));
+
+        // 5. POST /audit/select-establishment avec un SIRET secondaire
+        //    -> 303 vers le questionnaire, UN audit cree.
+        let res = post_form(
+            &router,
+            "/audit/select-establishment",
+            "siret=35600000024221",
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let loc = location(&res);
+        assert!(loc.starts_with("/audit/"));
+        assert!(loc.ends_with("/step/1"));
+
+        // Etat final : exactement un audit sur le bon SIREN, aucun sur l'homonyme.
+        assert_eq!(count_assessments(&state, "356000000").await, 1);
+        assert_eq!(count_assessments(&state, "999999999").await, 0);
+        // Le blob enrichment porte le SIRET de contexte choisi (context_siret).
+        let blob = enrichment_blob(&state, "356000000").await;
+        assert!(blob.contains("\"context_siret\":\"35600000024221\""));
+    }
+
+    #[tokio::test]
+    async fn e2e_nom_vers_entite_mono_etablissement_jusqu_a_l_audit() {
+        // Parcours AC 6 partiel : nom -> page de selection (2 entites) -> choix
+        // d'une entite MONO-etablissement (open=1) -> enchainement direct vers le
+        // questionnaire, sans page de selection d'etablissement, audit cree.
+        //
+        // On monte deux Mock distincts par query_param("q", ...) car le parcours
+        // emet deux requetes differentes : la recherche par nom (liste des
+        // entites homonymes) puis la resolution par SIREN de l'entite choisie
+        // (resolve_one prend le PREMIER resultat, qui doit donc etre l'entite
+        // 999999999 quand on requete q=999999999, comme le ferait la vraie API).
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .and(query_param("q", "La Poste"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(poste_multi_etablissements()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .and(query_param("q", "999999999"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "999999999",
+                    "nom_complet": "LA POSTE MOBILE",
+                    "activite_principale": "61.20Z",
+                    "etat_administratif": "A",
+                    "nombre_etablissements_ouverts": 1,
+                    "siege": { "siret": "99999999900011", "adresse": "AILLEURS 75001 PARIS", "est_siege": true }
+                }]
+            })))
+            .mount(&server)
+            .await;
+        let (state, router) = monter(&server).await;
+
+        let res = post_form(&router, "/audit", "siren_or_name=La+Poste").await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let loc = location(&res);
+        assert!(loc.starts_with("/audit/select-entity?q="));
+
+        let res = get(&router, &loc).await;
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // Choix de l'entite mono-etablissement (open=1) : enchainement direct.
+        let res = post_form(
+            &router,
+            "/audit/select-entity",
+            "siren=999999999&open_establishments=1",
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let loc = location(&res);
+        assert!(loc.starts_with("/audit/"));
+        assert!(loc.ends_with("/step/1"));
+
+        // Audit cree sur l'entite mono, aucun sur l'autre.
+        assert_eq!(count_assessments(&state, "999999999").await, 1);
+        assert_eq!(count_assessments(&state, "356000000").await, 0);
+    }
+
+    #[tokio::test]
+    async fn e2e_siren_direct_mono_cree_l_audit_sans_page_de_selection() {
+        // Non-regression du chemin historique (AC 1, 13) : un SIREN a 9 chiffres
+        // sur une entite mono-etablissement cree l'audit directement, sans
+        // jamais passer par une page de selection.
+        let server = MockServer::start().await;
+        mount_search(&server, entite_mono("552100554")).await;
+        let (state, router) = monter(&server).await;
+
+        let res = post_form(&router, "/audit", "siren_or_name=552100554").await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let loc = location(&res);
+        // Pas de detour par select-entity ou select-establishment.
+        assert!(!loc.contains("select-entity"));
+        assert!(!loc.contains("select-establishment"));
+        assert!(loc.starts_with("/audit/"));
+        assert!(loc.ends_with("/step/1"));
+
+        assert_eq!(count_assessments(&state, "552100554").await, 1);
+    }
+
+    #[tokio::test]
+    async fn e2e_siret_direct_cree_l_audit_avec_contexte_siret() {
+        // Parcours AC 2 : un SIRET a 14 chiffres cree l'audit directement, sans
+        // page de selection, et l'etablissement saisi devient le contexte
+        // (context_siret = le SIRET, adresse = celle de l'etablissement).
+        let server = MockServer::start().await;
+        mount_search(&server, poste_multi_etablissements()).await;
+        let (state, router) = monter(&server).await;
+
+        let res = post_form(&router, "/audit", "siren_or_name=35600000024221").await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let loc = location(&res);
+        assert!(!loc.contains("select-entity"));
+        assert!(!loc.contains("select-establishment"));
+        assert!(loc.starts_with("/audit/"));
+        assert!(loc.ends_with("/step/1"));
+
+        // L'audit porte sur l'entite (SIREN) et fixe le SIRET et l'adresse de
+        // l'etablissement comme contexte.
+        assert_eq!(count_assessments(&state, "356000000").await, 1);
+        let blob = enrichment_blob(&state, "356000000").await;
+        assert!(blob.contains("\"context_siret\":\"35600000024221\""));
+        assert!(blob.contains("SABLE-SUR-SARTHE"));
+        // Le SIRET vise est un etablissement secondaire (siege = ...00048), donc
+        // le contexte n'est pas le siege.
+        assert!(blob.contains("\"context_is_siege\":false"));
+    }
+
+    #[tokio::test]
+    async fn e2e_nom_inconnu_aucun_audit_a_aucune_etape() {
+        // Parcours AC 7 : nom a 0 resultat -> 303 vers select-entity -> GET rend
+        // 200 avec le message d'absence de resultat -> aucun audit a aucune etape.
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({ "results": [], "total_results": 0 }),
+        )
+        .await;
+        let (state, router) = monter(&server).await;
+
+        let avant: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment")
+            .fetch_one(&state.db)
+            .await
+            .expect("comptage global avant");
+
+        let res = post_form(&router, "/audit", "siren_or_name=Entreprise+Inexistante").await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let loc = location(&res);
+        assert!(loc.starts_with("/audit/select-entity?q="));
+
+        let res = get(&router, &loc).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let html = corps_str(res).await;
+        assert!(html.contains("Aucune entreprise trouvée"));
+
+        // Aucun audit cree a aucune etape : le compte global est inchange.
+        let apres: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment")
+            .fetch_one(&state.db)
+            .await
+            .expect("comptage global apres");
+        assert_eq!(avant, apres);
+    }
+
+    #[tokio::test]
+    async fn e2e_api_indisponible_port_mort_renvoie_503_sans_creer_d_audit() {
+        // Parcours AC 12 : la base Recherche d'Entreprises pointe un port mort,
+        // l'envoi reseau echoue. POST /audit renvoie 503 (CompanyLookupUnavailable)
+        // et aucun audit n'est cree.
+        let server = MockServer::start().await;
+        let (mut state, _router) = monter(&server).await;
+        // On force la base sur un port mort APRES le montage (le router clone
+        // l'etat, on reconstruit donc l'etat et le router avec la base morte).
+        state.config.recherche_entreprises_base = "http://127.0.0.1:1".to_string();
+        let router = crate::routes::router(state.clone());
+
+        let avant: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment")
+            .fetch_one(&state.db)
+            .await
+            .expect("comptage global avant");
+
+        let res = post_form(&router, "/audit", "siren_or_name=552100554").await;
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let apres: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment")
+            .fetch_one(&state.db)
+            .await
+            .expect("comptage global apres");
+        assert_eq!(avant, apres);
+    }
+
+    #[tokio::test]
+    async fn e2e_api_503_du_mock_renvoie_503_sans_creer_d_audit() {
+        // Parcours AC 12, variante : la source repond 503. POST /audit propage un
+        // 503 CompanyLookupUnavailable et ne cree aucun audit.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/search"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let (state, router) = monter(&server).await;
+
+        let avant: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment")
+            .fetch_one(&state.db)
+            .await
+            .expect("comptage global avant");
+
+        let res = post_form(&router, "/audit", "siren_or_name=La+Poste").await;
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let apres: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment")
+            .fetch_one(&state.db)
+            .await
+            .expect("comptage global apres");
+        assert_eq!(avant, apres);
     }
 }

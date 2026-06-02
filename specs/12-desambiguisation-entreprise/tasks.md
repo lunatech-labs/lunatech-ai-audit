@@ -159,6 +159,7 @@ Ordre exécutable, dépendances en premier. Chaque tâche est atomique (moins de
 **Dépend de** : T-12-11, T-12-12
 **Critère d'acceptation** : `cargo test` vert sur toute la suite, scénarios ci-dessus couverts ; non-régression du chemin SIREN confirmée.
 **Effort estimé** : ~50 min
+- [x] Réalisée
 
 ---
 
