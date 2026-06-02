@@ -194,6 +194,7 @@ qu'une fois les helpers de montage portes (T-13-05). On s'appuie donc sur les TE
 **Dépend de** : T-13-06 à T-13-15
 **Critère d'acceptation** : suite complète verte sous Postgres, clippy propre, aucune trace SQLite résiduelle, README à jour sans em dash.
 **Effort estimé** : ~40 min
+- [x] Réalisée (suite 654 passed / 0 failed / 1 ignored ; clippy 0 nouveau lint vs baseline, -3 au total ; sqlx-sqlite/libsqlite3-sys deps optionnelles hors graphe de build ; README/CLAUDE/GUIDE a jour)
 
 ---
 
