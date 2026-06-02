@@ -172,6 +172,7 @@ qu'une fois les helpers de montage portes (T-13-05). On s'appuie donc sur les TE
 **Dépend de** : T-13-02, T-13-06
 **Critère d'acceptation** : `cargo run --bin seed_demo` (sur le PG docker-compose) insère/maj la démo ; relancé, reste idempotent ; `/audit/demo/result` fonctionne ensuite. Aucune donnée de démo sans cet appel (AC #10).
 **Effort estimé** : ~40 min
+- [x] Réalisée
 
 ---
 
