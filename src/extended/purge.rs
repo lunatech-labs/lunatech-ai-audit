@@ -34,18 +34,19 @@ const RETENTION_DAYS: i64 = 30;
 /// meme predicat de selection (`state = 'report_sent'` et `report_sent_at` hors
 /// fenetre) borne les deux UPDATE.
 pub async fn purge_expired(state: &AppState, now: DateTime<Utc>) -> AppResult<u64> {
-    let cutoff = (now - Duration::days(RETENTION_DAYS)).to_rfc3339();
+    let cutoff = now - Duration::days(RETENTION_DAYS);
     let mut tx = state.db.begin().await?;
 
-    // Sous-requete des campagnes dues, partagee par les deux UPDATE.
+    // Sous-requete des campagnes dues, partagee par les deux UPDATE. Le `$1`
+    // de la sous-requete est numerote relativement a la requete qui l'englobe.
     let due_subquery = "SELECT id FROM campaign \
-                        WHERE state = 'report_sent' AND report_sent_at < ?";
+                        WHERE state = 'report_sent' AND report_sent_at < $1";
 
     sqlx::query(&format!(
         "UPDATE invitation SET token = NULL, invitee_email = NULL \
          WHERE campaign_id IN ({due_subquery})"
     ))
-    .bind(&cutoff)
+    .bind(cutoff)
     .execute(&mut *tx)
     .await?;
 
@@ -55,11 +56,11 @@ pub async fn purge_expired(state: &AppState, now: DateTime<Utc>) -> AppResult<u6
     let purged = sqlx::query(
         "UPDATE campaign \
          SET commissioner_email = NULL, report_token = NULL, report_token_expires_at = NULL, \
-             state = 'purged', purged_at = ? \
-         WHERE state = 'report_sent' AND report_sent_at < ?",
+             state = 'purged', purged_at = $1 \
+         WHERE state = 'report_sent' AND report_sent_at < $2",
     )
-    .bind(now.to_rfc3339())
-    .bind(&cutoff)
+    .bind(now)
+    .bind(cutoff)
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -121,8 +122,8 @@ mod tests {
         .await
         .unwrap();
 
-        sqlx::query("UPDATE campaign SET state = 'report_sent', report_sent_at = ? WHERE id = ?")
-            .bind(report_sent_at.to_rfc3339())
+        sqlx::query("UPDATE campaign SET state = 'report_sent', report_sent_at = $1 WHERE id = $2")
+            .bind(report_sent_at)
             .bind(&c.id)
             .execute(db)
             .await
@@ -150,7 +151,7 @@ mod tests {
         assert!(c.purged_at.is_some());
 
         let (token, email): (Option<String>, Option<String>) =
-            sqlx::query_as("SELECT token, invitee_email FROM invitation WHERE campaign_id = ?")
+            sqlx::query_as("SELECT token, invitee_email FROM invitation WHERE campaign_id = $1")
                 .bind(&cid)
                 .fetch_one(&state.db)
                 .await
