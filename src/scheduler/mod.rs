@@ -289,17 +289,7 @@ mod tests {
     /// un audit solo seed, et un `StubProvider` clone pour inspecter les envois.
     async fn state_de_test() -> (AppState, StubProvider) {
         let db = crate::test_support::isolated_pool().await;
-        sqlx::query(
-            "INSERT INTO assessment \
-                 (id, siren, company_name, naf_code, size_bucket, answers, enrichment, \
-                  completed_at, created_at) \
-             VALUES ('a1', '123456789', 'Acme', '62.01Z', 'PE', ?, '{}', \
-                  '2026-05-01T10:00:00+00:00', datetime('now'))",
-        )
-        .bind(answers_complet())
-        .execute(&db)
-        .await
-        .expect("seed assessment");
+        seed_assessment(&db).await;
 
         let stub = StubProvider::new();
         let state = AppState {
@@ -310,6 +300,26 @@ mod tests {
             email: Arc::new(stub.clone()),
         };
         (state, stub)
+    }
+
+    /// Seede l'assessment de reference `a1` utilise par les campagnes de test.
+    async fn seed_assessment(db: &crate::Db) {
+        sqlx::query(
+            "INSERT INTO assessment \
+                 (id, siren, company_name, naf_code, size_bucket, answers, enrichment, \
+                  completed_at, created_at) \
+             VALUES ('a1', '123456789', 'Acme', '62.01Z', 'PE', $1, '{}', \
+                  $2, now())",
+        )
+        .bind(answers_complet())
+        .bind(
+            chrono::DateTime::parse_from_rfc3339("2026-05-01T10:00:00+00:00")
+                .unwrap()
+                .with_timezone(&Utc),
+        )
+        .execute(db)
+        .await
+        .expect("seed assessment");
     }
 
     /// Jeu de reponses solo complet (memes cles que les tests de report.rs).
@@ -446,8 +456,8 @@ mod tests {
         )
         .await
         .unwrap();
-        sqlx::query("UPDATE campaign SET state = 'report_sent', report_sent_at = ? WHERE id = ?")
-            .bind((now - Duration::days(31)).to_rfc3339())
+        sqlx::query("UPDATE campaign SET state = 'report_sent', report_sent_at = $1 WHERE id = $2")
+            .bind(now - Duration::days(31))
             .bind(&c.id)
             .execute(&state.db)
             .await
@@ -470,17 +480,7 @@ mod tests {
     #[serial_test::serial(typst)]
     async fn tick_envoi_echoue_laisse_la_campagne_close() {
         let db = crate::test_support::isolated_pool().await;
-        sqlx::query(
-            "INSERT INTO assessment \
-                 (id, siren, company_name, naf_code, size_bucket, answers, enrichment, \
-                  completed_at, created_at) \
-             VALUES ('a1', '123456789', 'Acme', '62.01Z', 'PE', ?, '{}', \
-                  '2026-05-01T10:00:00+00:00', datetime('now'))",
-        )
-        .bind(answers_complet())
-        .execute(&db)
-        .await
-        .unwrap();
+        seed_assessment(&db).await;
 
         let state = AppState {
             config: AppConfig::for_tests(),
