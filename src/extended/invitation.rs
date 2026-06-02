@@ -6,7 +6,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
@@ -72,7 +72,7 @@ pub struct Invitation {
 /// Le token est un UUID v4, non devinable (conforme AC #3). L'identifiant de
 /// l'invitation est lui aussi un UUID v4 distinct.
 pub async fn insert(
-    db: &SqlitePool,
+    db: &PgPool,
     campaign_id: &str,
     expected_role: Role,
     invitee_email: Option<&str>,
@@ -89,7 +89,7 @@ pub async fn insert(
 /// composer le lien d'invitation avant insertion. L'identifiant de l'invitation
 /// reste un UUID v4 distinct.
 pub async fn insert_with_token(
-    db: &SqlitePool,
+    db: &PgPool,
     campaign_id: &str,
     token: &str,
     expected_role: Role,
@@ -120,7 +120,7 @@ pub async fn insert_with_token(
 }
 
 /// Lit une invitation par son token. `Ok(None)` si le token est inconnu.
-pub async fn find_by_token(db: &SqlitePool, token: &str) -> AppResult<Option<Invitation>> {
+pub async fn find_by_token(db: &PgPool, token: &str) -> AppResult<Option<Invitation>> {
     let row: Option<(
         String,
         String,
@@ -155,7 +155,7 @@ pub async fn find_by_token(db: &SqlitePool, token: &str) -> AppResult<Option<Inv
 /// suivi). Les invitations purgees (token a `None` apres J+30) sont incluses
 /// telles quelles : c'est a l'appelant de filtrer celles qui n'ont plus de lien
 /// vivant.
-pub async fn list_by_campaign(db: &SqlitePool, campaign_id: &str) -> AppResult<Vec<Invitation>> {
+pub async fn list_by_campaign(db: &PgPool, campaign_id: &str) -> AppResult<Vec<Invitation>> {
     let rows: Vec<(
         String,
         String,
@@ -189,7 +189,7 @@ pub async fn list_by_campaign(db: &SqlitePool, campaign_id: &str) -> AppResult<V
 ///
 /// Idempotent au sens ou un second appel reecrit simplement `responded_at`.
 /// La verification du flag (deja repondu) reste a l'appelant.
-pub async fn mark_responded(db: &SqlitePool, id: &str, now: DateTime<Utc>) -> AppResult<()> {
+pub async fn mark_responded(db: &PgPool, id: &str, now: DateTime<Utc>) -> AppResult<()> {
     sqlx::query("UPDATE invitation SET responded_at = ? WHERE id = ?")
         .bind(now.to_rfc3339())
         .bind(id)

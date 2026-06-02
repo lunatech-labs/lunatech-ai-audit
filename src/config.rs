@@ -11,6 +11,9 @@ pub struct AppConfig {
     /// Adresse d'ecoute du serveur (hote et port), ex 0.0.0.0:3000.
     pub binding_address: SocketAddr,
     pub database_url: String,
+    /// Taille maximale du pool de connexions PostgreSQL (env
+    /// `DATABASE_MAX_CONNECTIONS`, defaut 5).
+    pub database_max_connections: u32,
 
     // APIs publiques
     pub insee_api_base: String,
@@ -79,6 +82,7 @@ impl fmt::Debug for AppConfig {
         f.debug_struct("AppConfig")
             .field("binding_address", &self.binding_address)
             .field("database_url", &self.database_url)
+            .field("database_max_connections", &self.database_max_connections)
             .field("insee_api_base", &self.insee_api_base)
             .field("insee_api_key", &mask(&self.insee_api_key))
             .field(
@@ -132,7 +136,10 @@ impl AppConfig {
     pub fn from_env() -> Result<Self> {
         let config = Self {
             binding_address: resolve_binding_address()?,
-            database_url: env_or("DATABASE_URL", "sqlite://data/local/audit.db"),
+            database_url: env_or("DATABASE_URL", "postgres://audit:audit@localhost:5432/audit"),
+            database_max_connections: env_or("DATABASE_MAX_CONNECTIONS", "5").parse().context(
+                "DATABASE_MAX_CONNECTIONS invalide, un entier positif est attendu, par exemple 5",
+            )?,
 
             insee_api_base: env_or("INSEE_API_BASE", "https://api.insee.fr/api-sirene/3.11"),
             insee_api_key: std::env::var("INSEE_API_KEY")
@@ -278,7 +285,8 @@ impl AppConfig {
     pub fn for_tests() -> AppConfig {
         AppConfig {
             binding_address: "0.0.0.0:3000".parse().expect("adresse de test valide"),
-            database_url: "sqlite::memory:".into(),
+            database_url: "postgres://audit:audit@localhost:5432/audit".into(),
+            database_max_connections: 5,
             insee_api_base: String::new(),
             insee_api_key: None,
             recherche_entreprises_base: String::new(),
@@ -338,7 +346,9 @@ fn binding_address_from(port: Option<&str>, app_binding: &str) -> Result<SocketA
         None => app_binding.to_string(),
     };
     raw.parse().with_context(|| {
-        format!("adresse d'ecoute invalide ({raw}), format attendu hote:port, par exemple 0.0.0.0:3000")
+        format!(
+            "adresse d'ecoute invalide ({raw}), format attendu hote:port, par exemple 0.0.0.0:3000"
+        )
     })
 }
 
@@ -410,7 +420,10 @@ mod tests {
         let err = binding_address_from(Some("abc"), "0.0.0.0:3000")
             .expect_err("un port non numerique doit echouer");
         let msg = err.to_string();
-        assert!(msg.contains("adresse d'ecoute invalide"), "message clair : {msg}");
+        assert!(
+            msg.contains("adresse d'ecoute invalide"),
+            "message clair : {msg}"
+        );
         assert!(!msg.contains('\u{2014}'), "pas d'em dash");
     }
 

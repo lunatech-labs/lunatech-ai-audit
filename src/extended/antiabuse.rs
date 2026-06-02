@@ -10,7 +10,7 @@
 //! `specs/02-multi-respondent/plan.md`, section "Anti-abus".
 
 use chrono::{DateTime, Duration, Utc};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 use crate::error::{AppError, AppResult};
 
@@ -23,11 +23,7 @@ const QUOTA_WINDOW_DAYS: i64 = 182;
 /// 6 derniers mois. La requete joint `campaign` a `assessment` sur le SIREN
 /// pour ne compter que les campagnes effectivement rattachees a un audit
 /// existant de cette entreprise.
-pub async fn can_create_extended(
-    db: &SqlitePool,
-    siren: &str,
-    now: DateTime<Utc>,
-) -> AppResult<bool> {
+pub async fn can_create_extended(db: &PgPool, siren: &str, now: DateTime<Utc>) -> AppResult<bool> {
     let cutoff = (now - Duration::days(QUOTA_WINDOW_DAYS)).to_rfc3339();
 
     let (count,): (i64,) = sqlx::query_as(
@@ -47,7 +43,7 @@ pub async fn can_create_extended(
 ///
 /// Helper d'orchestration : `create_from_assessment` (T-02-08) l'appelle avant
 /// toute insertion.
-pub async fn check_quota(db: &SqlitePool, siren: &str, now: DateTime<Utc>) -> AppResult<()> {
+pub async fn check_quota(db: &PgPool, siren: &str, now: DateTime<Utc>) -> AppResult<()> {
     if can_create_extended(db, siren, now).await? {
         Ok(())
     } else {

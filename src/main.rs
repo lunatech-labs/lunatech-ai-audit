@@ -37,13 +37,19 @@ mod routes;
 mod scheduler;
 mod scoring;
 
+use std::time::Duration;
+
 use config::AppConfig;
 use enrichment::france_travail::SharedTokenCache;
+
+/// Alias du pool de base de donnees du projet. Le SGBD est PostgreSQL (spec 13) ;
+/// passer par cet alias evite de propager `PgPool` dans toutes les signatures.
+pub type Db = sqlx::PgPool;
 
 #[derive(Clone)]
 pub struct AppState {
     pub config: AppConfig,
-    pub db: sqlx::SqlitePool,
+    pub db: Db,
     pub http: reqwest::Client,
     /// Cache partage du jeton OAuth France Travail, mutualise entre requetes.
     pub token_cache: SharedTokenCache,
@@ -57,7 +63,7 @@ async fn main() -> Result<()> {
     init_tracing();
 
     let config = AppConfig::from_env()?;
-    let db = init_db(&config.database_url).await?;
+    let db = init_db(&config.database_url, config.database_max_connections).await?;
     let http = reqwest::Client::builder()
         .user_agent("lunatech-ai-audit/0.1")
         .timeout(std::time::Duration::from_secs(5))
@@ -101,25 +107,53 @@ fn init_tracing() {
         .init();
 }
 
-async fn init_db(url: &str) -> Result<sqlx::SqlitePool> {
-    // Crée le fichier s'il n'existe pas (mode SQLite local).
-    if let Some(path) = url.strip_prefix("sqlite://") {
-        if let Some(parent) = std::path::Path::new(path).parent() {
-            std::fs::create_dir_all(parent).ok();
-        }
-        // Touch.
-        std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .open(path)
-            .ok();
-    }
-
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(5)
-        .connect(url)
-        .await?;
-
+/// Ouvre le pool PostgreSQL puis applique les migrations.
+///
+/// La connexion est retentee (cold start d'un Postgres docker-compose ou d'un
+/// addon qui n'est pas encore pret) : voir `connect_with_retries`. En cas d'echec
+/// definitif on propage une erreur contextualisee, jamais de panic.
+async fn init_db(url: &str, max_connections: u32) -> Result<Db> {
+    let pool = connect_with_retries(url, max_connections).await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
     Ok(pool)
+}
+
+/// Nombre de tentatives de connexion avant abandon.
+const DB_CONNECT_ATTEMPTS: u32 = 10;
+
+/// Delai entre deux tentatives de connexion.
+const DB_CONNECT_RETRY_DELAY: Duration = Duration::from_secs(1);
+
+/// Etablit le pool PostgreSQL avec quelques tentatives espacees d'une seconde.
+///
+/// Au demarrage via docker-compose ou avec un addon managé, le serveur peut
+/// n'etre pas encore pret a accepter des connexions. On retente donc plusieurs
+/// fois en loggant chaque echec, puis on renvoie une erreur claire si toutes les
+/// tentatives echouent.
+async fn connect_with_retries(url: &str, max_connections: u32) -> Result<Db> {
+    let options = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(max_connections)
+        .acquire_timeout(Duration::from_secs(5));
+
+    let mut derniere_erreur = None;
+    for tentative in 1..=DB_CONNECT_ATTEMPTS {
+        match options.clone().connect(url).await {
+            Ok(pool) => return Ok(pool),
+            Err(err) => {
+                tracing::warn!(
+                    "connexion a PostgreSQL impossible (tentative {tentative}/{DB_CONNECT_ATTEMPTS}) : {err}"
+                );
+                derniere_erreur = Some(err);
+                if tentative < DB_CONNECT_ATTEMPTS {
+                    tokio::time::sleep(DB_CONNECT_RETRY_DELAY).await;
+                }
+            }
+        }
+    }
+
+    Err(anyhow::Error::from(derniere_erreur.expect("au moins une tentative a echoue")).context(
+        format!(
+            "connexion a PostgreSQL impossible apres {DB_CONNECT_ATTEMPTS} tentatives, verifier que la base est demarree et que DATABASE_URL est correcte"
+        ),
+    ))
 }

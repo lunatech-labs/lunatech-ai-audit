@@ -84,7 +84,7 @@ impl Assessment {
 
     /// Charge un audit par son identifiant. Renvoie une erreur si l'audit est
     /// absent (`fetch_one`).
-    pub async fn load(db: &sqlx::SqlitePool, id: &str) -> AppResult<Self> {
+    pub async fn load(db: &crate::Db, id: &str) -> AppResult<Self> {
         let sql = format!("SELECT {SELECT_COLUMNS} FROM assessment WHERE id = ?");
         let row: AssessmentRow = sqlx::query_as(&sql).bind(id).fetch_one(db).await?;
         Ok(Self::from_row(row))
@@ -96,7 +96,7 @@ impl Assessment {
     /// distinguer ce cas d'un token expire : la route appelante (T-03-25)
     /// applique ensuite les controles d'expiration et de completude. Reutilise
     /// le meme mapping de colonnes que [`Assessment::load`].
-    pub async fn load_by_token(db: &sqlx::SqlitePool, token: &str) -> AppResult<Option<Self>> {
+    pub async fn load_by_token(db: &crate::Db, token: &str) -> AppResult<Option<Self>> {
         let sql = format!("SELECT {SELECT_COLUMNS} FROM assessment WHERE report_token = ?");
         let row: Option<AssessmentRow> =
             sqlx::query_as(&sql).bind(token).fetch_optional(db).await?;

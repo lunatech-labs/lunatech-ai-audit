@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
@@ -32,7 +32,7 @@ pub struct ExtendedResponse {
 /// L'identifiant est un UUID v4. `submitted_at` est injecte pour rester
 /// testable. Les `answers` sont serialisees en TEXT JSON.
 pub async fn insert(
-    db: &SqlitePool,
+    db: &PgPool,
     campaign_id: &str,
     role: Role,
     answers: &serde_json::Value,
@@ -68,10 +68,7 @@ pub async fn insert(
 }
 
 /// Lit toutes les reponses d'une campagne.
-pub async fn list_by_campaign(
-    db: &SqlitePool,
-    campaign_id: &str,
-) -> AppResult<Vec<ExtendedResponse>> {
+pub async fn list_by_campaign(db: &PgPool, campaign_id: &str) -> AppResult<Vec<ExtendedResponse>> {
     let rows: Vec<(String, String, String, String, Option<String>, String)> = sqlx::query_as(
         "SELECT id, campaign_id, role, answers, free_text, submitted_at \
          FROM extended_response WHERE campaign_id = ? ORDER BY submitted_at",
@@ -102,7 +99,7 @@ pub async fn list_by_campaign(
 ///
 /// Renvoie une entree par role present (un role sans reponse est absent de la
 /// map). Sert au compteur de suivi et au critere de cloture.
-pub async fn count_by_role(db: &SqlitePool, campaign_id: &str) -> AppResult<HashMap<Role, u32>> {
+pub async fn count_by_role(db: &PgPool, campaign_id: &str) -> AppResult<HashMap<Role, u32>> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "SELECT role, COUNT(*) FROM extended_response \
          WHERE campaign_id = ? GROUP BY role",

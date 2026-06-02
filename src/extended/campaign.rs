@@ -6,7 +6,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 use crate::email::{templates, OutgoingEmail};
 use crate::error::{AppError, AppResult};
@@ -83,7 +83,7 @@ pub struct Campaign {
 /// Acces pur : aucune verification d'anti-abus ici (T-02-08). L'identifiant
 /// est un UUID v4. `opened_at` est injecte pour rester testable.
 pub async fn insert(
-    db: &SqlitePool,
+    db: &PgPool,
     assessment_id: &str,
     siren: &str,
     commissioner_email: &str,
@@ -121,7 +121,7 @@ pub async fn insert(
 }
 
 /// Lit une campagne par son identifiant. `Ok(None)` si l'id est inconnu.
-pub async fn find_by_id(db: &SqlitePool, id: &str) -> AppResult<Option<Campaign>> {
+pub async fn find_by_id(db: &PgPool, id: &str) -> AppResult<Option<Campaign>> {
     #[allow(clippy::type_complexity)]
     let row: Option<(
         String,
@@ -207,7 +207,7 @@ fn map_campaign_row(row: CampaignRow) -> AppResult<Campaign> {
 /// Sert au scheduler (T-02-13) pour balayer les campagnes a clore (`open`) puis
 /// celles a traiter (`closed`). Les lectures s'appuient sur les index
 /// `idx_campaign_state_*` de la migration 0005.
-pub async fn list_by_state(db: &SqlitePool, state: CampaignState) -> AppResult<Vec<Campaign>> {
+pub async fn list_by_state(db: &PgPool, state: CampaignState) -> AppResult<Vec<Campaign>> {
     let rows: Vec<CampaignRow> = sqlx::query_as(&format!(
         "SELECT {CAMPAIGN_COLUMNS} FROM campaign WHERE state = ? ORDER BY opened_at"
     ))
@@ -223,7 +223,7 @@ pub async fn list_by_state(db: &SqlitePool, state: CampaignState) -> AppResult<V
 /// Le token est celui pose par le scheduler (`set_report_token`) et porte par la
 /// colonne `campaign.report_token` (migration 0006), distinct du token solo de la
 /// table `assessment`. Sert la route publique `GET /rapport-etendu/:token`.
-pub async fn find_by_report_token(db: &SqlitePool, token: &str) -> AppResult<Option<Campaign>> {
+pub async fn find_by_report_token(db: &PgPool, token: &str) -> AppResult<Option<Campaign>> {
     let row: Option<CampaignRow> = sqlx::query_as(&format!(
         "SELECT {CAMPAIGN_COLUMNS} FROM campaign WHERE report_token = ?"
     ))
@@ -238,10 +238,7 @@ pub async fn find_by_report_token(db: &SqlitePool, token: &str) -> AppResult<Opt
 ///
 /// Renvoie `(token, expires_at)` bruts (TEXT), ou `(None, None)` si absent. La
 /// route publique controle l'expiration a partir de ces valeurs.
-pub async fn report_token_of(
-    db: &SqlitePool,
-    id: &str,
-) -> AppResult<(Option<String>, Option<String>)> {
+pub async fn report_token_of(db: &PgPool, id: &str) -> AppResult<(Option<String>, Option<String>)> {
     let row: Option<(Option<String>, Option<String>)> =
         sqlx::query_as("SELECT report_token, report_token_expires_at FROM campaign WHERE id = ?")
             .bind(id)
@@ -255,7 +252,7 @@ pub async fn report_token_of(
 /// Idempotent au sens ou un nouvel appel ecrase le token precedent. Appele par le
 /// scheduler avant l'envoi de l'email, pour que le lien soit servable.
 pub async fn set_report_token(
-    db: &SqlitePool,
+    db: &PgPool,
     id: &str,
     token: &str,
     expires_at: DateTime<Utc>,
@@ -282,7 +279,7 @@ pub async fn set_report_token(
 /// d'etat : en cas d'echec d'envoi, l'appelant doit appeler `revert_report_claim`
 /// pour qu'aucun token vivant ne subsiste sans lien diffuse.
 pub async fn claim_report(
-    db: &SqlitePool,
+    db: &PgPool,
     id: &str,
     token: &str,
     expires_at: DateTime<Utc>,
@@ -308,7 +305,7 @@ pub async fn claim_report(
 /// Appele apres un echec d'envoi consecutif a un `claim_report` reussi. La
 /// campagne redevient `closed` (rejouee au prochain tick) et aucun token de
 /// partage vivant ne subsiste alors qu'aucun lien n'a ete diffuse.
-pub async fn revert_report_claim(db: &SqlitePool, id: &str) -> AppResult<()> {
+pub async fn revert_report_claim(db: &PgPool, id: &str) -> AppResult<()> {
     sqlx::query(
         "UPDATE campaign \
          SET state = 'closed', report_sent_at = NULL, \

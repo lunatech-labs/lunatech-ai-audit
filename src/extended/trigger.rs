@@ -11,7 +11,7 @@
 //! Voir `specs/02-multi-respondent/plan.md`, section "Declenchement differe".
 
 use chrono::{DateTime, Duration, Utc};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 use crate::error::AppResult;
 use crate::extended::campaign::{Campaign, CampaignState};
@@ -48,7 +48,7 @@ pub fn should_close(campaign: &Campaign, responses_count: usize, now: DateTime<U
 /// qui ne touche la ligne qu'une seule fois (garde contre le double traitement,
 /// plan section "Declenchement differe").
 pub async fn close_and_mark(
-    db: &SqlitePool,
+    db: &PgPool,
     campaign: &Campaign,
     responses_count: usize,
     now: DateTime<Utc>,
