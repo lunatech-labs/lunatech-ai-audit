@@ -38,6 +38,7 @@ qu'une fois les helpers de montage portes (T-13-05). On s'appuie donc sur les TE
 **Dépend de** : aucune
 **Critère d'acceptation** : 2 fichiers de migration Postgres présents, aucun seed ; relus contre le modèle du plan (toutes colonnes/CHECK/index présents). Validation réelle en T-13-04.
 **Effort estimé** : ~45 min
+- [x] Réalisée
 
 ---
 
