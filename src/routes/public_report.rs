@@ -184,9 +184,8 @@ pub async fn serve_pdf_by_token(
 // ----- T-03-25 : tests d'integration de la route publique tokenisee. -----
 //
 // Comme pour `routes/report.rs`, le crate est un binaire : on appelle le handler
-// DIRECTEMENT avec ses extracteurs (`State`, `Path`) sur une SQLite en memoire,
-// dont la table `assessment` est creee a la main (memes colonnes que
-// `Assessment::load`/`load_by_token`).
+// DIRECTEMENT avec ses extracteurs (`State`, `Path`) sur une base PostgreSQL
+// jetable, dont la table `assessment` est creee par les migrations.
 #[cfg(test)]
 mod integration {
     use super::serve_pdf_by_token;
@@ -215,33 +214,10 @@ mod integration {
         }
     }
 
-    // Ouvre une SQLite en memoire mono-connexion et cree la table assessment.
+    // Renvoie un pool sur une base PostgreSQL jetable (table assessment issue des
+    // migrations).
     async fn db_de_test() -> sqlx::PgPool {
-        let db = crate::test_support::isolated_pool().await;
-
-        sqlx::query(
-            "CREATE TABLE assessment (\
-                 id TEXT PRIMARY KEY, \
-                 siren TEXT NOT NULL, \
-                 company_name TEXT NOT NULL, \
-                 naf_code TEXT, \
-                 size_bucket TEXT, \
-                 created_at TEXT, \
-                 answers TEXT, \
-                 enrichment TEXT, \
-                 email TEXT, \
-                 consent_recontact INTEGER, \
-                 completed_at TEXT, \
-                 report_token TEXT, \
-                 report_token_expires_at TEXT, \
-                 report_token_locale TEXT\
-             )",
-        )
-        .execute(&db)
-        .await
-        .expect("creation de la table assessment");
-
-        db
+        crate::test_support::isolated_pool().await
     }
 
     // Jeu de reponses complet (memes cles que les tests de report.rs).
@@ -263,6 +239,14 @@ mod integration {
         .to_string()
     }
 
+    // Parse une date RFC 3339 de test en DateTime<Utc> (les seeds passent des dates
+    // litterales, les colonnes sont des timestamptz).
+    fn dt(rfc3339: &str) -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339(rfc3339)
+            .expect("date de test RFC 3339 valide")
+            .with_timezone(&chrono::Utc)
+    }
+
     // Insere un audit tokenise. `completed_at` et `expires_at` (ISO RFC 3339) sont
     // optionnels pour fabriquer les cas expire / non complete.
     async fn inserer_audit(
@@ -278,19 +262,19 @@ mod integration {
                  (id, siren, company_name, naf_code, size_bucket, created_at, answers, enrichment, \
                   email, consent_recontact, completed_at, report_token, report_token_expires_at, \
                   report_token_locale) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?)",
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, false, $9, $10, $11, $12)",
         )
         .bind(id)
         .bind("123456789")
         .bind("Acme")
         .bind("62.01Z")
         .bind("PE")
-        .bind("2026-05-01T10:00:00+00:00")
+        .bind(dt("2026-05-01T10:00:00+00:00"))
         .bind(answers_complet())
         .bind("{}")
-        .bind(completed_at)
+        .bind(completed_at.map(dt))
         .bind(token)
-        .bind(expires_at)
+        .bind(dt(expires_at))
         .bind(locale)
         .execute(db)
         .await
@@ -314,12 +298,11 @@ mod integration {
     }
 
     // TOKEN MALFORME : un token hors charset/longueur doit renvoyer 404 sans
-    // jamais toucher la DB. On le prouve indirectement : la base est VIDE (pas
-    // meme de table assessment), donc toute requete DB paniquerait ; le 404
-    // obtenu prouve que la validation precede l'acces base.
+    // jamais toucher la DB. La base ne contient AUCUN audit (table vide) ; le 404
+    // obtenu prouve que la validation de format precede tout acces base.
     #[tokio::test]
     async fn token_malforme_renvoie_404_sans_requete_db() {
-        // DB sans table assessment : toute requete leverait une erreur SQL.
+        // Base migree mais sans aucun audit insere.
         let db = crate::test_support::isolated_pool().await;
         let state = app_state(db);
 
@@ -496,7 +479,7 @@ mod integration {
     }
 
     #[test]
-    fn is_expired_traite_les_bornes_et_les_dates_illisibles() {
+    fn is_expired_traite_les_bornes_et_l_absence_de_date() {
         use super::is_expired;
         let now = chrono::Utc::now();
         let passe = now - chrono::Duration::hours(1);

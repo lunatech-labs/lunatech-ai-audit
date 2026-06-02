@@ -252,10 +252,9 @@ pub async fn download_pdf(
 // extracteurs (`State`, `Path`), ce qui evite aussi toute dependance a
 // `tower::ServiceExt`.
 //
-// La table `assessment` n'existe dans aucune migration (dossier `migrations/`
-// vide au moment de l'ecriture, gap remonte dans le rapport de tache). On la
-// cree donc a la main dans une SQLite en memoire, en reproduisant exactement les
-// colonnes lues par `Assessment::load` et inserees par `routes/enrich.rs`.
+// La table `assessment` est creee par les migrations PostgreSQL appliquees par
+// `test_support::isolated_pool`. On insere directement les seeds attendus par
+// `Assessment::load` et `routes/enrich.rs`.
 #[cfg(test)]
 mod integration {
     use super::download_pdf;
@@ -278,9 +277,9 @@ mod integration {
     const ID_PARTIEL: &str = "22222222-2222-2222-2222-222222222222";
     const SIREN_PARTIEL: &str = "987654321";
 
-    // Cree une SQLite en memoire, la table `assessment` (colonnes exactes lues par
-    // Assessment::load et inserees par enrich.rs), insere un audit COMPLET et un
-    // audit PARTIEL, puis renvoie un AppState de test pret a l'emploi.
+    // Sur une base PostgreSQL jetable (table assessment issue des migrations),
+    // insere un audit COMPLET et un audit PARTIEL, puis renvoie un AppState de
+    // test pret a l'emploi.
     //
     // Detail important : Assessment::load lit `id, siren, company_name, naf_code,
     // size_bucket, answers, enrichment, email, consent_recontact`. siren et
@@ -289,28 +288,8 @@ mod integration {
     async fn state_de_test() -> AppState {
         let db = crate::test_support::isolated_pool().await;
 
-        sqlx::query(
-            "CREATE TABLE assessment (\
-                 id TEXT PRIMARY KEY, \
-                 siren TEXT NOT NULL, \
-                 company_name TEXT NOT NULL, \
-                 naf_code TEXT, \
-                 size_bucket TEXT, \
-                 created_at TEXT, \
-                 answers TEXT, \
-                 enrichment TEXT, \
-                 email TEXT, \
-                 consent_recontact INTEGER, \
-                 completed_at TEXT, \
-                 report_token TEXT, \
-                 report_token_expires_at TEXT, \
-                 report_token_locale TEXT\
-             )",
-        )
-        .execute(&db)
-        .await
-        .expect("creation de la table assessment");
-
+        // La table assessment est creee par les migrations appliquees dans
+        // isolated_pool ; on insere directement les deux seeds.
         // Audit COMPLET : answers q3..q10 et q12..q15 renseignes, naf_code et
         // size_bucket presents (memes valeurs que les seeds de report/pdf.rs).
         let answers_complet = serde_json::json!({
@@ -332,7 +311,7 @@ mod integration {
         sqlx::query(
             "INSERT INTO assessment \
                  (id, siren, company_name, naf_code, size_bucket, created_at, answers, enrichment, email, consent_recontact) \
-             VALUES (?, ?, ?, ?, ?, datetime('now'), ?, ?, NULL, 0)",
+             VALUES ($1, $2, $3, $4, $5, now(), $6, $7, NULL, false)",
         )
         .bind(ID_COMPLET)
         .bind(SIREN_COMPLET)
@@ -349,7 +328,7 @@ mod integration {
         sqlx::query(
             "INSERT INTO assessment \
                  (id, siren, company_name, naf_code, size_bucket, created_at, answers, enrichment, email, consent_recontact) \
-             VALUES (?, ?, ?, NULL, NULL, datetime('now'), ?, ?, NULL, 0)",
+             VALUES ($1, $2, $3, NULL, NULL, now(), $4, $5, NULL, false)",
         )
         .bind(ID_PARTIEL)
         .bind(SIREN_PARTIEL)

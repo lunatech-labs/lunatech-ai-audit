@@ -265,11 +265,12 @@ pub async fn submit_step(
     let new_answers = parse_answers(raw.as_ref());
 
     // Merge des réponses dans le JSON 'answers' de l'audit.
-    let existing: (Option<String>,) = sqlx::query_as("SELECT answers FROM assessment WHERE id = ?")
-        .bind(&id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|_| AppError::NotFound)?;
+    let existing: (Option<String>,) =
+        sqlx::query_as("SELECT answers FROM assessment WHERE id = $1")
+            .bind(&id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(|_| AppError::NotFound)?;
 
     let mut current: Value = existing
         .0
@@ -282,7 +283,7 @@ pub async fn submit_step(
         }
     }
 
-    sqlx::query("UPDATE assessment SET answers = ? WHERE id = ?")
+    sqlx::query("UPDATE assessment SET answers = $1 WHERE id = $2")
         .bind(current.to_string())
         .bind(&id)
         .execute(&state.db)
@@ -305,7 +306,7 @@ pub async fn submit_step(
 /// Finalise l'audit a la derniere etape : pose `completed_at` et declenche
 /// l'envoi du lien de rapport en arriere-plan (spec 03, T-03-24, AC 21).
 ///
-/// `completed_at` est ecrit en ISO 8601 (RFC 3339) une seule fois, via un
+/// `completed_at` est ecrit (timestamptz UTC) une seule fois, via un
 /// `UPDATE ... WHERE completed_at IS NULL` : un re-POST de l'etape finale ne
 /// l'ecrase pas, ce qui preserve l'idempotence du numero de reference LUNA et de
 /// la date d'audit imprimee dans l'email comme dans un telechargement ulterieur.
@@ -316,12 +317,13 @@ pub async fn submit_step(
 /// arrive.
 async fn finalize_audit(state: &AppState, id: &str) -> AppResult<()> {
     // Idempotence : on ne (re)pose completed_at que s'il est encore NULL.
-    let result =
-        sqlx::query("UPDATE assessment SET completed_at = ? WHERE id = ? AND completed_at IS NULL")
-            .bind(chrono::Utc::now().to_rfc3339())
-            .bind(id)
-            .execute(&state.db)
-            .await?;
+    let result = sqlx::query(
+        "UPDATE assessment SET completed_at = $1 WHERE id = $2 AND completed_at IS NULL",
+    )
+    .bind(chrono::Utc::now())
+    .bind(id)
+    .execute(&state.db)
+    .await?;
 
     // On n'envoie l'email QUE si CET appel a reellement finalise l'audit (une
     // ligne affectee). Un re-POST de l'etape finale (completed_at deja pose)
@@ -834,24 +836,14 @@ mod tests {
 
     // --- T-03-24 : finalisation de l'audit (completed_at + idempotence) ---
 
-    /// AppState de test avec une SQLite en memoire (une seule connexion) et un
+    /// AppState de test sur une base PostgreSQL jetable (testcontainers) et un
     /// StubProvider email, suffisant pour exercer finalize_audit.
     async fn state_finalize() -> AppState {
         use std::sync::Arc;
         let db = crate::test_support::isolated_pool().await;
         sqlx::query(
-            "CREATE TABLE assessment (\
-                 id TEXT PRIMARY KEY, siren TEXT NOT NULL, company_name TEXT NOT NULL, \
-                 naf_code TEXT, size_bucket TEXT, created_at TEXT, answers TEXT, \
-                 enrichment TEXT, email TEXT, consent_recontact INTEGER, completed_at TEXT, \
-                 report_token TEXT, report_token_expires_at TEXT, report_token_locale TEXT)",
-        )
-        .execute(&db)
-        .await
-        .expect("creation table assessment");
-        sqlx::query(
             "INSERT INTO assessment (id, siren, company_name, answers, enrichment, email, consent_recontact, created_at, completed_at) \
-             VALUES ('fin-1', '123456789', 'Acme', '{}', '{}', NULL, 0, datetime('now'), NULL)",
+             VALUES ('fin-1', '123456789', 'Acme', '{}', '{}', NULL, false, now(), NULL)",
         )
         .execute(&db)
         .await
@@ -865,8 +857,8 @@ mod tests {
         }
     }
 
-    async fn completed_at(state: &AppState) -> Option<String> {
-        let row: (Option<String>,) =
+    async fn completed_at(state: &AppState) -> Option<chrono::DateTime<chrono::Utc>> {
+        let row: (Option<chrono::DateTime<chrono::Utc>>,) =
             sqlx::query_as("SELECT completed_at FROM assessment WHERE id = 'fin-1'")
                 .fetch_one(&state.db)
                 .await
@@ -888,7 +880,7 @@ mod tests {
         }
     }
 
-    /// `AppState` de test base sur la meme SQLite memoire que `state_finalize`,
+    /// `AppState` de test base sur la meme base que `state_finalize`,
     /// mais cable sur un provider email donne (ici `FailingProvider`). L'audit
     /// insere porte une adresse email, condition pour que `send_report_link`
     /// tente reellement un envoi (et donc echoue avec le provider en echec).
@@ -897,7 +889,8 @@ mod tests {
     ) -> AppState {
         let base = state_finalize().await;
         // L'audit doit porter une adresse pour que l'envoi soit tente.
-        sqlx::query("UPDATE assessment SET email = 'client@example.test' WHERE id = 'fin-1'")
+        sqlx::query("UPDATE assessment SET email = 'client@example.test' WHERE id = $1")
+            .bind("fin-1")
             .execute(&base.db)
             .await
             .expect("ajout email sur l'audit");
@@ -942,13 +935,9 @@ mod tests {
             .expect("finalize_audit doit rester Ok malgre l'echec d'envoi (AC 21)");
 
         // completed_at est bien pose : le parcours est mene a son terme.
-        let posed = completed_at(&state)
+        completed_at(&state)
             .await
             .expect("completed_at doit etre pose meme si l'email echoue");
-        assert!(
-            chrono::DateTime::parse_from_rfc3339(&posed).is_ok(),
-            "completed_at doit etre une date RFC 3339, obtenu {posed:?}"
-        );
 
         // La tache d'envoi est spawnee (fire and forget) : on lui laisse une
         // occasion de s'executer pour que l'echec soit reellement declenche,
@@ -966,12 +955,8 @@ mod tests {
 
         finalize_audit(&state, "fin-1").await.expect("finalisation");
 
-        let posed = completed_at(&state).await.expect("completed_at pose");
-        // ISO 8601 (RFC 3339) : on doit pouvoir le reparser sans perte.
-        assert!(
-            chrono::DateTime::parse_from_rfc3339(&posed).is_ok(),
-            "completed_at doit etre une date RFC 3339, obtenu {posed:?}"
-        );
+        // completed_at est desormais pose (timestamptz lu en DateTime<Utc>).
+        completed_at(&state).await.expect("completed_at pose");
     }
 
     #[tokio::test]
