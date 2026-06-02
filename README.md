@@ -21,7 +21,7 @@ Les captures vivent dans `docs/screenshots/` (a ajouter). Ecrans recommandes :
 - Backend : Rust 2021, Axum 0.7, Tokio.
 - Templates : Askama.
 - Frontend leger : HTMX, Alpine.js, Chart.js (CDN).
-- Storage : SQLite via SQLx (cible production : PostgreSQL, migration en cours).
+- Storage : PostgreSQL via SQLx (backend unique en dev, test et prod). Tests sur un Postgres jetable via testcontainers.
 - HTTP client : reqwest (rustls).
 - PDF : Typst (polices embarquees), Plotters pour les graphiques.
 - Email : trait `EmailProvider` (Resend, SMTP via lettre, ou stub de dev).
@@ -29,11 +29,19 @@ Les captures vivent dans `docs/screenshots/` (a ajouter). Ecrans recommandes :
 
 ## Demarrage rapide
 
+L'application a besoin d'un PostgreSQL. En local, un `docker compose` est fourni :
+
 ```bash
 cp .env.example .env
-cargo run
+docker compose up -d          # lance PostgreSQL 16 sur localhost:5432
+cargo run                     # applique les migrations au demarrage
+cargo run --bin seed_demo     # optionnel : charge l'audit de demo (/audit/demo/result)
 # puis ouvrir http://localhost:3000
 ```
+
+`docker compose` et `podman compose` fonctionnent tous deux. Les migrations sont appliquees automatiquement par `init_db` au demarrage du serveur.
+
+Le binaire `seed_demo` est reserve au developpement : il insere une ligne d'audit de demonstration (idempotent). Il ne doit pas etre lance en production.
 
 En developpement, `EMAIL_PROVIDER=stub` (defaut) : aucun email n'est reellement envoye, les messages (avec leurs liens) sont journalises dans la console.
 
@@ -45,7 +53,8 @@ Toutes les options se passent par variables d'environnement (voir `.env.example`
 |---|---|---|
 | `PORT` | (absent) | Port d'ecoute. Injecte par les PaaS (Clever Cloud) ; prime sur `APP_BINDING_ADDRESS`. |
 | `APP_BINDING_ADDRESS` | `0.0.0.0:3000` | Hote et port d'ecoute en local. |
-| `DATABASE_URL` | `sqlite://data/local/audit.db` | Base de donnees. |
+| `DATABASE_URL` | `postgres://audit:audit@localhost:5432/audit` | Chaine de connexion PostgreSQL. Sur Clever Cloud, alimentee depuis `POSTGRESQL_ADDON_URI`. |
+| `DATABASE_MAX_CONNECTIONS` | `5` | Taille du pool de connexions PostgreSQL. |
 | `BASE_URL` | `http://localhost:3000` | URL publique, sert a construire les liens de partage. |
 | `EMAIL_PROVIDER` | `stub` | `stub`, `resend` ou `smtp`. |
 | `EMAIL_PROVIDER_API_KEY` | | Cle Resend (si provider resend). |
@@ -61,11 +70,21 @@ Toute API publique qui echoue est traitee en degradation gracieuse : l'audit con
 
 ## Tests
 
+Les tests d'acces base montent un PostgreSQL jetable via testcontainers. Un moteur de conteneurs (Docker ou Podman) doit donc etre installe et joignable.
+
 ```bash
 cargo test
 ```
 
-Plus de 640 tests (unitaires, integration via routeur reel et wiremock, e2e). Les tests qui compilent un PDF Typst sont serialises (`#[serial(typst)]`).
+Sous Podman, le reaper Ryuk de testcontainers est instable ; on le desactive :
+
+```bash
+TESTCONTAINERS_RYUK_DISABLED=true cargo test
+# si le socket n'est pas detecte automatiquement :
+DOCKER_HOST=unix:///var/run/docker.sock TESTCONTAINERS_RYUK_DISABLED=true cargo test
+```
+
+Plus de 640 tests (unitaires, integration via routeur reel et wiremock, e2e). Chaque test base obtient une base ephemere isolee servie par un conteneur partage. Les tests qui compilent un PDF Typst sont serialises (`#[serial(typst)]`).
 
 ## Structure
 
@@ -112,11 +131,11 @@ Chaque feature a sa spec sous `specs/NN-<feature>/` (spec, plan, tasks). Le work
 L'application est concue pour un deploiement Rust sur Clever Cloud. Points cles :
 
 - **Port** : Clever Cloud injecte `PORT` ; l'application l'ecoute automatiquement (sinon `APP_BINDING_ADDRESS`). Aucune configuration de port a faire.
-- **Base de donnees** : le systeme de fichiers Clever Cloud est ephemere. Pour persister les audits, attacher l'addon **PostgreSQL** manage et pointer `DATABASE_URL` dessus. La migration de SQLite vers PostgreSQL est en cours (voir la spec dediee).
+- **Base de donnees** : le systeme de fichiers Clever Cloud est ephemere ; l'application utilise PostgreSQL. Attacher l'addon **PostgreSQL** manage : il expose `POSTGRESQL_ADDON_URI`, a recopier dans `DATABASE_URL`. Les migrations sont appliquees automatiquement au demarrage.
 - **Instance unique** : le scheduler (cloture des campagnes, purge RGPD) doit tourner sur **une seule instance**. Fixer le scaling horizontal a 1.
 - **Secrets** : definir dans la console Clever Cloud `BASE_URL` (domaine public), `EMAIL_PROVIDER` et ses cles, les cles d'API publiques, `RUST_LOG`.
 - **Health check** : endpoint `GET /health` disponible.
-- **Seed de demo** : les donnees de demonstration ne doivent pas etre chargees en production (traite dans la migration PostgreSQL).
+- **Seed de demo** : les donnees de demonstration ne sont jamais chargees automatiquement. Elles ne sont presentes que si l'on lance explicitement `cargo run --bin seed_demo` (a reserver au developpement, jamais en production).
 
 ## Methodologie
 

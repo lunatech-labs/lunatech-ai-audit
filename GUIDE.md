@@ -216,7 +216,8 @@ cargo fmt
 cargo clippy -- -D warnings
 
 # DB
-sqlite3 data/local/audit.db   # inspect manuel
+docker compose up -d                              # PostgreSQL local
+psql postgres://audit:audit@localhost:5432/audit  # inspect manuel
 ```
 
 ## 9. Débuguer un agent

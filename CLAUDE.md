@@ -12,7 +12,7 @@ Mémoire projet chargée automatiquement par Claude Code à chaque session.
 - **Web** : Axum 0.7 + Tokio.
 - **Templates** : Askama.
 - **Frontend léger** : HTMX + Alpine.js + Chart.js (CDN).
-- **Storage** : SQLite via SQLx (zéro ops).
+- **Storage** : PostgreSQL via SQLx (backend unique dev, test et prod ; tests sur Postgres jetable via testcontainers).
 - **HTTP client** : reqwest avec rustls.
 - **HTML scraping** : scraper.
 - **PDF** : Typst **imposé** (template `.typ` compilé à la volée depuis Rust). Plotters pour les SVG embedded dans le PDF.

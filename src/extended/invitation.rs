@@ -53,6 +53,18 @@ impl Role {
     }
 }
 
+/// Ligne brute lue depuis `invitation` : `(id, campaign_id, token, expected_role,
+/// invitee_email, responded_at)`. Alias pour factoriser le tuple partage par
+/// `find_by_token` et `list_by_campaign` (clippy `type_complexity`).
+type InvitationRow = (
+    String,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    Option<DateTime<Utc>>,
+);
+
 /// Invitation nominative. Donnees effacees a J+30.
 #[derive(Debug, Clone)]
 pub struct Invitation {
@@ -121,14 +133,7 @@ pub async fn insert_with_token(
 
 /// Lit une invitation par son token. `Ok(None)` si le token est inconnu.
 pub async fn find_by_token(db: &PgPool, token: &str) -> AppResult<Option<Invitation>> {
-    let row: Option<(
-        String,
-        String,
-        Option<String>,
-        String,
-        Option<String>,
-        Option<DateTime<Utc>>,
-    )> = sqlx::query_as(
+    let row: Option<InvitationRow> = sqlx::query_as(
         "SELECT id, campaign_id, token, expected_role, invitee_email, responded_at \
              FROM invitation WHERE token = $1",
     )
@@ -156,14 +161,7 @@ pub async fn find_by_token(db: &PgPool, token: &str) -> AppResult<Option<Invitat
 /// telles quelles : c'est a l'appelant de filtrer celles qui n'ont plus de lien
 /// vivant.
 pub async fn list_by_campaign(db: &PgPool, campaign_id: &str) -> AppResult<Vec<Invitation>> {
-    let rows: Vec<(
-        String,
-        String,
-        Option<String>,
-        String,
-        Option<String>,
-        Option<DateTime<Utc>>,
-    )> = sqlx::query_as(
+    let rows: Vec<InvitationRow> = sqlx::query_as(
         "SELECT id, campaign_id, token, expected_role, invitee_email, responded_at \
              FROM invitation WHERE campaign_id = $1 ORDER BY ord",
     )

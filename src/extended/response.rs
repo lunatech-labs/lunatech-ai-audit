@@ -14,6 +14,18 @@ use uuid::Uuid;
 use crate::error::{AppError, AppResult};
 use crate::extended::invitation::Role;
 
+/// Ligne brute lue depuis `extended_response` : `(id, campaign_id, role, answers,
+/// free_text, submitted_at)`. Alias pour factoriser le tuple de `list_by_campaign`
+/// (clippy `type_complexity`).
+type ResponseRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    DateTime<Utc>,
+);
+
 /// Reponse d'un invite, rattachee au role uniquement.
 #[derive(Debug, Clone)]
 pub struct ExtendedResponse {
@@ -69,14 +81,7 @@ pub async fn insert(
 
 /// Lit toutes les reponses d'une campagne.
 pub async fn list_by_campaign(db: &PgPool, campaign_id: &str) -> AppResult<Vec<ExtendedResponse>> {
-    let rows: Vec<(
-        String,
-        String,
-        String,
-        String,
-        Option<String>,
-        DateTime<Utc>,
-    )> = sqlx::query_as(
+    let rows: Vec<ResponseRow> = sqlx::query_as(
         "SELECT id, campaign_id, role, answers, free_text, submitted_at \
          FROM extended_response WHERE campaign_id = $1 ORDER BY submitted_at",
     )

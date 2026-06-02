@@ -254,14 +254,24 @@ mod migration_tests {
         // (data_type, is_nullable) attendus pour chaque (table, colonne).
         let cas = [
             ("assessment", "consent_recontact", "boolean", "NO"),
-            ("assessment", "created_at", "timestamp with time zone", "YES"),
+            (
+                "assessment",
+                "created_at",
+                "timestamp with time zone",
+                "YES",
+            ),
             (
                 "assessment",
                 "report_token_expires_at",
                 "timestamp with time zone",
                 "YES",
             ),
-            ("assessment", "completed_at", "timestamp with time zone", "YES"),
+            (
+                "assessment",
+                "completed_at",
+                "timestamp with time zone",
+                "YES",
+            ),
             ("assessment", "siren", "text", "NO"),
             ("assessment", "company_name", "text", "NO"),
             // bigserial se materialise en bigint (+ sequence par defaut).
@@ -422,8 +432,8 @@ mod migration_tests {
         // Campagne pile au seuil (J+30 a la seconde pres) : ne doit PAS etre purgee.
         let pile = campagne_report_sent(&state, now - Duration::days(30)).await;
         // Campagne une seconde au dela du seuil : doit etre purgee.
-        let au_dela = campagne_report_sent(&state, now - Duration::days(30) - Duration::seconds(1))
-            .await;
+        let au_dela =
+            campagne_report_sent(&state, now - Duration::days(30) - Duration::seconds(1)).await;
 
         let purgees = purge::purge_expired(&state, now)
             .await
