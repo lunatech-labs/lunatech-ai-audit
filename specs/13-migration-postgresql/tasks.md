@@ -60,6 +60,7 @@ qu'une fois les helpers de montage portes (T-13-05). On s'appuie donc sur les TE
 **Dépend de** : T-13-01, T-13-02
 **Critère d'acceptation** : un test de fumée dans `test_support` (`isolated_pool` crée une base, migre, exécute `SELECT 1`) passe avec `TESTCONTAINERS_RYUK_DISABLED=true cargo test test_support`. Valide au passage les migrations PG (T-13-02).
 **Effort estimé** : ~50 min
+- [x] Réalisée
 
 ---
 
@@ -70,6 +71,7 @@ qu'une fois les helpers de montage portes (T-13-05). On s'appuie donc sur les TE
 **Dépend de** : T-13-04
 **Critère d'acceptation** : `cargo build --tests` compile (binaire de test construit). Les tests s'exécutent (beaucoup échouent encore au runtime : placeholders/dates non portés, c'est attendu et corrigé par T-13-06+).
 **Effort estimé** : ~40 min
+- [x] Réalisée
 
 ---
 

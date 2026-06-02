@@ -838,11 +838,7 @@ mod tests {
     /// StubProvider email, suffisant pour exercer finalize_audit.
     async fn state_finalize() -> AppState {
         use std::sync::Arc;
-        let db = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("ouverture SQLite memoire");
+        let db = crate::test_support::isolated_pool().await;
         sqlx::query(
             "CREATE TABLE assessment (\
                  id TEXT PRIMARY KEY, siren TEXT NOT NULL, company_name TEXT NOT NULL, \

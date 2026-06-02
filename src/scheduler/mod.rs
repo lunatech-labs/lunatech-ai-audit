@@ -288,15 +288,7 @@ mod tests {
     /// Monte un `AppState` de test : SQLite memoire mono-connexion, migrations,
     /// un audit solo seed, et un `StubProvider` clone pour inspecter les envois.
     async fn state_de_test() -> (AppState, StubProvider) {
-        let db = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("ouverture SQLite memoire");
-        sqlx::migrate!("./migrations")
-            .run(&db)
-            .await
-            .expect("migrations");
+        let db = crate::test_support::isolated_pool().await;
         sqlx::query(
             "INSERT INTO assessment \
                  (id, siren, company_name, naf_code, size_bucket, answers, enrichment, \
@@ -477,12 +469,7 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial(typst)]
     async fn tick_envoi_echoue_laisse_la_campagne_close() {
-        let db = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let db = crate::test_support::isolated_pool().await;
         sqlx::query(
             "INSERT INTO assessment \
                  (id, siren, company_name, naf_code, size_bucket, answers, enrichment, \

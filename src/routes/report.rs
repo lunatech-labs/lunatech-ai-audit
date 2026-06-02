@@ -287,14 +287,7 @@ mod integration {
     // company_name y sont desserialises en String non Option : les colonnes
     // correspondantes doivent donc etre NON NULL et renseignees.
     async fn state_de_test() -> AppState {
-        // SqlitePoolOptions sur ":memory:" : on force une seule connexion pour que
-        // la base en memoire (privee a la connexion) reste la meme entre l'insert
-        // et la lecture du handler.
-        let db = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("ouverture de la SQLite en memoire de test");
+        let db = crate::test_support::isolated_pool().await;
 
         sqlx::query(
             "CREATE TABLE assessment (\

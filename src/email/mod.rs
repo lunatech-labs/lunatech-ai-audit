@@ -195,11 +195,7 @@ mod tests {
     /// Construit un `AppState` de test avec une SQLite en memoire (une seule
     /// connexion pour partager la base entre insert et lecture) et un StubProvider.
     async fn state_de_test(stub: StubProvider) -> AppState {
-        let db = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("ouverture SQLite memoire");
+        let db = crate::test_support::isolated_pool().await;
 
         sqlx::query(
             "CREATE TABLE assessment (\

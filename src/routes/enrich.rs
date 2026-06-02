@@ -412,15 +412,7 @@ mod tests {
     /// pointant la base Recherche d'Entreprises sur le MockServer, et renvoie
     /// l'etat et le `Router` de production.
     async fn monter(server: &MockServer) -> (AppState, Router) {
-        let db = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("ouverture SQLite memoire");
-        sqlx::migrate!("./migrations")
-            .run(&db)
-            .await
-            .expect("migrations");
+        let db = crate::test_support::isolated_pool().await;
 
         let mut config = AppConfig::for_tests();
         config.recherche_entreprises_base = server.uri();

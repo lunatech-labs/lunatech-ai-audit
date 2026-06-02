@@ -594,23 +594,7 @@ mod tests {
     use std::sync::Arc;
 
     async fn state_de_test() -> (AppState, StubProvider) {
-        let db = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("ouverture SQLite memoire");
-        sqlx::migrate!("./migrations")
-            .run(&db)
-            .await
-            .expect("migrations");
-        sqlx::query(
-            "INSERT INTO assessment \
-                 (id, siren, company_name, answers, enrichment, created_at) \
-             VALUES ('a1', '123456789', 'Acme', '{}', '{}', datetime('now'))",
-        )
-        .execute(&db)
-        .await
-        .expect("seed assessment");
+        let db = crate::test_support::isolated_pool_with_assessment().await;
 
         let stub = StubProvider::new();
         let state = AppState {
@@ -886,15 +870,7 @@ mod e2e {
         email: Arc<dyn EmailProvider>,
         stub: Option<StubProvider>,
     ) -> (AppState, Option<StubProvider>, Router) {
-        let db = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("ouverture SQLite memoire");
-        sqlx::migrate!("./migrations")
-            .run(&db)
-            .await
-            .expect("migrations");
+        let db = crate::test_support::isolated_pool().await;
         // Audit solo complet : memes cles que les fixtures de report.rs / scheduler.
         let answers = serde_json::json!({
             "q3_stage": "pilote",

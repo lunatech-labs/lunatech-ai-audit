@@ -36,6 +36,10 @@ mod routes;
 // tick est extraite dans `scheduler::run_tick` pour rester testable sans boucle.
 mod scheduler;
 mod scoring;
+// Helper de test partage (spec 13, T-13-04) : conteneur Postgres et pools isoles
+// par test. Compile uniquement pour les tests, accessible via crate::test_support.
+#[cfg(test)]
+mod test_support;
 
 use std::time::Duration;
 

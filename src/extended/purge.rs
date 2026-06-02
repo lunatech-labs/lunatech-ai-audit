@@ -78,26 +78,11 @@ mod tests {
     use crate::extended::{campaign, invitation, response};
     use crate::i18n::Locale;
     use serde_json::json;
-    use sqlx::SqlitePool;
+    use sqlx::PgPool;
     use std::sync::Arc;
 
     async fn state_de_test() -> AppState {
-        let db = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("ouverture SQLite memoire");
-        sqlx::migrate!("./migrations")
-            .run(&db)
-            .await
-            .expect("migrations");
-        sqlx::query(
-            "INSERT INTO assessment (id, siren, company_name, answers, enrichment, created_at) \
-             VALUES ('a1', '123456789', 'Acme', '{}', '{}', datetime('now'))",
-        )
-        .execute(&db)
-        .await
-        .expect("seed assessment");
+        let db = crate::test_support::isolated_pool_with_assessment().await;
 
         AppState {
             config: AppConfig::for_tests(),
@@ -110,7 +95,7 @@ mod tests {
 
     /// Cree une campagne `report_sent` avec un `report_sent_at` donne, une
     /// invitation nominative et une reponse agregee. Renvoie l'id de campagne.
-    async fn campagne_report_sent(db: &SqlitePool, report_sent_at: DateTime<Utc>) -> String {
+    async fn campagne_report_sent(db: &PgPool, report_sent_at: DateTime<Utc>) -> String {
         let c = campaign::insert(
             db,
             "a1",

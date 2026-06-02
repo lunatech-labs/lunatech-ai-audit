@@ -216,7 +216,7 @@ mod integration {
         AppConfig::for_tests()
     }
 
-    fn app_state(db: sqlx::SqlitePool) -> AppState {
+    fn app_state(db: sqlx::PgPool) -> AppState {
         AppState {
             config: config_test(),
             db,
@@ -227,12 +227,8 @@ mod integration {
     }
 
     // Ouvre une SQLite en memoire mono-connexion et cree la table assessment.
-    async fn db_de_test() -> sqlx::SqlitePool {
-        let db = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("ouverture de la SQLite en memoire de test");
+    async fn db_de_test() -> sqlx::PgPool {
+        let db = crate::test_support::isolated_pool().await;
 
         sqlx::query(
             "CREATE TABLE assessment (\
@@ -281,7 +277,7 @@ mod integration {
     // Insere un audit tokenise. `completed_at` et `expires_at` (ISO RFC 3339) sont
     // optionnels pour fabriquer les cas expire / non complete.
     async fn inserer_audit(
-        db: &sqlx::SqlitePool,
+        db: &sqlx::PgPool,
         id: &str,
         token: &str,
         completed_at: Option<&str>,
@@ -335,11 +331,7 @@ mod integration {
     #[tokio::test]
     async fn token_malforme_renvoie_404_sans_requete_db() {
         // DB sans table assessment : toute requete leverait une erreur SQL.
-        let db = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("ouverture SQLite en memoire");
+        let db = crate::test_support::isolated_pool().await;
         let state = app_state(db);
 
         let res = serve_pdf_by_token(State(state), Path("trop-court".to_string())).await;

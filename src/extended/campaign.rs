@@ -468,22 +468,7 @@ mod tests {
     /// partager l'etat) avec migrations et un audit solo seed, et un
     /// `StubProvider` clone pour inspecter les messages captures.
     async fn state_de_test() -> (AppState, StubProvider) {
-        let db = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("ouverture SQLite memoire");
-        sqlx::migrate!("./migrations")
-            .run(&db)
-            .await
-            .expect("migrations");
-        sqlx::query(
-            "INSERT INTO assessment (id, siren, company_name, answers, enrichment, created_at) \
-             VALUES ('a1', '123456789', 'Acme', '{}', '{}', datetime('now'))",
-        )
-        .execute(&db)
-        .await
-        .expect("seed assessment");
+        let db = crate::test_support::isolated_pool_with_assessment().await;
 
         let stub = StubProvider::new();
         let state = AppState {

@@ -57,24 +57,8 @@ mod tests {
     use crate::extended::campaign;
     use crate::i18n::Locale;
 
-    async fn db_de_test() -> SqlitePool {
-        let db = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("ouverture SQLite memoire");
-        sqlx::migrate!("./migrations")
-            .run(&db)
-            .await
-            .expect("migrations");
-        sqlx::query(
-            "INSERT INTO assessment (id, siren, company_name, answers, enrichment, created_at) \
-             VALUES ('a1', '123456789', 'Acme', '{}', '{}', datetime('now'))",
-        )
-        .execute(&db)
-        .await
-        .expect("seed assessment");
-        db
+    async fn db_de_test() -> sqlx::PgPool {
+        crate::test_support::isolated_pool_with_assessment().await
     }
 
     #[tokio::test]
