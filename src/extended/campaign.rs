@@ -224,17 +224,18 @@ pub async fn find_by_report_token(db: &PgPool, token: &str) -> AppResult<Option<
 /// Lit le token de partage de rapport et son expiration d'une campagne.
 ///
 /// Renvoie `(token, expires_at)` ou `(None, None)` si absent. L'expiration est lue
-/// depuis la colonne `timestamptz` et reserialisee en RFC3339 pour preserver la
-/// signature attendue par la route publique, qui controle l'expiration a partir de
-/// cette valeur.
-pub async fn report_token_of(db: &PgPool, id: &str) -> AppResult<(Option<String>, Option<String>)> {
+/// directement depuis la colonne `timestamptz` ; la route publique controle
+/// l'expiration a partir de cette valeur.
+pub async fn report_token_of(
+    db: &PgPool,
+    id: &str,
+) -> AppResult<(Option<String>, Option<DateTime<Utc>>)> {
     let row: Option<(Option<String>, Option<DateTime<Utc>>)> =
         sqlx::query_as("SELECT report_token, report_token_expires_at FROM campaign WHERE id = $1")
             .bind(id)
             .fetch_optional(db)
             .await?;
-    let (token, expires_at) = row.unwrap_or((None, None));
-    Ok((token, expires_at.map(|dt| dt.to_rfc3339())))
+    Ok(row.unwrap_or((None, None)))
 }
 
 /// Pose le token de partage du rapport etendu et son expiration sur la campagne.
@@ -625,14 +626,12 @@ mod tests {
             .expect("campagne presente");
         assert_eq!(found.id, campaign.id);
 
-        // Token reserialise en RFC3339, expiration relue a la seconde pres.
+        // Expiration relue en timestamptz, a la seconde pres.
         let (tok, exp) = report_token_of(&state.db, &campaign.id)
             .await
             .expect("lecture du token");
         assert_eq!(tok.as_deref(), Some("tok-partage"));
-        let parsed = DateTime::parse_from_rfc3339(exp.as_deref().expect("expiration presente"))
-            .expect("expiration RFC3339")
-            .with_timezone(&Utc);
+        let parsed = exp.expect("expiration presente");
         assert!((parsed - expires).num_seconds().abs() <= 1);
 
         assert!(find_by_report_token(&state.db, "absent")

@@ -161,6 +161,8 @@ qu'une fois les helpers de montage portes (T-13-05). On s'appuie donc sur les TE
 **Critère d'acceptation** : `TESTCONTAINERS_RYUK_DISABLED=true cargo test --bin lunatech-ai-audit routes::extended email` vert.
 **Effort estimé** : ~50 min
 
+- [x] Réalisée (test differe T-13-11 `send_report_link_remonte_...` desormais vert)
+
 ---
 
 ### T-13-14 Seed de démo dev-only (binaire seed_demo)

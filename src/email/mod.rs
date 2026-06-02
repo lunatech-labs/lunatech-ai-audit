@@ -123,11 +123,11 @@ async fn resolve_token(
     let expires_at = token::report_link_expiry(now);
     sqlx::query(
         "UPDATE assessment \
-         SET report_token = ?, report_token_expires_at = ?, report_token_locale = ? \
-         WHERE id = ?",
+         SET report_token = $1, report_token_expires_at = $2, report_token_locale = $3 \
+         WHERE id = $4",
     )
     .bind(&new_token)
-    .bind(expires_at.to_rfc3339())
+    .bind(expires_at)
     .bind(locale.as_str())
     .bind(&assessment.id)
     .execute(&state.db)
@@ -137,13 +137,6 @@ async fn resolve_token(
         token: new_token,
         locale,
     })
-}
-
-/// Parse une date ISO 8601 (RFC 3339) stockee en TEXT vers `DateTime<Utc>`.
-fn parse_iso(raw: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(raw)
-        .map(|d| d.with_timezone(&Utc))
-        .ok()
 }
 
 /// Formate une date d'expiration en libelle lisible selon la locale.
@@ -190,26 +183,16 @@ mod tests {
     use chrono::TimeZone;
     use std::sync::Arc;
 
-    /// Construit un `AppState` de test avec une SQLite en memoire (une seule
-    /// connexion pour partager la base entre insert et lecture) et un StubProvider.
+    /// Construit un `AppState` de test avec une base PostgreSQL jetable et migree
+    /// (via `test_support::isolated_pool`) et un StubProvider. La table `assessment`
+    /// provient des migrations ; on ne fait qu'inserer l'audit de reference.
     async fn state_de_test(stub: StubProvider) -> AppState {
         let db = crate::test_support::isolated_pool().await;
 
         sqlx::query(
-            "CREATE TABLE assessment (\
-                 id TEXT PRIMARY KEY, siren TEXT NOT NULL, company_name TEXT NOT NULL, \
-                 naf_code TEXT, size_bucket TEXT, created_at TEXT, answers TEXT, \
-                 enrichment TEXT, email TEXT, consent_recontact INTEGER, completed_at TEXT, \
-                 report_token TEXT, report_token_expires_at TEXT, report_token_locale TEXT)",
-        )
-        .execute(&db)
-        .await
-        .expect("creation table assessment");
-
-        sqlx::query(
             "INSERT INTO assessment \
                  (id, siren, company_name, answers, enrichment, email, consent_recontact, created_at) \
-             VALUES (?, ?, ?, '{}', '{}', ?, 0, datetime('now'))",
+             VALUES ($1, $2, $3, '{}', '{}', $4, false, now())",
         )
         .bind("audit-email-1")
         .bind("123456789")
@@ -246,7 +229,7 @@ mod tests {
         assert!(msg.text_body.contains("LUNA-"));
 
         let locale: (Option<String>,) =
-            sqlx::query_as("SELECT report_token_locale FROM assessment WHERE id = ?")
+            sqlx::query_as("SELECT report_token_locale FROM assessment WHERE id = $1")
                 .bind("audit-email-1")
                 .fetch_one(&state.db)
                 .await
@@ -290,7 +273,7 @@ mod tests {
         );
 
         let locale: (Option<String>,) =
-            sqlx::query_as("SELECT report_token_locale FROM assessment WHERE id = ?")
+            sqlx::query_as("SELECT report_token_locale FROM assessment WHERE id = $1")
                 .bind("audit-email-1")
                 .fetch_one(&state.db)
                 .await
@@ -334,7 +317,7 @@ mod tests {
         );
 
         let locale: (Option<String>,) =
-            sqlx::query_as("SELECT report_token_locale FROM assessment WHERE id = ?")
+            sqlx::query_as("SELECT report_token_locale FROM assessment WHERE id = $1")
                 .bind("audit-email-1")
                 .fetch_one(&state.db)
                 .await
@@ -346,7 +329,7 @@ mod tests {
     async fn send_report_link_sans_email_est_noop() {
         let stub = StubProvider::new();
         let state = state_de_test(stub.clone()).await;
-        sqlx::query("UPDATE assessment SET email = NULL WHERE id = ?")
+        sqlx::query("UPDATE assessment SET email = NULL WHERE id = $1")
             .bind("audit-email-1")
             .execute(&state.db)
             .await
@@ -366,13 +349,5 @@ mod tests {
             .unwrap();
         assert_eq!(format_expiry(date, Locale::Fr), "30 juin 2026");
         assert_eq!(format_expiry(date, Locale::En), "30 June 2026");
-    }
-
-    #[test]
-    fn parse_iso_round_trip() {
-        let now = Utc.with_ymd_and_hms(2026, 5, 31, 9, 0, 0).single().unwrap();
-        let raw = now.to_rfc3339();
-        assert_eq!(parse_iso(&raw), Some(now));
-        assert_eq!(parse_iso("pas une date"), None);
     }
 }

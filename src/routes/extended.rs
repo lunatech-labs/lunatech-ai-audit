@@ -503,8 +503,8 @@ pub async fn serve_extended_report(
         .await?
         .ok_or(AppError::ReportTokenInvalid)?;
 
-    let (_tok, expires_raw) = campaign::report_token_of(&state.db, &campaign.id).await?;
-    let expired = match expires_raw.as_deref().and_then(parse_iso) {
+    let (_tok, expires_at) = campaign::report_token_of(&state.db, &campaign.id).await?;
+    let expired = match expires_at {
         Some(deadline) => deadline <= Utc::now(),
         None => true,
     };
@@ -576,13 +576,6 @@ async fn build_report_data(
     Ok(ExtendedReportData::assemble(
         base, &consensus, &verbatims, svg, locale,
     ))
-}
-
-/// Parse une date ISO 8601 (RFC 3339) stockee en TEXT.
-fn parse_iso(raw: &str) -> Option<chrono::DateTime<Utc>> {
-    chrono::DateTime::parse_from_rfc3339(raw)
-        .map(|d| d.with_timezone(&Utc))
-        .ok()
 }
 
 #[cfg(test)]
@@ -702,7 +695,7 @@ mod tests {
             .await
             .expect("campagne");
         let token: (Option<String>,) =
-            sqlx::query_as("SELECT token FROM invitation WHERE campaign_id = ? LIMIT 1")
+            sqlx::query_as("SELECT token FROM invitation WHERE campaign_id = $1 LIMIT 1")
                 .bind(&c.id)
                 .fetch_one(&state.db)
                 .await
@@ -891,8 +884,8 @@ mod e2e {
             "INSERT INTO assessment \
                  (id, siren, company_name, naf_code, size_bucket, answers, enrichment, \
                   completed_at, created_at) \
-             VALUES ('a1', '123456789', 'Acme', '62.01Z', 'PE', ?, '{}', \
-                  '2026-05-01T10:00:00+00:00', datetime('now'))",
+             VALUES ('a1', '123456789', 'Acme', '62.01Z', 'PE', $1, '{}', \
+                  '2026-05-01T10:00:00+00:00', now())",
         )
         .bind(answers)
         .execute(&db)
@@ -1437,8 +1430,8 @@ mod e2e {
             .fetch_one(&state.db)
             .await
             .unwrap();
-        sqlx::query("UPDATE campaign SET opened_at = ? WHERE id = ?")
-            .bind((Utc::now() - ChronoDuration::days(8)).to_rfc3339())
+        sqlx::query("UPDATE campaign SET opened_at = $1 WHERE id = $2")
+            .bind(Utc::now() - ChronoDuration::days(8))
             .bind(&cid.0)
             .execute(&state.db)
             .await
@@ -1498,8 +1491,8 @@ mod e2e {
         campaign::set_report_token(&state.db, &c.id, &crate::report::token::generate(), now)
             .await
             .unwrap();
-        sqlx::query("UPDATE campaign SET state = 'report_sent', report_sent_at = ? WHERE id = ?")
-            .bind((now - ChronoDuration::days(31)).to_rfc3339())
+        sqlx::query("UPDATE campaign SET state = 'report_sent', report_sent_at = $1 WHERE id = $2")
+            .bind(now - ChronoDuration::days(31))
             .bind(&c.id)
             .execute(&state.db)
             .await
@@ -1520,7 +1513,7 @@ mod e2e {
         );
 
         let inv: (Option<String>, Option<String>) =
-            sqlx::query_as("SELECT token, invitee_email FROM invitation WHERE campaign_id = ?")
+            sqlx::query_as("SELECT token, invitee_email FROM invitation WHERE campaign_id = $1")
                 .bind(&c.id)
                 .fetch_one(&state.db)
                 .await
@@ -1536,7 +1529,7 @@ mod e2e {
 
         // Reponse agregee conservee (donnee anonyme, rattachee au seul role).
         let resp: (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM extended_response WHERE campaign_id = ?")
+            sqlx::query_as("SELECT COUNT(*) FROM extended_response WHERE campaign_id = $1")
                 .bind(&c.id)
                 .fetch_one(&state.db)
                 .await
@@ -1553,13 +1546,18 @@ mod e2e {
     #[tokio::test]
     async fn extended_response_ne_porte_aucune_donnee_nominative() {
         let (state, _stub, _router) = monter_stub().await;
-        let cols: Vec<(i64, String, String, i64, Option<String>, i64)> =
-            sqlx::query_as("PRAGMA table_info(extended_response)")
-                .fetch_all(&state.db)
-                .await
-                .unwrap();
+        // Equivalent PostgreSQL de PRAGMA table_info : on lit les noms de colonnes de
+        // la table dans le catalogue systeme. L'intention reste la dissociation RGPD
+        // (aucune colonne nominative sur extended_response).
+        let cols: Vec<(String,)> = sqlx::query_as(
+            "SELECT column_name FROM information_schema.columns \
+             WHERE table_name = 'extended_response' AND table_schema = 'public'",
+        )
+        .fetch_all(&state.db)
+        .await
+        .unwrap();
         let noms: std::collections::HashSet<String> =
-            cols.into_iter().map(|c| c.1.to_lowercase()).collect();
+            cols.into_iter().map(|c| c.0.to_lowercase()).collect();
         for interdit in ["token", "invitation_id", "invitee_email", "email"] {
             assert!(
                 !noms.contains(interdit),
