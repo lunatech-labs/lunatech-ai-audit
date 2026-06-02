@@ -65,6 +65,8 @@ toml = "0.8"
 accept-language = "3"
 # Session signee cote serveur pour persister la locale courante (spec 03, i18n)
 tower-sessions = "0.12"
+# Encodage URL du parametre `q` des redirections de desambiguisation (spec 12)
+urlencoding = "2"
 
 [profile.release]
 opt-level = 3

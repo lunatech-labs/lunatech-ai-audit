@@ -2130,6 +2130,7 @@ dependencies = [
  "tracing-test",
  "typst",
  "typst-pdf",
+ "urlencoding",
  "uuid",
  "wiremock",
 ]

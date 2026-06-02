@@ -37,10 +37,6 @@ struct ApiResult {
     nom_raison_sociale: Option<String>,
     activite_principale: Option<String>,
     tranche_effectif_salarie: Option<String>,
-    // Etat administratif de l'entite : "A" (actif) ou "C" (cesse).
-    etat_administratif: Option<String>,
-    // Nombre total d'etablissements (ouverts plus fermes).
-    nombre_etablissements: Option<u32>,
     // Nombre d'etablissements actifs, compteur fiable et toujours present.
     nombre_etablissements_ouverts: Option<u32>,
     // Etablissements filtres par pertinence vis-a-vis du terme recherche,
@@ -55,9 +51,6 @@ struct Siege {
     adresse: Option<String>,
     code_postal: Option<String>,
     libelle_commune: Option<String>,
-    est_siege: Option<bool>,
-    // Etat administratif de l'etablissement : "A" (ouvert) ou "C" (ferme).
-    etat_administratif: Option<String>,
 }
 
 /// Etablissement remonte dans `matching_etablissements`, filtre par pertinence
@@ -87,18 +80,14 @@ pub struct EntityChoice {
     pub siege_address: Option<String>,
     /// Nombre d'etablissements ouverts, indice de taille de l'entite.
     pub open_establishments: Option<u32>,
-    /// true si l'entite est active (`etat_administratif == "A"`).
-    pub is_active: bool,
 }
 
 /// Resultat d'une recherche par nom, avec information de troncature.
 pub struct EntitySearch {
     /// Entites candidates, dans l'ordre de pertinence renvoye par l'API.
     pub entities: Vec<EntityChoice>,
-    /// Nombre total de correspondances tel que renvoye par l'API (plafonne a
-    /// 10000), 0 si absent.
-    pub total_results: u32,
-    /// true si le total depasse le nombre d'entites affichees (resultats omis).
+    /// true si le total annonce par l'API depasse le nombre d'entites affichees
+    /// (des resultats sont omis, l'utilisateur doit affiner sa recherche).
     pub truncated: bool,
 }
 
@@ -120,8 +109,7 @@ pub struct EstablishmentChoice {
 ///
 /// Le `display_name` suit la priorite `nom_complet` puis `nom_raison_sociale`
 /// puis le SIREN. Le `naf_label` n'est resolu que si `activite_principale` est
-/// present. `is_active` vaut true par defaut quand `etat_administratif` est
-/// absent : on ne masque pas une entite faute de donnee de diffusion.
+/// present.
 fn to_entity_choice(result: &ApiResult, locale: Locale) -> EntityChoice {
     let display_name = result
         .nom_complet
@@ -140,10 +128,6 @@ fn to_entity_choice(result: &ApiResult, locale: Locale) -> EntityChoice {
         naf_label,
         siege_address: result.siege.as_ref().and_then(|s| s.adresse.clone()),
         open_establishments: result.nombre_etablissements_ouverts,
-        is_active: result
-            .etat_administratif
-            .as_deref()
-            .is_none_or(|e| e == "A"),
     }
 }
 
@@ -170,7 +154,6 @@ fn build_entity_search(resp: ApiResponse, locale: Locale) -> EntitySearch {
 
     EntitySearch {
         entities,
-        total_results,
         truncated,
     }
 }
@@ -204,23 +187,6 @@ fn siege_to_establishment(siege: &Siege) -> Option<EstablishmentChoice> {
         city: siege.libelle_commune.clone(),
         is_siege: true,
     })
-}
-
-pub async fn find(http: &reqwest::Client, config: &AppConfig, query: &str) -> AppResult<Company> {
-    let url = format!("{}/search", config.recherche_entreprises_base);
-    let resp: ApiResponse = http
-        .get(&url)
-        .query(&[("q", query), ("per_page", "1")])
-        .send()
-        .await?
-        .json()
-        .await?;
-
-    let first = resp.results.into_iter().next().ok_or_else(|| {
-        AppError::BadRequest(format!("Aucune entreprise trouvée pour '{}'", query))
-    })?;
-
-    Ok(base_company(first, query))
 }
 
 /// Construit les champs de base d'un `Company` a partir d'un resultat d'API.
@@ -589,8 +555,6 @@ mod tests {
             adresse: None,
             code_postal: None,
             libelle_commune: None,
-            est_siege: Some(true),
-            etat_administratif: Some("A".to_string()),
         }
     }
 
@@ -624,8 +588,6 @@ mod tests {
             nom_raison_sociale: None,
             activite_principale: None,
             tranche_effectif_salarie: None,
-            etat_administratif: None,
-            nombre_etablissements: None,
             nombre_etablissements_ouverts: None,
             matching_etablissements: None,
             siege: None,
@@ -713,10 +675,8 @@ mod tests {
             Some("1 AVENUE DES ECOLES 06110 LE CANNET")
         );
         assert_eq!(first.open_establishments, Some(1));
-        assert!(first.is_active);
 
-        // total_results plafonne a 10000, donc tronque face a 2 entites.
-        assert_eq!(search.total_results, 10000);
+        // total_results plafonne a 10000 cote API : tronque face a 2 entites.
         assert!(search.truncated);
     }
 
@@ -820,10 +780,7 @@ mod tests {
         assert_eq!(entity.naf_label, None);
         assert_eq!(entity.siege_address, None);
         assert_eq!(entity.open_establishments, None);
-        // etat_administratif absent : actif par defaut documente.
-        assert!(entity.is_active);
         // total_results absent : 0, donc non tronque.
-        assert_eq!(search.total_results, 0);
         assert!(!search.truncated);
     }
 
@@ -840,50 +797,6 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------
-    // is_active : "C" -> false, "A" -> true, absent -> true.
-    // ---------------------------------------------------------------------
-
-    #[test]
-    fn is_active_false_sur_etat_cesse() {
-        let cesse = ApiResult {
-            etat_administratif: Some("C".to_string()),
-            ..base_result()
-        };
-        let resp = ApiResponse {
-            results: vec![cesse],
-            total_results: Some(1),
-        };
-        let search = build_entity_search(resp, Locale::Fr);
-        assert!(!search.entities[0].is_active);
-    }
-
-    #[test]
-    fn is_active_true_sur_etat_actif() {
-        let actif = ApiResult {
-            etat_administratif: Some("A".to_string()),
-            ..base_result()
-        };
-        let resp = ApiResponse {
-            results: vec![actif],
-            total_results: Some(1),
-        };
-        let search = build_entity_search(resp, Locale::Fr);
-        assert!(search.entities[0].is_active);
-    }
-
-    #[test]
-    fn is_active_true_par_defaut_quand_etat_absent() {
-        // base_result() a etat_administratif None : on ne masque pas faute
-        // de donnee de diffusion.
-        let resp = ApiResponse {
-            results: vec![base_result()],
-            total_results: Some(1),
-        };
-        let search = build_entity_search(resp, Locale::Fr);
-        assert!(search.entities[0].is_active);
-    }
-
-    // ---------------------------------------------------------------------
     // truncated : couverture fine des bornes.
     // ---------------------------------------------------------------------
 
@@ -895,7 +808,6 @@ mod tests {
             total_results: None,
         };
         let search = build_entity_search(resp, Locale::Fr);
-        assert_eq!(search.total_results, 0);
         assert!(!search.truncated);
     }
 
@@ -1045,10 +957,8 @@ mod tests {
             adresse: Some("1 AVENUE DES ECOLES 06110 LE CANNET".to_string()),
             code_postal: Some("06110".to_string()),
             libelle_commune: Some("LE CANNET".to_string()),
-            // est_siege intentionnellement false : la fonction force true.
-            est_siege: Some(false),
-            etat_administratif: Some("A".to_string()),
         };
+        // siege_to_establishment force is_siege a true, sans lire est_siege.
         let choice = siege_to_establishment(&siege).expect("siret present");
         assert_eq!(choice.siret, "50393256800010");
         assert!(choice.is_siege);
@@ -1067,8 +977,6 @@ mod tests {
             adresse: Some("adresse sans siret".to_string()),
             code_postal: Some("06110".to_string()),
             libelle_commune: Some("LE CANNET".to_string()),
-            est_siege: Some(true),
-            etat_administratif: Some("A".to_string()),
         };
         assert!(siege_to_establishment(&siege).is_none());
     }
@@ -1714,7 +1622,7 @@ mod resolve_tests {
         // Ordre preserve.
         assert_eq!(search.entities[0].siren, "503932568");
         assert_eq!(search.entities[1].siren, "510761505");
-        assert_eq!(search.total_results, 42);
+        // total annonce (42) superieur aux 2 entites renvoyees : tronque.
         assert!(search.truncated);
 
         // Verifie le mapping des champs d'affichage sur la premiere entite.
@@ -1778,7 +1686,7 @@ mod resolve_tests {
 
         assert_eq!(search.entities.len(), 1);
         assert_eq!(search.entities[0].siren, "356000000");
-        assert_eq!(search.total_results, 1);
+        // total (1) egal au nombre d'entites : non tronque.
         assert!(!search.truncated);
     }
 
@@ -1800,7 +1708,6 @@ mod resolve_tests {
             .expect("un nom inconnu ne doit pas etre une erreur");
 
         assert!(search.entities.is_empty());
-        assert_eq!(search.total_results, 0);
         assert!(!search.truncated);
     }
 
@@ -1831,7 +1738,7 @@ mod resolve_tests {
             .expect("doit renvoyer un EntitySearch");
 
         assert_eq!(search.entities.len(), 12);
-        assert_eq!(search.total_results, 10000);
+        // total plafonne a 10000 cote API, bien au-dela des 12 affichees : tronque.
         assert!(search.truncated);
     }
 
@@ -2009,7 +1916,7 @@ mod resolve_tests {
             .expect("doit renvoyer un EntitySearch");
 
         assert_eq!(search.entities.len(), 2);
-        assert_eq!(search.total_results, 0);
+        // total_results absent : pas de signal de troncature.
         assert!(!search.truncated);
     }
 
@@ -2044,7 +1951,7 @@ mod resolve_tests {
 
         // Plafonnement a 12 entites affichees, le reste est omis et signale.
         assert_eq!(search.entities.len(), 12);
-        assert_eq!(search.total_results, 13);
+        // total annonce (13) superieur aux 12 affichees : tronque.
         assert!(search.truncated);
         // L'ordre est preserve : la premiere entite reste la premiere de l'API.
         assert_eq!(search.entities[0].siren, "900000000");
@@ -2074,7 +1981,6 @@ mod resolve_tests {
             .expect("doit renvoyer un EntitySearch");
 
         assert_eq!(search.entities.len(), 12);
-        assert_eq!(search.total_results, 0);
         assert!(
             search.truncated,
             "13 correspondances capees a 12 doivent marquer tronque"

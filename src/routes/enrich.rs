@@ -1,9 +1,16 @@
 //! Création d'un audit + lancement de l'enrichissement parallèle.
 //!
 //! POST /audit  body: { siren_or_name: "..." }
-//! - Identifie l'entreprise via API Recherche d'Entreprises ou Sirene.
-//! - Lance en parallèle (tokio::join!) les appels INSEE, France Travail, GitHub, BODACC, scraping.
-//! - Persiste l'audit en SQLite et redirige vers /audit/:id/step/1.
+//! - Classe la saisie (SIREN, SIRET ou nom) via `enrichment::input::classify`.
+//! - SIRET : resolution directe de l'etablissement vise puis creation de l'audit.
+//! - SIREN : recherche d'entites, puis selon le nombre d'etablissements ouverts
+//!   on bascule sur la page de selection d'etablissement ou on cree l'audit.
+//! - Nom : recherche d'entites, puis 0 ou plusieurs resultats renvoient vers la
+//!   page de selection d'entite (PRG, sans creer d'audit) et un resultat unique
+//!   enchaine directement.
+//! - La creation d'un audit lance en parallèle (tokio::join!) les appels INSEE,
+//!   France Travail, GitHub, BODACC et le scraping, persiste l'audit en SQLite et
+//!   redirige vers /audit/:id/step/1.
 
 use crate::enrichment;
 use crate::enrichment::input::QueryKind;
@@ -30,10 +37,10 @@ pub struct StartForm {
 
 /// Page de selection d'entite (rendu epingle FR).
 ///
-/// Porte le terme recherche, les entites candidates, les indicateurs de
-/// troncature/total, la marque (`company_name`, `primary_color`) et une
-/// reference statique vers les libelles i18n FR (`labels`). Le rendu reste FR
-/// (coherent avec specs 02 et 03).
+/// Porte le terme recherche, les entites candidates, l'indicateur de troncature,
+/// la marque (`company_name`, `primary_color`) et une reference statique vers
+/// les libelles i18n FR (`labels`). Le rendu reste FR (coherent avec specs 02
+/// et 03).
 #[derive(Template)]
 #[template(path = "select_entity.html")]
 struct SelectEntityTemplate {
@@ -59,10 +66,26 @@ pub struct SelectEntityForm {
     pub open_establishments: Option<u32>,
 }
 
+/// `POST /audit` : point d'entree du parcours, aiguille selon la nature de la
+/// saisie (AC 1, 2, 3, 5, 6, 7).
+///
+/// La saisie est classee par `enrichment::input::classify` :
+/// - `Siret` : l'etablissement est specifie, on resout directement et on cree
+///   l'audit (303 vers le questionnaire), sans aucun choix a faire.
+/// - `Siren` : on recherche les entites ; une liste vide est une erreur claire
+///   (numero invalide), sinon la premiere entite est poursuivie via
+///   `proceed_with_entity`.
+/// - `Name` : on recherche les entites ; 0 ou plusieurs resultats redirigent
+///   (303, PRG) vers la page de selection d'entite SANS creer d'audit (AC 7),
+///   un resultat unique enchaine via `proceed_with_entity`.
+///
+/// Le type de retour est `Response` car les branches melangent redirections et
+/// reponses construites (`Redirect` et `(StatusCode, headers)` implementent
+/// `IntoResponse`).
 pub async fn start_audit(
     State(state): State<AppState>,
     Form(form): Form<StartForm>,
-) -> AppResult<Redirect> {
+) -> AppResult<Response> {
     let query = form.siren_or_name.trim();
     if query.is_empty() {
         return Err(AppError::BadRequest(
@@ -70,13 +93,91 @@ pub async fn start_audit(
         ));
     }
 
-    // 1. Identifier l'entreprise.
-    let company =
-        enrichment::recherche_entreprises::find(&state.http, &state.config, query).await?;
+    match enrichment::input::classify(query) {
+        // SIRET : l'etablissement est specifie par le numero, pas de choix.
+        QueryKind::Siret(s) => {
+            let company = recherche_entreprises::resolve_one(
+                &state.http,
+                &state.config,
+                &QueryKind::Siret(s),
+            )
+            .await?;
+            let id = create_audit(&state, company).await?;
+            Ok(Redirect::to(&format!("/audit/{}/step/1", id)).into_response())
+        }
+        // SIREN : on resout via la recherche d'entites pour connaitre le nombre
+        // d'etablissements ouverts, puis on poursuit avec la premiere entite.
+        QueryKind::Siren(s) => {
+            let search =
+                recherche_entreprises::search_entities(&state.http, &state.config, &s).await?;
+            let entity = search.entities.first().ok_or_else(|| {
+                AppError::BadRequest(
+                    "Aucune entreprise trouvee pour ce SIREN, verifiez le numero".into(),
+                )
+            })?;
+            proceed_with_entity(&state, entity).await
+        }
+        // Nom : 0 ou plusieurs resultats passent par la page de selection (PRG,
+        // sans creer d'audit) ; un resultat unique enchaine directement.
+        QueryKind::Name(name) => {
+            let search =
+                recherche_entreprises::search_entities(&state.http, &state.config, &name).await?;
+            match search.entities.len() {
+                1 => proceed_with_entity(&state, &search.entities[0]).await,
+                // 0 (la page affichera l'absence de resultat, AC 7) ou plusieurs
+                // (page de selection) : redirection PRG vers select-entity.
+                _ => Ok(redirect_to_select_entity(&name)),
+            }
+        }
+    }
+}
 
-    // 2. Enrichir et persister, puis rediriger vers le questionnaire.
-    let id = create_audit(&state, company).await?;
-    Ok(Redirect::to(&format!("/audit/{}/step/1", id)))
+/// Construit la redirection 303 (PRG) vers la page de selection d'entite pour le
+/// terme `name`, URL-encode (le nom peut contenir espaces et accents).
+fn redirect_to_select_entity(name: &str) -> Response {
+    (
+        StatusCode::SEE_OTHER,
+        [(
+            header::LOCATION,
+            format!("/audit/select-entity?q={}", urlencoding::encode(name)),
+        )],
+    )
+        .into_response()
+}
+
+/// Poursuit le flux pour une entite deja identifiee : si elle a plus d'un
+/// etablissement ouvert, redirige vers la page de selection d'etablissement ;
+/// sinon resout l'entite par son SIREN, cree l'audit et redirige vers le
+/// questionnaire (le siege reste l'adresse de contexte par defaut).
+async fn proceed_with_entity(state: &AppState, entity: &EntityChoice) -> AppResult<Response> {
+    // Le SIREN vient de l'API (toujours 9 chiffres) et alimente le header
+    // Location sans encodage. On verrouille l'invariant "purement numerique" a
+    // cout nul : un SIREN non numerique signalerait une anomalie de la source.
+    debug_assert!(
+        entity.siren.bytes().all(|b| b.is_ascii_digit()),
+        "SIREN non numerique recu de l'API : {}",
+        entity.siren
+    );
+    if entity.open_establishments.is_some_and(|n| n > 1) {
+        // SIREN purement numerique, donc URL-safe : pas d'encodage.
+        return Ok((
+            StatusCode::SEE_OTHER,
+            [(
+                header::LOCATION,
+                format!("/audit/select-establishment?siren={}", entity.siren),
+            )],
+        )
+            .into_response());
+    }
+
+    let company = recherche_entreprises::resolve_one(
+        &state.http,
+        &state.config,
+        &QueryKind::Siren(entity.siren.clone()),
+    )
+    .await?;
+    let id = create_audit(state, company).await?;
+    Ok(Redirect::to(&format!("/audit/{}/step/1", id)).into_response())
 }
 
 /// `GET /audit/select-entity?q=<terme>` : page de selection d'entite (AC 4, 5, 6).
@@ -760,6 +861,269 @@ mod tests {
             "siret=00000000000000",
         )
         .await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    // -----------------------------------------------------------------------
+    // Dispatch de start_audit selon la nature de la saisie (T-12-09).
+    // POST /audit au travers du router reel + wiremock sur /search.
+    // -----------------------------------------------------------------------
+
+    /// Compte les lignes assessment pour un SIREN donne (la migration de demo
+    /// seede d'autres lignes, on filtre donc sur le siren teste).
+    async fn count_assessments(state: &AppState, siren: &str) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM assessment WHERE siren = ?")
+            .bind(siren)
+            .fetch_one(&state.db)
+            .await
+            .expect("comptage assessment")
+    }
+
+    /// Reponse a une entite mono-etablissement (open_establishments = 1).
+    fn entite_mono(siren: &str) -> serde_json::Value {
+        serde_json::json!({
+            "total_results": 1,
+            "results": [{
+                "siren": siren,
+                "nom_complet": "ENTREPRISE TEST",
+                "activite_principale": "62.01Z",
+                "nombre_etablissements_ouverts": 1,
+                "siege": { "siret": format!("{}00024", siren), "adresse": "1 RUE DE TEST 75001 PARIS", "est_siege": true }
+            }]
+        })
+    }
+
+    #[tokio::test]
+    async fn start_audit_siren_mono_etablissement_cree_l_audit() {
+        let server = MockServer::start().await;
+        mount_search(&server, entite_mono("552100554")).await;
+        let (state, router) = monter(&server).await;
+
+        let res = post_form(&router, "/audit", "siren_or_name=552100554").await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let location = res
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .expect("entete Location");
+        assert!(location.starts_with("/audit/"));
+        assert!(location.ends_with("/step/1"));
+
+        assert_eq!(count_assessments(&state, "552100554").await, 1);
+    }
+
+    #[tokio::test]
+    async fn start_audit_siren_multi_etablissements_redirige_sans_creer_d_audit() {
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "activite_principale": "53.10Z",
+                    "nombre_etablissements_ouverts": 5,
+                    "siege": { "siret": "35600000000048", "adresse": "9 RUE 75015 PARIS", "est_siege": true }
+                }]
+            }),
+        )
+        .await;
+        let (state, router) = monter(&server).await;
+
+        let res = post_form(&router, "/audit", "siren_or_name=356000000").await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            res.headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("/audit/select-establishment?siren=356000000")
+        );
+
+        // Aucun audit cree a ce stade : le choix d'etablissement reste a faire.
+        assert_eq!(count_assessments(&state, "356000000").await, 0);
+    }
+
+    #[tokio::test]
+    async fn start_audit_siren_open_deux_redirige_vers_etablissement() {
+        // Borne exacte de proceed_with_entity : open_establishments == 2 (> 1)
+        // doit basculer sur la page de selection d'etablissement, pas creer l'audit.
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "activite_principale": "53.10Z",
+                    "nombre_etablissements_ouverts": 2,
+                    "siege": { "siret": "35600000000048", "adresse": "9 RUE 75015 PARIS", "est_siege": true }
+                }]
+            }),
+        )
+        .await;
+        let (state, router) = monter(&server).await;
+
+        let res = post_form(&router, "/audit", "siren_or_name=356000000").await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            res.headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("/audit/select-establishment?siren=356000000")
+        );
+        assert_eq!(count_assessments(&state, "356000000").await, 0);
+    }
+
+    #[tokio::test]
+    async fn start_audit_siret_cree_l_audit_avec_le_contexte_siret() {
+        let server = MockServer::start().await;
+        // Le SIRET vise est un etablissement secondaire (matching_etablissements).
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "356000000",
+                    "nom_complet": "LA POSTE",
+                    "activite_principale": "53.10Z",
+                    "siege": { "siret": "35600000000048", "adresse": "9 RUE 75015 PARIS", "est_siege": true },
+                    "matching_etablissements": [{
+                        "siret": "35600000024221",
+                        "adresse": "12 RUE DU PORT 72300 SABLE-SUR-SARTHE",
+                        "est_siege": false,
+                        "etat_administratif": "A"
+                    }]
+                }]
+            }),
+        )
+        .await;
+        let (state, router) = monter(&server).await;
+
+        let res = post_form(&router, "/audit", "siren_or_name=35600000024221").await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let location = res
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .expect("entete Location");
+        assert!(location.starts_with("/audit/"));
+        assert!(location.ends_with("/step/1"));
+
+        // Le blob enrichment porte le SIRET de contexte (resolve_one(Siret)).
+        let blob: String = sqlx::query_scalar("SELECT enrichment FROM assessment WHERE siren = ?")
+            .bind("356000000")
+            .fetch_one(&state.db)
+            .await
+            .expect("lecture enrichment");
+        assert!(blob.contains("35600000024221"));
+    }
+
+    #[tokio::test]
+    async fn start_audit_nom_ambigu_redirige_vers_select_entity_encode() {
+        let server = MockServer::start().await;
+        // Plusieurs entites : on redirige vers la page de selection (PRG).
+        mount_search(&server, deux_entites()).await;
+        let (state, router) = monter(&server).await;
+
+        let res = post_form(&router, "/audit", "siren_or_name=Credit+Agricole").await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let location = res
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .expect("entete Location");
+        assert!(location.starts_with("/audit/select-entity?q="));
+        // L'espace du terme est URL-encode (urlencoding : espace -> %20).
+        assert!(
+            location.contains("Credit%20Agricole"),
+            "Location inattendu : {location}"
+        );
+
+        // Aucun audit cree : la selection d'entite reste a faire (AC 7).
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment")
+            .fetch_one(&state.db)
+            .await
+            .expect("comptage assessment");
+        // La migration de demo seede des lignes : on verifie surtout qu'aucune
+        // ligne pour les deux SIREN candidats n'a ete creee.
+        assert_eq!(count_assessments(&state, "503932568").await, 0);
+        assert_eq!(count_assessments(&state, "510761505").await, 0);
+        let _ = total;
+    }
+
+    #[tokio::test]
+    async fn start_audit_nom_inconnu_redirige_sans_creer_d_audit() {
+        let server = MockServer::start().await;
+        mount_search(
+            &server,
+            serde_json::json!({ "results": [], "total_results": 0 }),
+        )
+        .await;
+        let (state, router) = monter(&server).await;
+
+        let avant: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment")
+            .fetch_one(&state.db)
+            .await
+            .expect("comptage assessment");
+
+        let res = post_form(&router, "/audit", "siren_or_name=Entreprise+Inexistante").await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let location = res
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .expect("entete Location");
+        assert!(location.starts_with("/audit/select-entity?q="));
+
+        // Aucun audit cree (AC 7) : le compte global est inchange.
+        let apres: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment")
+            .fetch_one(&state.db)
+            .await
+            .expect("comptage assessment");
+        assert_eq!(avant, apres);
+    }
+
+    #[tokio::test]
+    async fn start_audit_nom_unique_enchaine_la_creation() {
+        let server = MockServer::start().await;
+        // Un seul resultat mono-etablissement : on enchaine directement.
+        mount_search(
+            &server,
+            serde_json::json!({
+                "total_results": 1,
+                "results": [{
+                    "siren": "552100554",
+                    "nom_complet": "ENTREPRISE UNIQUE",
+                    "activite_principale": "62.01Z",
+                    "nombre_etablissements_ouverts": 1,
+                    "siege": { "siret": "55210055400024", "adresse": "1 RUE DE TEST 75001 PARIS", "est_siege": true }
+                }]
+            }),
+        )
+        .await;
+        let (state, router) = monter(&server).await;
+
+        let res = post_form(&router, "/audit", "siren_or_name=Entreprise+Unique").await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let location = res
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .expect("entete Location");
+        assert!(location.starts_with("/audit/"));
+        assert!(location.ends_with("/step/1"));
+
+        assert_eq!(count_assessments(&state, "552100554").await, 1);
+    }
+
+    #[tokio::test]
+    async fn start_audit_saisie_vide_donne_bad_request() {
+        let server = MockServer::start().await;
+        let (_state, router) = monter(&server).await;
+
+        let res = post_form(&router, "/audit", "siren_or_name=").await;
         assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 }

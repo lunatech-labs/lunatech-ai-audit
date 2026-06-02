@@ -104,6 +104,7 @@ Ordre exécutable, dépendances en premier. Chaque tâche est atomique (moins de
 **Dépend de** : T-12-01, T-12-05, T-12-06, T-12-08
 **Critère d'acceptation** : tests handler : POST /audit avec SIREN crée l'audit directement (parité actuelle) ; avec nom ambigu renvoie 303 vers select-entity ; avec nom inconnu rend le message sans INSERT.
 **Effort estimé** : ~45 min
+- [x] Réalisée
 
 ---
 

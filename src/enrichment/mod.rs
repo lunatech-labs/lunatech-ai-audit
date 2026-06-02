@@ -10,16 +10,10 @@
 pub mod bodacc;
 pub mod france_travail;
 pub mod github;
-// Detection d'entree (SIREN/SIRET/nom). Branchee dans start_audit a partir de
-// T-12-05 (resolve_one) et T-12-09 (dispatch) ; dead_code tolere d'ici la.
-#[allow(dead_code)]
+// Detection d'entree (SIREN/SIRET/nom), branchee dans start_audit (spec 12).
 pub mod input;
 pub mod insee_sirene;
-// Les structs d'affichage et conversions de la spec 12 (EntityChoice, EntitySearch,
-// EstablishmentChoice, to_entity_choice, build_entity_search, ...) sont consommees
-// par resolve_one/search_entities/search_establishments a partir de T-12-05 a T-12-07 ;
-// dead_code tolere d'ici la. La fonction find existante reste utilisee.
-#[allow(dead_code)]
+// Resolution et recherche d'entites/etablissements (spec 12).
 pub mod recherche_entreprises;
 pub mod website_scraper;
 
