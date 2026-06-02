@@ -9,7 +9,7 @@
 //!   page de selection d'entite (PRG, sans creer d'audit) et un resultat unique
 //!   enchaine directement.
 //! - La creation d'un audit lance en parallèle (tokio::join!) les appels INSEE,
-//!   France Travail, GitHub, BODACC et le scraping, persiste l'audit en SQLite et
+//!   France Travail, GitHub, BODACC et le scraping, persiste l'audit en base et
 //!   redirige vers /audit/:id/step/1.
 
 use crate::enrichment;
@@ -378,7 +378,7 @@ async fn create_audit(state: &AppState, company: Company) -> AppResult<Uuid> {
 
     sqlx::query(
         "INSERT INTO assessment (id, siren, company_name, naf_code, size_bucket, created_at, enrichment) \
-         VALUES (?, ?, ?, ?, ?, datetime('now'), ?)"
+         VALUES ($1, $2, $3, $4, $5, now(), $6)"
     )
     .bind(id.to_string())
     .bind(&company.siren)
@@ -408,7 +408,7 @@ mod tests {
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    /// Monte un `AppState` de test (SQLite memoire migree, provider email stub)
+    /// Monte un `AppState` de test (base Postgres isolee migree, provider email stub)
     /// pointant la base Recherche d'Entreprises sur le MockServer, et renvoie
     /// l'etat et le `Router` de production.
     async fn monter(server: &MockServer) -> (AppState, Router) {
@@ -565,9 +565,9 @@ mod tests {
             Some("/audit/select-establishment?siren=552100554")
         );
 
-        // Aucun audit ne doit avoir ete cree pour ce siren (la migration de demo
-        // seede d'autres lignes, on filtre donc sur le siren teste).
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment WHERE siren = ?")
+        // Aucun audit ne doit avoir ete cree pour ce siren (base isolee par test,
+        // on filtre tout de meme sur le siren teste par robustesse).
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment WHERE siren = $1")
             .bind("552100554")
             .fetch_one(&state.db)
             .await
@@ -609,7 +609,7 @@ mod tests {
         assert!(location.starts_with("/audit/"));
         assert!(location.ends_with("/step/1"));
 
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment WHERE siren = ?")
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment WHERE siren = $1")
             .bind("552100554")
             .fetch_one(&state.db)
             .await
@@ -640,7 +640,7 @@ mod tests {
         let res = post_form(&router, "/audit/select-entity", "siren=552100554").await;
         assert_eq!(res.status(), StatusCode::SEE_OTHER);
 
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment WHERE siren = ?")
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment WHERE siren = $1")
             .bind("552100554")
             .fetch_one(&state.db)
             .await
@@ -797,7 +797,7 @@ mod tests {
         assert!(location.starts_with("/audit/"));
         assert!(location.ends_with("/step/1"));
 
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment WHERE siren = ?")
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assessment WHERE siren = $1")
             .bind("356000000")
             .fetch_one(&state.db)
             .await
@@ -828,7 +828,7 @@ mod tests {
 
         // Une ligne assessment est creee et son blob enrichment porte le SIRET
         // choisi (context_siret pose par resolve_one(Siret)).
-        let blob: String = sqlx::query_scalar("SELECT enrichment FROM assessment WHERE siren = ?")
+        let blob: String = sqlx::query_scalar("SELECT enrichment FROM assessment WHERE siren = $1")
             .bind("356000000")
             .fetch_one(&state.db)
             .await
@@ -861,10 +861,10 @@ mod tests {
     // POST /audit au travers du router reel + wiremock sur /search.
     // -----------------------------------------------------------------------
 
-    /// Compte les lignes assessment pour un SIREN donne (la migration de demo
-    /// seede d'autres lignes, on filtre donc sur le siren teste).
+    /// Compte les lignes assessment pour un SIREN donne (base isolee par test,
+    /// on filtre tout de meme sur le siren teste par robustesse).
     async fn count_assessments(state: &AppState, siren: &str) -> i64 {
-        sqlx::query_scalar("SELECT COUNT(*) FROM assessment WHERE siren = ?")
+        sqlx::query_scalar("SELECT COUNT(*) FROM assessment WHERE siren = $1")
             .bind(siren)
             .fetch_one(&state.db)
             .await
@@ -1004,7 +1004,7 @@ mod tests {
         assert!(location.ends_with("/step/1"));
 
         // Le blob enrichment porte le SIRET de contexte (resolve_one(Siret)).
-        let blob: String = sqlx::query_scalar("SELECT enrichment FROM assessment WHERE siren = ?")
+        let blob: String = sqlx::query_scalar("SELECT enrichment FROM assessment WHERE siren = $1")
             .bind("356000000")
             .fetch_one(&state.db)
             .await
@@ -1038,8 +1038,7 @@ mod tests {
             .fetch_one(&state.db)
             .await
             .expect("comptage assessment");
-        // La migration de demo seede des lignes : on verifie surtout qu'aucune
-        // ligne pour les deux SIREN candidats n'a ete creee.
+        // On verifie qu'aucune ligne pour les deux SIREN candidats n'a ete creee.
         assert_eq!(count_assessments(&state, "503932568").await, 0);
         assert_eq!(count_assessments(&state, "510761505").await, 0);
         let _ = total;
@@ -1143,7 +1142,7 @@ mod tests {
 
     /// Lit le blob enrichment de l'unique audit cree pour ce SIREN.
     async fn enrichment_blob(state: &AppState, siren: &str) -> String {
-        sqlx::query_scalar("SELECT enrichment FROM assessment WHERE siren = ?")
+        sqlx::query_scalar("SELECT enrichment FROM assessment WHERE siren = $1")
             .bind(siren)
             .fetch_one(&state.db)
             .await
