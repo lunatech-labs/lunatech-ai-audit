@@ -1,0 +1,23 @@
+# Postgres local pour le developpement et les tests manuels.
+# Usage : `docker compose up -d` (ou `podman compose up -d`), puis `cargo run`.
+# La DATABASE_URL par defaut (.env.example) pointe sur ce service.
+# Compatible Podman : la socket Docker (/var/run/docker.sock) est honoree.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: audit
+      POSTGRES_PASSWORD: audit
+      POSTGRES_DB: audit
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U audit"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  pgdata:

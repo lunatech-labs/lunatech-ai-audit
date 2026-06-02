@@ -49,6 +49,7 @@ qu'une fois les helpers de montage portes (T-13-05). On s'appuie donc sur les TE
 **Dépend de** : T-13-01, T-13-02
 **Critère d'acceptation** : `docker compose up -d` donne un Postgres sain ; `cargo run` démarre, applique les migrations sans erreur, `GET /health` répond `ok` (le démarrage ne dépend pas des requêtes par requête).
 **Effort estimé** : ~30 min
+- [x] Réalisée
 
 ---
 
