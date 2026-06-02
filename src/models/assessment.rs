@@ -1,7 +1,9 @@
 //! Modèle d'un audit AI-Readiness en cours ou complété.
 
-use crate::error::AppResult;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+use crate::error::AppResult;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Assessment {
@@ -14,15 +16,15 @@ pub struct Assessment {
     pub enrichment: serde_json::Value,
     pub email: Option<String>,
     pub consent_recontact: bool,
-    /// Date de creation de l'audit (TEXT ISO 8601 UTC), nullable.
-    pub created_at: Option<String>,
-    /// Date de finalisation de l'audit (TEXT ISO 8601 UTC), nullable tant que
-    /// le parcours n'est pas termine.
-    pub completed_at: Option<String>,
+    /// Date de creation de l'audit (colonne `timestamptz` UTC), nullable.
+    pub created_at: Option<DateTime<Utc>>,
+    /// Date de finalisation de l'audit (colonne `timestamptz` UTC), nullable tant
+    /// que le parcours n'est pas termine.
+    pub completed_at: Option<DateTime<Utc>>,
     /// Token de partage public du rapport (base64url, 43 caracteres), nullable.
     pub report_token: Option<String>,
-    /// Date d'expiration du token de partage (TEXT ISO 8601 UTC), nullable.
-    pub report_token_expires_at: Option<String>,
+    /// Date d'expiration du token de partage (colonne `timestamptz` UTC), nullable.
+    pub report_token_expires_at: Option<DateTime<Utc>>,
     /// Locale figee a l'envoi de l'email de partage (`fr` ou `en`), nullable.
     pub report_token_locale: Option<String>,
 }
@@ -39,10 +41,10 @@ type AssessmentRow = (
     Option<String>,
     Option<String>,
     Option<bool>,
+    Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
     Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
+    Option<DateTime<Utc>>,
     Option<String>,
 );
 
@@ -85,7 +87,7 @@ impl Assessment {
     /// Charge un audit par son identifiant. Renvoie une erreur si l'audit est
     /// absent (`fetch_one`).
     pub async fn load(db: &crate::Db, id: &str) -> AppResult<Self> {
-        let sql = format!("SELECT {SELECT_COLUMNS} FROM assessment WHERE id = ?");
+        let sql = format!("SELECT {SELECT_COLUMNS} FROM assessment WHERE id = $1");
         let row: AssessmentRow = sqlx::query_as(&sql).bind(id).fetch_one(db).await?;
         Ok(Self::from_row(row))
     }
@@ -97,7 +99,7 @@ impl Assessment {
     /// applique ensuite les controles d'expiration et de completude. Reutilise
     /// le meme mapping de colonnes que [`Assessment::load`].
     pub async fn load_by_token(db: &crate::Db, token: &str) -> AppResult<Option<Self>> {
-        let sql = format!("SELECT {SELECT_COLUMNS} FROM assessment WHERE report_token = ?");
+        let sql = format!("SELECT {SELECT_COLUMNS} FROM assessment WHERE report_token = $1");
         let row: Option<AssessmentRow> =
             sqlx::query_as(&sql).bind(token).fetch_optional(db).await?;
         Ok(row.map(Self::from_row))

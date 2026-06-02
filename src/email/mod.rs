@@ -56,9 +56,7 @@ pub async fn send_report_link(state: &AppState, audit_id: &str, locale: Locale) 
     // Reference stable : date de finalisation si connue, sinon creation, sinon now.
     let reference_date = assessment
         .completed_at
-        .as_deref()
-        .or(assessment.created_at.as_deref())
-        .and_then(parse_iso)
+        .or(assessment.created_at)
         .unwrap_or(now);
     let reference = audit_reference(&assessment.id, reference_date);
 
@@ -103,11 +101,11 @@ async fn resolve_token(
     locale: Locale,
     now: DateTime<Utc>,
 ) -> AppResult<ResolvedToken> {
-    if let (Some(token_value), Some(expires_raw)) = (
+    if let (Some(token_value), Some(expires_at)) = (
         assessment.report_token.as_deref(),
-        assessment.report_token_expires_at.as_deref(),
+        assessment.report_token_expires_at,
     ) {
-        if parse_iso(expires_raw).is_some_and(|exp| exp > now) {
+        if expires_at > now {
             // Token actif : on conserve token et locale d'origine (AC #33).
             let original = assessment
                 .report_token_locale

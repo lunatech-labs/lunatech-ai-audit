@@ -286,8 +286,16 @@ mod tests {
             enrichment: json!({}),
             email: None,
             consent_recontact: false,
-            created_at: Some("2026-05-30T12:00:00+00:00".into()),
-            completed_at: Some("2026-05-30T12:00:00+00:00".into()),
+            created_at: Some(
+                chrono::DateTime::parse_from_rfc3339("2026-05-30T12:00:00+00:00")
+                    .expect("date de test valide")
+                    .with_timezone(&chrono::Utc),
+            ),
+            completed_at: Some(
+                chrono::DateTime::parse_from_rfc3339("2026-05-30T12:00:00+00:00")
+                    .expect("date de test valide")
+                    .with_timezone(&chrono::Utc),
+            ),
             report_token: None,
             report_token_expires_at: None,
             report_token_locale: None,

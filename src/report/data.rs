@@ -539,26 +539,14 @@ fn is_partial(assessment: &Assessment) -> bool {
 /// Resout l'instant d'audit servant a la fois a la portion date de la reference
 /// LUNA et au libelle `meta.audit_date` (spec 03, AC 25/26).
 ///
-/// Cascade : `completed_at` (finalisation) si parsable, sinon `created_at`, sinon
-/// l'instant courant. Le parsing ISO est tolerant : un champ illisible retombe
-/// sur la source suivante sans paniquer (pas d'`unwrap`).
+/// Cascade : `completed_at` (finalisation) si present, sinon `created_at`, sinon
+/// l'instant courant. Les colonnes `timestamptz` sont desserialisees directement
+/// en `DateTime<Utc>` par SQLx : aucun parsing ni `unwrap` n'est requis.
 fn resolve_audit_instant(assessment: &Assessment) -> chrono::DateTime<chrono::Utc> {
     assessment
         .completed_at
-        .as_deref()
-        .and_then(parse_iso)
-        .or_else(|| assessment.created_at.as_deref().and_then(parse_iso))
+        .or(assessment.created_at)
         .unwrap_or_else(chrono::Utc::now)
-}
-
-/// Parse une date ISO 8601 (RFC 3339) stockee en TEXT vers `DateTime<Utc>`.
-///
-/// Tolerante : renvoie `None` (jamais de panic) si la chaine n'est pas une date
-/// RFC 3339 valide, ce qui permet le repli sur la source suivante.
-fn parse_iso(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    chrono::DateTime::parse_from_rfc3339(raw)
-        .map(|d| d.with_timezone(&chrono::Utc))
-        .ok()
 }
 
 /// Sources de la section méthodologie, codées depuis RESEARCH_BASE.md.
@@ -615,6 +603,13 @@ mod tests {
 
     fn config() -> AppConfig {
         AppConfig::for_tests()
+    }
+
+    /// Parse une date RFC 3339 vers `DateTime<Utc>` pour les fixtures de test.
+    fn rfc3339(raw: &str) -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339(raw)
+            .expect("date de test valide")
+            .with_timezone(&chrono::Utc)
     }
 
     fn dims() -> DimensionScores {
@@ -711,8 +706,8 @@ mod tests {
         // completed_at fixe -> portion date LUNA et libelle audit_date stables et
         // identiques d'un build a l'autre (AC 25/26 : reference reproductible).
         let mut a = complete_assessment();
-        a.completed_at = Some("2026-05-30T12:00:00+00:00".to_string());
-        a.created_at = Some("2026-01-01T00:00:00+00:00".to_string());
+        a.completed_at = Some(rfc3339("2026-05-30T12:00:00+00:00"));
+        a.created_at = Some(rfc3339("2026-01-01T00:00:00+00:00"));
 
         let d1 = ReportData::build(&config(), &a, &score_with(0.0), &recs(), None, Locale::Fr)
             .expect("build 1");
@@ -753,7 +748,7 @@ mod tests {
         // completed_at absent : on retombe sur created_at.
         let mut a = complete_assessment();
         a.completed_at = None;
-        a.created_at = Some("2026-01-15T00:00:00+00:00".to_string());
+        a.created_at = Some(rfc3339("2026-01-15T00:00:00+00:00"));
         let d = ReportData::build(&config(), &a, &score_with(0.0), &recs(), None, Locale::Fr)
             .expect("build repli created_at");
         assert!(d.reference.starts_with("LUNA-20260115-"));

@@ -93,26 +93,18 @@ fn token_locale(assessment: &Assessment) -> Locale {
         .unwrap_or(Locale::Fr)
 }
 
-/// Indique si l'instant d'expiration ISO 8601 est deja passe. Tolerante : un
-/// horodatage illisible est traite comme expire (fail safe : on refuse plutot
-/// que de servir un lien dont la validite ne peut etre prouvee).
-fn is_expired(expires_at: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> bool {
-    match expires_at.and_then(parse_iso) {
+/// Indique si l'instant d'expiration est deja passe. Tolerante : une absence de
+/// date est traitee comme expiree (fail safe : on refuse plutot que de servir un
+/// lien dont la validite ne peut etre prouvee). La colonne `timestamptz` est
+/// desserialisee directement en `DateTime<Utc>` par SQLx (plus de parsing TEXT).
+fn is_expired(
+    expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    match expires_at {
         Some(deadline) => deadline <= now,
         None => true,
     }
-}
-
-/// Parse une date ISO 8601 stockee en TEXT. Accepte le RFC 3339 (format
-/// d'ecriture du token, `to_rfc3339`) et, par tolerance, le format naif SQLite
-/// `YYYY-MM-DD HH:MM:SS` (suppose UTC). Renvoie `None` sans paniquer sinon.
-fn parse_iso(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
-        return Some(dt.with_timezone(&chrono::Utc));
-    }
-    chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S")
-        .ok()
-        .map(|naive| naive.and_utc())
 }
 
 /// Sert le PDF du rapport a partir d'un token de partage (`GET /rapport/:token`).
@@ -146,10 +138,7 @@ pub async fn serve_pdf_by_token(
     let token_locale = token_locale(&assessment);
 
     // 3. Expiration (AC 19) : page 410 invitant a relancer un audit.
-    if is_expired(
-        assessment.report_token_expires_at.as_deref(),
-        chrono::Utc::now(),
-    ) {
+    if is_expired(assessment.report_token_expires_at, chrono::Utc::now()) {
         return Ok(render_expired(token_locale));
     }
 
@@ -510,17 +499,13 @@ mod integration {
     fn is_expired_traite_les_bornes_et_les_dates_illisibles() {
         use super::is_expired;
         let now = chrono::Utc::now();
-        let passe = (now - chrono::Duration::hours(1)).to_rfc3339();
-        let futur = (now + chrono::Duration::hours(1)).to_rfc3339();
-        assert!(is_expired(Some(&passe), now), "date passee = expire");
-        assert!(!is_expired(Some(&futur), now), "date future = valide");
+        let passe = now - chrono::Duration::hours(1);
+        let futur = now + chrono::Duration::hours(1);
+        assert!(is_expired(Some(passe), now), "date passee = expire");
+        assert!(!is_expired(Some(futur), now), "date future = valide");
         assert!(
             is_expired(None, now),
             "absence de date = expire (fail safe)"
-        );
-        assert!(
-            is_expired(Some("pas-une-date"), now),
-            "date illisible = expire"
         );
     }
 }
