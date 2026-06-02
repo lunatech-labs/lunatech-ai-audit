@@ -134,6 +134,8 @@ pub(crate) async fn render_audit_pdf(
     medians: Option<DimensionScores>,
     locale: crate::i18n::Locale,
 ) -> AppResult<RenderedReport> {
+    // Capture avant que `config` ne soit deplace dans la closure spawn_blocking.
+    let pdf_timeout = config.pdf_render_timeout();
     let data = tokio::task::spawn_blocking(move || -> AppResult<ReportData> {
         ReportData::build(
             &config,
@@ -151,7 +153,7 @@ pub(crate) async fn render_audit_pdf(
     // Reference deja derivee par ReportData::build de completed_at.or(created_at),
     // donc identique a celle imprimee dans le PDF et dans l'email (AC 25/26).
     let reference = data.reference.clone();
-    let bytes = pdf::render_pdf(data).await?;
+    let bytes = pdf::render_pdf(data, pdf_timeout).await?;
     Ok(RenderedReport {
         bytes,
         partial,

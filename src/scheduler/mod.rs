@@ -154,7 +154,7 @@ async fn process_closed(
     now: DateTime<Utc>,
 ) -> AppResult<bool> {
     let data = build_extended_report_data(state, campaign).await?;
-    let pdf = render_extended_pdf(data).await?;
+    let pdf = render_extended_pdf(data, state.config.pdf_render_timeout()).await?;
     // Le PDF est rendu ici pour valider le pipeline et tracer sa taille ; il est
     // resservi a la demande par la route publique tokenisee (memes ingredients).
     tracing::debug!(

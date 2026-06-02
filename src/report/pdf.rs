@@ -20,14 +20,6 @@ use crate::error::AppError;
 use crate::report::typst_env::{self, LunatechWorld, EXTENDED_REPORT_MAIN_TYP, REPORT_MAIN_TYP};
 use crate::report::{ExtendedReportData, ReportData};
 
-/// Delai maximal accorde au rendu d'un PDF (compilation Typst + export).
-///
-/// Au-dela, [`render_pdf`] renvoie [`AppError::PdfTimeout`] (AC #16). L'enveloppe
-/// 5 s est plus stricte que le SLA spec : le compilateur Typst tourne en local,
-/// le timeout 3 s des appels externes ne s'applique pas ici. Voir
-/// specs/03-rapport-pdf-client/plan.md, section "Flux principal".
-const PDF_RENDER_TIMEOUT: Duration = Duration::from_secs(5);
-
 /// Age maximal conserve dans le cache memoize global de comemo apres un rendu.
 ///
 /// `typst::compile` alimente un cache memoize GLOBAL (partage entre tous les
@@ -81,7 +73,8 @@ pub fn build(data: &ReportData) -> Result<Vec<u8>, AppError> {
 ///
 /// Le rendu ([`build`]) est CPU-bound (compilation Typst), il est donc execute
 /// dans `tokio::task::spawn_blocking` pour ne pas affamer le runtime async. Le
-/// resultat est enveloppe dans un timeout de [`PDF_RENDER_TIMEOUT`] : un
+/// resultat est enveloppe dans le timeout `timeout` (5 s par defaut en prod via
+/// `AppConfig::pdf_render_timeout`, releve en test) : un
 /// depassement renvoie [`AppError::PdfTimeout`] (AC #16). `data` est pris par
 /// valeur car la closure `spawn_blocking` exige un futur `'static` + `Send`
 /// (`ReportData` possede toutes ses donnees, il l'est).
@@ -97,10 +90,10 @@ pub fn build(data: &ReportData) -> Result<Vec<u8>, AppError> {
 ///
 /// Ce pipeline est le point d'entree unique du rendu, reutilisable tel quel par
 /// la route de telechargement et par la route publique tokenisee.
-pub async fn render_pdf(data: ReportData) -> Result<Vec<u8>, AppError> {
+pub async fn render_pdf(data: ReportData, timeout: Duration) -> Result<Vec<u8>, AppError> {
     let rendu = tokio::task::spawn_blocking(move || build(&data));
 
-    let resultat = match tokio::time::timeout(PDF_RENDER_TIMEOUT, rendu).await {
+    let resultat = match tokio::time::timeout(timeout, rendu).await {
         Ok(join_result) => join_result.map_err(|e| {
             // Erreur de join (tache annulee ou paniquee) : on la trace et on la
             // mappe proprement, jamais d'unwrap sur le JoinHandle.
@@ -108,7 +101,7 @@ pub async fn render_pdf(data: ReportData) -> Result<Vec<u8>, AppError> {
             AppError::PdfRender(format!("échec de la tâche de rendu : {e}"))
         }),
         Err(_) => {
-            tracing::error!(timeout_s = PDF_RENDER_TIMEOUT.as_secs(), "rendu PDF expiré");
+            tracing::error!(timeout_s = timeout.as_secs(), "rendu PDF expiré");
             Err(AppError::PdfTimeout)
         }
     };
@@ -154,23 +147,23 @@ pub fn build_extended(data: &ExtendedReportData) -> Result<Vec<u8>, AppError> {
 /// Rend le PDF du rapport ETENDU de facon asynchrone, avec timeout et purge cache.
 ///
 /// Strictement analogue a [`render_pdf`] : compilation CPU-bound sous
-/// `spawn_blocking`, enveloppe de timeout [`PDF_RENDER_TIMEOUT`], puis
+/// `spawn_blocking`, enveloppe par le `timeout` fourni, puis
 /// `comemo::evict` sous le verrou de compilation. Le rendu reste epingle FR au
 /// site d'appel (le `base.locale` est porte par `data`). Appele par le scheduler,
 /// pas par un handler interactif.
-pub async fn render_extended_pdf(data: ExtendedReportData) -> Result<Vec<u8>, AppError> {
+pub async fn render_extended_pdf(
+    data: ExtendedReportData,
+    timeout: Duration,
+) -> Result<Vec<u8>, AppError> {
     let rendu = tokio::task::spawn_blocking(move || build_extended(&data));
 
-    let resultat = match tokio::time::timeout(PDF_RENDER_TIMEOUT, rendu).await {
+    let resultat = match tokio::time::timeout(timeout, rendu).await {
         Ok(join_result) => join_result.map_err(|e| {
             tracing::error!(error = %e, "join de la tache de rendu PDF etendu échoué");
             AppError::PdfRender(format!("échec de la tâche de rendu etendu : {e}"))
         }),
         Err(_) => {
-            tracing::error!(
-                timeout_s = PDF_RENDER_TIMEOUT.as_secs(),
-                "rendu PDF etendu expiré"
-            );
+            tracing::error!(timeout_s = timeout.as_secs(), "rendu PDF etendu expiré");
             Err(AppError::PdfTimeout)
         }
     };
@@ -562,7 +555,9 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial(typst)]
     async fn render_pdf_renvoie_un_pdf_valide() {
-        let pdf = render_pdf(report_data_complet())
+        // Timeout genereux : le rendu compile du Typst en concurrence avec le
+        // reste de la suite, 5 s peut etre depasse sous contention CPU.
+        let pdf = render_pdf(report_data_complet(), Duration::from_secs(30))
             .await
             .expect("render_pdf doit reussir sur un ReportData complet");
         assert!(!pdf.is_empty(), "le PDF ne doit pas etre vide");
@@ -1336,7 +1331,8 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial(typst)]
     async fn render_extended_pdf_renvoie_un_pdf_valide() {
-        let pdf = render_extended_pdf(extended_report_data_complet())
+        // Timeout genereux : compile Typst concurrent au reste de la suite.
+        let pdf = render_extended_pdf(extended_report_data_complet(), Duration::from_secs(30))
             .await
             .expect("render_extended_pdf");
         assert!(pdf.starts_with(b"%PDF-"), "en-tete %PDF- attendu");

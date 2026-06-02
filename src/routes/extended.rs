@@ -513,7 +513,8 @@ pub async fn serve_extended_report(
     }
 
     let data = build_report_data(&state, &campaign).await?;
-    let pdf = crate::report::pdf::render_extended_pdf(data).await?;
+    let pdf =
+        crate::report::pdf::render_extended_pdf(data, state.config.pdf_render_timeout()).await?;
 
     Ok((
         [

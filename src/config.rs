@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 
@@ -61,6 +62,13 @@ pub struct AppConfig {
 
     /// Intervalle de scan du scheduler en secondes (defaut 900 soit 15 min).
     pub scheduler_interval_secs: u64,
+
+    /// Delai max de rendu d'un PDF Typst, en secondes (defaut 5 en prod, garde-fou
+    /// au-dela duquel `render_pdf` renvoie `PdfTimeout`). Configurable surtout pour
+    /// les tests : la suite complete compile plusieurs PDF en concurrence avec des
+    /// centaines d'autres tests, et un compile peut depasser 5 s sous contention
+    /// CPU sans que ce soit un probleme de prod. `AppConfig::for_tests` le releve.
+    pub pdf_render_timeout_secs: u64,
 }
 
 /// `Debug` ecrit a la main pour MASQUER `smtp_password` (et exclure
@@ -105,6 +113,7 @@ impl fmt::Debug for AppConfig {
             .field("smtp_login", &self.smtp_login)
             .field("smtp_password", &mask(&self.smtp_password))
             .field("scheduler_interval_secs", &self.scheduler_interval_secs)
+            .field("pdf_render_timeout_secs", &self.pdf_render_timeout_secs)
             .finish()
     }
 }
@@ -200,6 +209,9 @@ impl AppConfig {
             scheduler_interval_secs: env_or("SCHEDULER_INTERVAL_SECS", "900").parse().context(
                 "SCHEDULER_INTERVAL_SECS invalide, un nombre de secondes est attendu, par exemple 900",
             )?,
+            pdf_render_timeout_secs: env_or("PDF_RENDER_TIMEOUT_SECS", "5").parse().context(
+                "PDF_RENDER_TIMEOUT_SECS invalide, un nombre de secondes est attendu, par exemple 5",
+            )?,
         };
 
         config.validate_email_provider()?;
@@ -254,6 +266,11 @@ impl AppConfig {
         }
         Ok(())
     }
+
+    /// Delai max de rendu d'un PDF, derive de `pdf_render_timeout_secs`.
+    pub fn pdf_render_timeout(&self) -> Duration {
+        Duration::from_secs(self.pdf_render_timeout_secs)
+    }
 }
 
 #[cfg(test)]
@@ -291,6 +308,10 @@ impl AppConfig {
             smtp_login: None,
             smtp_password: None,
             scheduler_interval_secs: 900,
+            // Genereux en test : la suite compile plusieurs PDF Typst en
+            // concurrence avec des centaines d'autres tests ; 5 s (defaut prod)
+            // peut etre depasse sous contention CPU sans bug reel.
+            pdf_render_timeout_secs: 30,
         }
     }
 }
