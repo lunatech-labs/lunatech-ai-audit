@@ -183,6 +183,7 @@ qu'une fois les helpers de montage portes (T-13-05). On s'appuie donc sur les TE
 **Dépend de** : T-13-04, T-13-09, T-13-10
 **Critère d'acceptation** : les deux tests passent ; l'unicité du report_token et les bornes temporelles sont vérifiées.
 **Effort estimé** : ~40 min
+- [x] Réalisée
 
 ---
 
