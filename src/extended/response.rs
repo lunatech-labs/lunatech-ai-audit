@@ -46,14 +46,14 @@ pub async fn insert(
     sqlx::query(
         "INSERT INTO extended_response \
              (id, campaign_id, role, answers, free_text, submitted_at) \
-         VALUES (?, ?, ?, ?, ?, ?)",
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(&id)
     .bind(campaign_id)
     .bind(role.as_str())
     .bind(&answers_json)
     .bind(free_text)
-    .bind(submitted_at.to_rfc3339())
+    .bind(submitted_at)
     .execute(db)
     .await?;
 
@@ -69,9 +69,16 @@ pub async fn insert(
 
 /// Lit toutes les reponses d'une campagne.
 pub async fn list_by_campaign(db: &PgPool, campaign_id: &str) -> AppResult<Vec<ExtendedResponse>> {
-    let rows: Vec<(String, String, String, String, Option<String>, String)> = sqlx::query_as(
+    let rows: Vec<(
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        DateTime<Utc>,
+    )> = sqlx::query_as(
         "SELECT id, campaign_id, role, answers, free_text, submitted_at \
-         FROM extended_response WHERE campaign_id = ? ORDER BY submitted_at",
+         FROM extended_response WHERE campaign_id = $1 ORDER BY submitted_at",
     )
     .bind(campaign_id)
     .fetch_all(db)
@@ -86,9 +93,7 @@ pub async fn list_by_campaign(db: &PgPool, campaign_id: &str) -> AppResult<Vec<E
                     role: Role::from_str(&role)?,
                     answers: serde_json::from_str(&answers).unwrap_or(serde_json::Value::Null),
                     free_text,
-                    submitted_at: DateTime::parse_from_rfc3339(&submitted_at)
-                        .map(|dt| dt.with_timezone(&Utc))
-                        .map_err(|_| AppError::BadRequest("submitted_at illisible".to_string()))?,
+                    submitted_at,
                 })
             },
         )
@@ -102,7 +107,7 @@ pub async fn list_by_campaign(db: &PgPool, campaign_id: &str) -> AppResult<Vec<E
 pub async fn count_by_role(db: &PgPool, campaign_id: &str) -> AppResult<HashMap<Role, u32>> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "SELECT role, COUNT(*) FROM extended_response \
-         WHERE campaign_id = ? GROUP BY role",
+         WHERE campaign_id = $1 GROUP BY role",
     )
     .bind(campaign_id)
     .fetch_all(db)
@@ -120,9 +125,9 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Monte une SQLite en memoire avec les migrations appliquees et un audit
-    /// solo de reference (FK de la campagne). Une seule connexion pour partager
-    /// l'etat entre insert et lecture (meme pattern que `email::mod::tests`).
+    /// Monte un Postgres jetable (testcontainers) avec les migrations appliquees
+    /// et un audit solo de reference `a1` (FK de la campagne, appliquee par
+    /// PostgreSQL). Base isolee par test.
     async fn db_de_test() -> sqlx::PgPool {
         crate::test_support::isolated_pool_with_assessment().await
     }

@@ -24,15 +24,15 @@ const QUOTA_WINDOW_DAYS: i64 = 182;
 /// pour ne compter que les campagnes effectivement rattachees a un audit
 /// existant de cette entreprise.
 pub async fn can_create_extended(db: &PgPool, siren: &str, now: DateTime<Utc>) -> AppResult<bool> {
-    let cutoff = (now - Duration::days(QUOTA_WINDOW_DAYS)).to_rfc3339();
+    let cutoff = now - Duration::days(QUOTA_WINDOW_DAYS);
 
     let (count,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM campaign c \
          JOIN assessment a ON a.id = c.assessment_id \
-         WHERE c.siren = ? AND c.opened_at >= ?",
+         WHERE c.siren = $1 AND c.opened_at >= $2",
     )
     .bind(siren)
-    .bind(&cutoff)
+    .bind(cutoff)
     .fetch_one(db)
     .await?;
 
@@ -130,5 +130,27 @@ mod tests {
 
         // Un SIREN different n'est pas concerne par le quota.
         assert!(can_create_extended(&db, "987654321", now).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn borne_exacte_182_jours_refusee() {
+        // Borne inclusive : une campagne ouverte il y a EXACTEMENT 182 jours
+        // (opened_at == cutoff) tombe dans la fenetre (`opened_at >= cutoff`) et
+        // bloque donc une nouvelle campagne. `now` est partage pour que la borne
+        // soit deterministe.
+        let db = db_de_test().await;
+        let now = Utc::now();
+        campaign::insert(
+            &db,
+            "a1",
+            "123456789",
+            "boss@example.test",
+            Locale::Fr,
+            now - Duration::days(QUOTA_WINDOW_DAYS),
+        )
+        .await
+        .unwrap();
+
+        assert!(!can_create_extended(&db, "123456789", now).await.unwrap());
     }
 }

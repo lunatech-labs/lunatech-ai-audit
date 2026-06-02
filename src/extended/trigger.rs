@@ -44,7 +44,7 @@ pub fn should_close(campaign: &Campaign, responses_count: usize, now: DateTime<U
 /// - Sinon on passe `state = 'closed'`, on pose `closed_at = now` et on renvoie
 ///   `CampaignState::Closed`.
 ///
-/// La transition se fait par un `UPDATE ... WHERE id = ? AND state = 'open'`,
+/// La transition se fait par un `UPDATE ... WHERE id = $2 AND state = 'open'`,
 /// qui ne touche la ligne qu'une seule fois (garde contre le double traitement,
 /// plan section "Declenchement differe").
 pub async fn close_and_mark(
@@ -62,9 +62,9 @@ pub async fn close_and_mark(
     }
 
     sqlx::query(
-        "UPDATE campaign SET state = 'closed', closed_at = ? WHERE id = ? AND state = 'open'",
+        "UPDATE campaign SET state = 'closed', closed_at = $1 WHERE id = $2 AND state = 'open'",
     )
-    .bind(now.to_rfc3339())
+    .bind(now)
     .bind(&campaign.id)
     .execute(db)
     .await?;

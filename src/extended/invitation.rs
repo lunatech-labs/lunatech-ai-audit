@@ -99,7 +99,7 @@ pub async fn insert_with_token(
 
     sqlx::query(
         "INSERT INTO invitation (id, campaign_id, token, expected_role, invitee_email) \
-         VALUES (?, ?, ?, ?, ?)",
+         VALUES ($1, $2, $3, $4, $5)",
     )
     .bind(&id)
     .bind(campaign_id)
@@ -127,10 +127,10 @@ pub async fn find_by_token(db: &PgPool, token: &str) -> AppResult<Option<Invitat
         Option<String>,
         String,
         Option<String>,
-        Option<String>,
+        Option<DateTime<Utc>>,
     )> = sqlx::query_as(
         "SELECT id, campaign_id, token, expected_role, invitee_email, responded_at \
-             FROM invitation WHERE token = ?",
+             FROM invitation WHERE token = $1",
     )
     .bind(token)
     .fetch_optional(db)
@@ -143,13 +143,13 @@ pub async fn find_by_token(db: &PgPool, token: &str) -> AppResult<Option<Invitat
             token,
             expected_role: Role::from_str(&role)?,
             invitee_email: email,
-            responded_at: parse_dt(responded_at.as_deref()),
+            responded_at,
         })),
         None => Ok(None),
     }
 }
 
-/// Liste les invitations d'une campagne, dans l'ordre d'insertion (rowid).
+/// Liste les invitations d'une campagne, dans l'ordre d'insertion (colonne `ord`).
 ///
 /// Sert a reafficher au commanditaire les liens d'invitation a partager (page de
 /// suivi). Les invitations purgees (token a `None` apres J+30) sont incluses
@@ -162,10 +162,10 @@ pub async fn list_by_campaign(db: &PgPool, campaign_id: &str) -> AppResult<Vec<I
         Option<String>,
         String,
         Option<String>,
-        Option<String>,
+        Option<DateTime<Utc>>,
     )> = sqlx::query_as(
         "SELECT id, campaign_id, token, expected_role, invitee_email, responded_at \
-             FROM invitation WHERE campaign_id = ? ORDER BY rowid",
+             FROM invitation WHERE campaign_id = $1 ORDER BY ord",
     )
     .bind(campaign_id)
     .fetch_all(db)
@@ -179,7 +179,7 @@ pub async fn list_by_campaign(db: &PgPool, campaign_id: &str) -> AppResult<Vec<I
                 token,
                 expected_role: Role::from_str(&role)?,
                 invitee_email: email,
-                responded_at: parse_dt(responded_at.as_deref()),
+                responded_at,
             })
         })
         .collect()
@@ -190,18 +190,12 @@ pub async fn list_by_campaign(db: &PgPool, campaign_id: &str) -> AppResult<Vec<I
 /// Idempotent au sens ou un second appel reecrit simplement `responded_at`.
 /// La verification du flag (deja repondu) reste a l'appelant.
 pub async fn mark_responded(db: &PgPool, id: &str, now: DateTime<Utc>) -> AppResult<()> {
-    sqlx::query("UPDATE invitation SET responded_at = ? WHERE id = ?")
-        .bind(now.to_rfc3339())
+    sqlx::query("UPDATE invitation SET responded_at = $1 WHERE id = $2")
+        .bind(now)
         .bind(id)
         .execute(db)
         .await?;
     Ok(())
-}
-
-/// Parse une date RFC3339 stockee en TEXT, tolerant a l'absence.
-fn parse_dt(s: Option<&str>) -> Option<DateTime<Utc>> {
-    s.and_then(|v| DateTime::parse_from_rfc3339(v).ok())
-        .map(|dt| dt.with_timezone(&Utc))
 }
 
 #[cfg(test)]
@@ -229,5 +223,45 @@ mod tests {
     fn role_serialise_en_minuscules() {
         let json = serde_json::to_string(&Role::Decideur).unwrap();
         assert_eq!(json, "\"decideur\"");
+    }
+
+    /// Verifie le point le plus sensible du portage PostgreSQL : `list_by_campaign`
+    /// rend les invitations dans l'ORDRE D'INSERTION. SQLite triait sur `rowid`,
+    /// PostgreSQL n'en a pas ; on s'appuie sur la colonne `ord bigserial` (migration
+    /// 0002) via `ORDER BY ord`. Ce test echouerait si le tri retombait sur un ordre
+    /// non deterministe (ex tri par id UUID aleatoire).
+    #[tokio::test]
+    async fn list_by_campaign_preserve_l_ordre_d_insertion() {
+        let db = crate::test_support::isolated_pool_with_assessment().await;
+        let campaign = crate::extended::campaign::insert(
+            &db,
+            "a1",
+            "123456789",
+            "boss@example.test",
+            crate::i18n::Locale::Fr,
+            Utc::now(),
+        )
+        .await
+        .unwrap();
+
+        // Insertion dans un ordre precis de roles distincts.
+        let ordre = [Role::Decideur, Role::Manager, Role::Technique];
+        for (i, role) in ordre.iter().enumerate() {
+            insert(
+                &db,
+                &campaign.id,
+                *role,
+                Some(&format!("invite{i}@example.test")),
+            )
+            .await
+            .unwrap();
+        }
+
+        let listees = list_by_campaign(&db, &campaign.id).await.unwrap();
+        let roles: Vec<Role> = listees.iter().map(|inv| inv.expected_role).collect();
+        assert_eq!(
+            roles, ordre,
+            "l'ordre d'insertion doit etre preserve (ORDER BY ord)"
+        );
     }
 }
