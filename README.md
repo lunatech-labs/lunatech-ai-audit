@@ -140,3 +140,7 @@ L'application est concue pour un deploiement Rust sur Clever Cloud. Points cles 
 ## Methodologie
 
 Le score combine trois sources triangulees (signaux externes, declaratif, cas d'usage). Referentiel : 6 piliers du Cisco AI Readiness Index ; niveaux de maturite derives du AI-CAM (Bruton et al. 2023). Voir `specs/00-foundations/SCORING.md` et `RESEARCH_BASE.md`.
+
+## Licence
+
+Distribue sous licence Apache 2.0. Voir le fichier [LICENSE](LICENSE) pour le texte complet.
