@@ -18,6 +18,37 @@
 //! Defensif : une erreur sur une campagne est tracee en `error!` et n'interrompt
 //! ni le traitement des autres campagnes ni la boucle. Le `now` vient de
 //! `Utc::now()`. Voir `specs/02-multi-respondent/plan.md`, "Declenchement differe".
+//!
+//! # Modele de concurrence (deploiement multi-instance)
+//!
+//! On RECOMMANDE de scaler le service a UNE instance (voir le README, section
+//! deploiement). Cette recommandation tient a l'EFFICACITE, pas a la correction :
+//! Tokio n'a rien a voir ici, le souci serait la coordination entre PROCESS si
+//! plusieurs instances faisaient tourner cette boucle en parallele sur la meme
+//! base.
+//!
+//! Or les trois etapes sont deja sures en concurrence, par construction base :
+//!
+//! - CLOTURE : `close_and_mark` fait un `UPDATE ... WHERE id = $ AND state =
+//!   'open'`, idempotent (deux executions aboutissent au meme etat).
+//! - RAPPORT : schema claim-then-send. `campaign::claim_report` pose
+//!   `report_sent` sous garde `WHERE state = 'closed'` et renvoie
+//!   `rows_affected() == 1` : une seule execution gagne le claim, donc UN SEUL
+//!   email part. Un claim perdu court-circuite l'envoi.
+//! - PURGE : `purge_expired` est un `UPDATE ... WHERE state = 'report_sent' AND
+//!   report_sent_at < cutoff` transactionnel, idempotent.
+//!
+//! Le seul cout d'un multi-instance NAIF est donc du travail GASPILLE : chaque
+//! instance scanne, et pour l'etape rapport le PDF est rendu AVANT le claim,
+//! donc les perdants rendent un PDF pour rien (jamais envoye). Pas d'incorrection,
+//! mais du CPU perdu.
+//!
+//! Pour un multi-instance propre (par ordre d'effort) : (1) verrou consultatif
+//! Postgres `pg_try_advisory_lock` en tete de tick, seule l'instance qui l'obtient
+//! scanne ; (2) deplacer le claim AVANT le rendu du PDF pour que les perdants ne
+//! rendent rien ; (3) `SELECT ... FOR UPDATE SKIP LOCKED` pour distribuer les
+//! campagnes en file de travail ; (4) sortir le scheduler de l'app web (worker
+//! dedie mono-instance ou cron externe) et laisser le web scaler librement.
 
 use std::time::Duration;
 
