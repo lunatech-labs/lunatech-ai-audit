@@ -179,7 +179,6 @@ fn format_expiry(date: DateTime<Utc>, locale: Locale) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::AppConfig;
     use chrono::TimeZone;
     use std::sync::Arc;
 
@@ -202,13 +201,7 @@ mod tests {
         .await
         .expect("insertion audit");
 
-        AppState {
-            config: AppConfig::for_tests(),
-            db,
-            http: reqwest::Client::new(),
-            token_cache: Arc::new(tokio::sync::RwLock::new(None)),
-            email: Arc::new(stub),
-        }
+        crate::test_support::app_state(db, Arc::new(stub))
     }
 
     #[tokio::test]

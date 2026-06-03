@@ -581,7 +581,6 @@ async fn build_report_data(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::AppConfig;
     use crate::email::StubProvider;
     use crate::i18n::Locale;
     use std::sync::Arc;
@@ -590,13 +589,7 @@ mod tests {
         let db = crate::test_support::isolated_pool_with_assessment().await;
 
         let stub = StubProvider::new();
-        let state = AppState {
-            config: AppConfig::for_tests(),
-            db,
-            http: reqwest::Client::new(),
-            token_cache: Arc::new(tokio::sync::RwLock::new(None)),
-            email: Arc::new(stub.clone()),
-        };
+        let state = crate::test_support::app_state(db, Arc::new(stub.clone()));
         (state, stub)
     }
 
@@ -845,7 +838,6 @@ mod tests {
 #[cfg(test)]
 mod e2e {
     use super::*;
-    use crate::config::AppConfig;
     use crate::email::{EmailProvider, OutgoingEmail, StubProvider};
     use crate::extended::campaign::{self, CampaignState};
     use axum::body::Body;
@@ -892,13 +884,7 @@ mod e2e {
         .await
         .expect("seed assessment complet");
 
-        let state = AppState {
-            config: AppConfig::for_tests(),
-            db,
-            http: reqwest::Client::new(),
-            token_cache: Arc::new(tokio::sync::RwLock::new(None)),
-            email,
-        };
+        let state = crate::test_support::app_state(db, email);
         let router = crate::routes::router(state.clone());
         (state, stub, router)
     }

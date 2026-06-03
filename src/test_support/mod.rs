@@ -141,6 +141,77 @@ pub async fn isolated_pool_with_assessment() -> PgPool {
     pool
 }
 
+/// Parse un littéral RFC 3339 en `DateTime<Utc>` pour les fixtures de test.
+/// Centralise la conversion des dates de test depuis le passage aux colonnes
+/// `timestamptz` (spec 13). Panique avec un message clair si le littéral est
+/// invalide (code de test).
+pub(crate) fn rfc3339(raw: &str) -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .expect("date de test RFC 3339 valide")
+        .with_timezone(&chrono::Utc)
+}
+
+/// Construit un `AppState` de test sur la base fournie, avec un provider email
+/// donne. Factorise le litteral repete dans les tests (config de test, client
+/// HTTP neuf, cache de token vide).
+pub(crate) fn app_state(
+    db: sqlx::PgPool,
+    email: std::sync::Arc<dyn crate::email::EmailProvider>,
+) -> crate::AppState {
+    crate::AppState {
+        config: crate::config::AppConfig::for_tests(),
+        db,
+        http: reqwest::Client::new(),
+        token_cache: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
+        email,
+    }
+}
+
+/// Seede une campagne en etat `report_sent` (avec une invitation et une reponse)
+/// pour `a1`, `report_sent_at` au moment donne. Renvoie l'id de campagne.
+pub(crate) async fn seed_campaign_report_sent(
+    db: &sqlx::PgPool,
+    report_sent_at: chrono::DateTime<chrono::Utc>,
+) -> String {
+    use crate::extended::invitation::Role;
+    use crate::extended::{campaign, invitation, response};
+    use crate::i18n::Locale;
+
+    let c = campaign::insert(
+        db,
+        "a1",
+        "123456789",
+        "boss@example.test",
+        Locale::Fr,
+        report_sent_at - chrono::Duration::days(7),
+    )
+    .await
+    .expect("insertion campagne");
+
+    invitation::insert(db, &c.id, Role::Decideur, Some("invite@example.test"))
+        .await
+        .expect("insertion invitation");
+    response::insert(
+        db,
+        &c.id,
+        Role::Decideur,
+        &serde_json::json!({"q3_stage": 3}),
+        None,
+        chrono::Utc::now(),
+    )
+    .await
+    .expect("insertion reponse");
+
+    sqlx::query("UPDATE campaign SET state = 'report_sent', report_sent_at = $1 WHERE id = $2")
+        .bind(report_sent_at)
+        .bind(&c.id)
+        .execute(db)
+        .await
+        .expect("passage en report_sent");
+
+    c.id
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,15 +255,13 @@ mod tests {
 #[cfg(test)]
 mod migration_tests {
     use super::*;
-    use crate::config::AppConfig;
     use crate::email::StubProvider;
     use crate::extended::campaign::{self, Campaign, CampaignState};
+    use crate::extended::purge;
     use crate::extended::trigger;
-    use crate::extended::{invitation, purge, response};
     use crate::i18n::Locale;
     use crate::AppState;
     use chrono::{DateTime, Duration, SubsecRound, TimeZone, Utc};
-    use serde_json::json;
     use std::sync::Arc;
 
     /// Insere un assessment minimal respectant les NOT NULL (`id`, `siren`,
@@ -215,13 +284,10 @@ mod migration_tests {
     /// Monte un `AppState` de test branche sur une base ephemere avec l'assessment
     /// de reference `a1` deja seede (pre-requis FOREIGN KEY de `campaign`).
     async fn state_de_test() -> AppState {
-        AppState {
-            config: AppConfig::for_tests(),
-            db: isolated_pool_with_assessment().await,
-            http: reqwest::Client::new(),
-            token_cache: Arc::new(tokio::sync::RwLock::new(None)),
-            email: Arc::new(StubProvider::new()),
-        }
+        super::app_state(
+            isolated_pool_with_assessment().await,
+            Arc::new(StubProvider::new()),
+        )
     }
 
     // ----------------------------------------------------------------------
@@ -506,43 +572,6 @@ mod migration_tests {
     /// Cree une campagne `report_sent` avec le `report_sent_at` voulu et une
     /// reponse agregee, pour eprouver la borne de purge cote base.
     async fn campagne_report_sent(state: &AppState, report_sent_at: DateTime<Utc>) -> String {
-        let c = campaign::insert(
-            &state.db,
-            "a1",
-            "123456789",
-            "boss@example.test",
-            Locale::Fr,
-            report_sent_at - Duration::days(7),
-        )
-        .await
-        .expect("insertion campagne");
-
-        invitation::insert(
-            &state.db,
-            &c.id,
-            crate::extended::invitation::Role::Decideur,
-            Some("invite@example.test"),
-        )
-        .await
-        .expect("insertion invitation");
-        response::insert(
-            &state.db,
-            &c.id,
-            crate::extended::invitation::Role::Decideur,
-            &json!({"q3_stage": 3}),
-            None,
-            Utc::now(),
-        )
-        .await
-        .expect("insertion reponse");
-
-        sqlx::query("UPDATE campaign SET state = 'report_sent', report_sent_at = $1 WHERE id = $2")
-            .bind(report_sent_at)
-            .bind(&c.id)
-            .execute(&state.db)
-            .await
-            .expect("passage en report_sent");
-
-        c.id
+        super::seed_campaign_report_sent(&state.db, report_sent_at).await
     }
 }

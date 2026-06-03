@@ -848,13 +848,7 @@ mod tests {
         .execute(&db)
         .await
         .expect("insertion audit");
-        AppState {
-            config: crate::config::AppConfig::for_tests(),
-            db,
-            http: reqwest::Client::new(),
-            token_cache: Arc::new(tokio::sync::RwLock::new(None)),
-            email: Arc::new(crate::email::StubProvider::new()),
-        }
+        crate::test_support::app_state(db, Arc::new(crate::email::StubProvider::new()))
     }
 
     async fn completed_at(state: &AppState) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -894,10 +888,7 @@ mod tests {
             .execute(&base.db)
             .await
             .expect("ajout email sur l'audit");
-        AppState {
-            email: provider,
-            ..base
-        }
+        crate::test_support::app_state(base.db, provider)
     }
 
     // AC 21 : meme si l'envoi du lien echoue cote provider, send_report_link doit

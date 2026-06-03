@@ -276,7 +276,6 @@ async fn send_report_email(state: &AppState, campaign: &Campaign, token: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::AppConfig;
     use crate::email::StubProvider;
     use crate::extended::campaign;
     use crate::extended::invitation::{self, Role};
@@ -292,13 +291,7 @@ mod tests {
         seed_assessment(&db).await;
 
         let stub = StubProvider::new();
-        let state = AppState {
-            config: AppConfig::for_tests(),
-            db,
-            http: reqwest::Client::new(),
-            token_cache: Arc::new(tokio::sync::RwLock::new(None)),
-            email: Arc::new(stub.clone()),
-        };
+        let state = crate::test_support::app_state(db, Arc::new(stub.clone()));
         (state, stub)
     }
 
@@ -312,11 +305,7 @@ mod tests {
                   $2, now())",
         )
         .bind(answers_complet())
-        .bind(
-            chrono::DateTime::parse_from_rfc3339("2026-05-01T10:00:00+00:00")
-                .unwrap()
-                .with_timezone(&Utc),
-        )
+        .bind(crate::test_support::rfc3339("2026-05-01T10:00:00+00:00"))
         .execute(db)
         .await
         .expect("seed assessment");
@@ -482,13 +471,7 @@ mod tests {
         let db = crate::test_support::isolated_pool().await;
         seed_assessment(&db).await;
 
-        let state = AppState {
-            config: AppConfig::for_tests(),
-            db,
-            http: reqwest::Client::new(),
-            token_cache: Arc::new(tokio::sync::RwLock::new(None)),
-            email: Arc::new(FailingProvider),
-        };
+        let state = crate::test_support::app_state(db, Arc::new(FailingProvider));
         let now = Utc::now();
         let cid = campagne_ouverte(&state, now, 3).await;
 

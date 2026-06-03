@@ -258,18 +258,11 @@ pub async fn download_pdf(
 #[cfg(test)]
 mod integration {
     use super::download_pdf;
-    use crate::config::AppConfig;
     use crate::i18n::{Locale, LocaleExt};
     use crate::AppState;
     use axum::extract::{Path, State};
     use axum::http::{header, StatusCode};
     use axum::response::Response;
-
-    // Config de test alignee sur celle des tests de `report/pdf.rs` : bases d'API
-    // vides (aucun appel reseau dans ces tests), couleurs de marque renseignees.
-    fn config_test() -> AppConfig {
-        AppConfig::for_tests()
-    }
 
     // Identifiants et SIREN des deux seeds, reutilises dans les assertions.
     const ID_COMPLET: &str = "11111111-1111-1111-1111-111111111111";
@@ -339,13 +332,7 @@ mod integration {
         .await
         .expect("insertion de l'audit partiel");
 
-        AppState {
-            config: config_test(),
-            db,
-            http: reqwest::Client::new(),
-            token_cache: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
-            email: std::sync::Arc::new(crate::email::StubProvider::new()),
-        }
+        crate::test_support::app_state(db, std::sync::Arc::new(crate::email::StubProvider::new()))
     }
 
     // Lit l'en-tete `name` de la reponse en str, ou panique avec un message FR.

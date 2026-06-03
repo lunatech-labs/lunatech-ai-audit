@@ -605,13 +605,6 @@ mod tests {
         AppConfig::for_tests()
     }
 
-    /// Parse une date RFC 3339 vers `DateTime<Utc>` pour les fixtures de test.
-    fn rfc3339(raw: &str) -> chrono::DateTime<chrono::Utc> {
-        chrono::DateTime::parse_from_rfc3339(raw)
-            .expect("date de test valide")
-            .with_timezone(&chrono::Utc)
-    }
-
     fn dims() -> DimensionScores {
         DimensionScores {
             strategy: 40.0,
@@ -706,8 +699,8 @@ mod tests {
         // completed_at fixe -> portion date LUNA et libelle audit_date stables et
         // identiques d'un build a l'autre (AC 25/26 : reference reproductible).
         let mut a = complete_assessment();
-        a.completed_at = Some(rfc3339("2026-05-30T12:00:00+00:00"));
-        a.created_at = Some(rfc3339("2026-01-01T00:00:00+00:00"));
+        a.completed_at = Some(crate::test_support::rfc3339("2026-05-30T12:00:00+00:00"));
+        a.created_at = Some(crate::test_support::rfc3339("2026-01-01T00:00:00+00:00"));
 
         let d1 = ReportData::build(&config(), &a, &score_with(0.0), &recs(), None, Locale::Fr)
             .expect("build 1");
@@ -748,7 +741,7 @@ mod tests {
         // completed_at absent : on retombe sur created_at.
         let mut a = complete_assessment();
         a.completed_at = None;
-        a.created_at = Some(rfc3339("2026-01-15T00:00:00+00:00"));
+        a.created_at = Some(crate::test_support::rfc3339("2026-01-15T00:00:00+00:00"));
         let d = ReportData::build(&config(), &a, &score_with(0.0), &recs(), None, Locale::Fr)
             .expect("build repli created_at");
         assert!(d.reference.starts_with("LUNA-20260115-"));

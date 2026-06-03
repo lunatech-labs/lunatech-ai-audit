@@ -16,3 +16,6 @@ dist/
 
 # Artefact d apercu PDF (genere par cargo test ecrit_un_pdf_exemple)
 sample-report.pdf
+
+# Etat runtime du harness Claude Code (lock des taches planifiees)
+.claude/scheduled_tasks.lock

@@ -130,13 +130,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Monte un Postgres jetable (testcontainers) avec les migrations appliquees
-    /// et un audit solo de reference `a1` (FK de la campagne, appliquee par
-    /// PostgreSQL). Base isolee par test.
-    async fn db_de_test() -> sqlx::PgPool {
-        crate::test_support::isolated_pool_with_assessment().await
-    }
-
     async fn campagne_de_test(db: &PgPool) -> String {
         let c = crate::extended::campaign::insert(
             db,
@@ -153,7 +146,7 @@ mod tests {
 
     #[tokio::test]
     async fn insert_relit_et_compte_par_role() {
-        let db = db_de_test().await;
+        let db = crate::test_support::isolated_pool_with_assessment().await;
         let cid = campagne_de_test(&db).await;
         let now = Utc::now();
 
@@ -188,7 +181,7 @@ mod tests {
 
     #[tokio::test]
     async fn relecture_preserve_les_answers_json() {
-        let db = db_de_test().await;
+        let db = crate::test_support::isolated_pool_with_assessment().await;
         let cid = campagne_de_test(&db).await;
         insert(
             &db,

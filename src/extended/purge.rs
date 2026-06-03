@@ -72,64 +72,23 @@ pub async fn purge_expired(state: &AppState, now: DateTime<Utc>) -> AppResult<u6
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::AppConfig;
     use crate::email::StubProvider;
     use crate::extended::campaign::CampaignState;
-    use crate::extended::invitation::Role;
-    use crate::extended::{campaign, invitation, response};
-    use crate::i18n::Locale;
-    use serde_json::json;
+    use crate::extended::{campaign, response};
     use sqlx::PgPool;
     use std::sync::Arc;
 
     async fn state_de_test() -> AppState {
-        let db = crate::test_support::isolated_pool_with_assessment().await;
-
-        AppState {
-            config: AppConfig::for_tests(),
-            db,
-            http: reqwest::Client::new(),
-            token_cache: Arc::new(tokio::sync::RwLock::new(None)),
-            email: Arc::new(StubProvider::new()),
-        }
+        crate::test_support::app_state(
+            crate::test_support::isolated_pool_with_assessment().await,
+            Arc::new(StubProvider::new()),
+        )
     }
 
     /// Cree une campagne `report_sent` avec un `report_sent_at` donne, une
     /// invitation nominative et une reponse agregee. Renvoie l'id de campagne.
     async fn campagne_report_sent(db: &PgPool, report_sent_at: DateTime<Utc>) -> String {
-        let c = campaign::insert(
-            db,
-            "a1",
-            "123456789",
-            "boss@example.test",
-            Locale::Fr,
-            report_sent_at - Duration::days(7),
-        )
-        .await
-        .unwrap();
-
-        invitation::insert(db, &c.id, Role::Decideur, Some("invite@example.test"))
-            .await
-            .unwrap();
-        response::insert(
-            db,
-            &c.id,
-            Role::Decideur,
-            &json!({"q3_stage": 3}),
-            None,
-            Utc::now(),
-        )
-        .await
-        .unwrap();
-
-        sqlx::query("UPDATE campaign SET state = 'report_sent', report_sent_at = $1 WHERE id = $2")
-            .bind(report_sent_at)
-            .bind(&c.id)
-            .execute(db)
-            .await
-            .unwrap();
-
-        c.id
+        crate::test_support::seed_campaign_report_sent(db, report_sent_at).await
     }
 
     #[tokio::test]

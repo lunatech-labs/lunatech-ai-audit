@@ -189,7 +189,6 @@ pub async fn serve_pdf_by_token(
 #[cfg(test)]
 mod integration {
     use super::serve_pdf_by_token;
-    use crate::config::AppConfig;
     use crate::AppState;
     use axum::extract::{Path, State};
     use axum::http::{header, StatusCode};
@@ -200,24 +199,8 @@ mod integration {
     const TOKEN_EXPIRE: &str = "expireXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX";
     const TOKEN_PARTIEL: &str = "partielXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX";
 
-    fn config_test() -> AppConfig {
-        AppConfig::for_tests()
-    }
-
     fn app_state(db: sqlx::PgPool) -> AppState {
-        AppState {
-            config: config_test(),
-            db,
-            http: reqwest::Client::new(),
-            token_cache: std::sync::Arc::new(tokio::sync::RwLock::new(None)),
-            email: std::sync::Arc::new(crate::email::StubProvider::new()),
-        }
-    }
-
-    // Renvoie un pool sur une base PostgreSQL jetable (table assessment issue des
-    // migrations).
-    async fn db_de_test() -> sqlx::PgPool {
-        crate::test_support::isolated_pool().await
+        crate::test_support::app_state(db, std::sync::Arc::new(crate::email::StubProvider::new()))
     }
 
     // Jeu de reponses complet (memes cles que les tests de report.rs).
@@ -237,14 +220,6 @@ mod integration {
             "q15_horizon": "3_6"
         })
         .to_string()
-    }
-
-    // Parse une date RFC 3339 de test en DateTime<Utc> (les seeds passent des dates
-    // litterales, les colonnes sont des timestamptz).
-    fn dt(rfc3339: &str) -> chrono::DateTime<chrono::Utc> {
-        chrono::DateTime::parse_from_rfc3339(rfc3339)
-            .expect("date de test RFC 3339 valide")
-            .with_timezone(&chrono::Utc)
     }
 
     // Insere un audit tokenise. `completed_at` et `expires_at` (ISO RFC 3339) sont
@@ -269,12 +244,12 @@ mod integration {
         .bind("Acme")
         .bind("62.01Z")
         .bind("PE")
-        .bind(dt("2026-05-01T10:00:00+00:00"))
+        .bind(crate::test_support::rfc3339("2026-05-01T10:00:00+00:00"))
         .bind(answers_complet())
         .bind("{}")
-        .bind(completed_at.map(dt))
+        .bind(completed_at.map(crate::test_support::rfc3339))
         .bind(token)
-        .bind(dt(expires_at))
+        .bind(crate::test_support::rfc3339(expires_at))
         .bind(locale)
         .execute(db)
         .await
@@ -320,7 +295,7 @@ mod integration {
     // TOKEN INCONNU : format valide mais absent en base -> page 404 sobre.
     #[tokio::test]
     async fn token_inconnu_renvoie_404() {
-        let db = db_de_test().await;
+        let db = crate::test_support::isolated_pool().await;
         let state = app_state(db);
 
         let response = serve_pdf_by_token(State(state), Path(TOKEN_VALIDE.to_string()))
@@ -342,7 +317,7 @@ mod integration {
     #[tokio::test]
     #[serial_test::serial(typst)]
     async fn token_valide_audit_complet_renvoie_200_pdf() {
-        let db = db_de_test().await;
+        let db = crate::test_support::isolated_pool().await;
         inserer_audit(
             &db,
             "11111111-1111-1111-1111-111111111111",
@@ -389,7 +364,7 @@ mod integration {
     #[tokio::test]
     #[serial_test::serial(typst)]
     async fn token_locale_en_rend_tout_de_meme_fr() {
-        let db = db_de_test().await;
+        let db = crate::test_support::isolated_pool().await;
         inserer_audit(
             &db,
             "33333333-3333-3333-3333-333333333333",
@@ -419,7 +394,7 @@ mod integration {
     // TOKEN EXPIRE : 410 + page localisee invitant a relancer un audit (AC 19).
     #[tokio::test]
     async fn token_expire_renvoie_410() {
-        let db = db_de_test().await;
+        let db = crate::test_support::isolated_pool().await;
         inserer_audit(
             &db,
             "22222222-2222-2222-2222-222222222222",
@@ -455,7 +430,7 @@ mod integration {
     // un audit finalise ; ce cas est anormal et refuse).
     #[tokio::test]
     async fn token_audit_non_complete_renvoie_409() {
-        let db = db_de_test().await;
+        let db = crate::test_support::isolated_pool().await;
         inserer_audit(
             &db,
             "44444444-4444-4444-4444-444444444444",

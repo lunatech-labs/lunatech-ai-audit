@@ -57,13 +57,9 @@ mod tests {
     use crate::extended::campaign;
     use crate::i18n::Locale;
 
-    async fn db_de_test() -> sqlx::PgPool {
-        crate::test_support::isolated_pool_with_assessment().await
-    }
-
     #[tokio::test]
     async fn premiere_campagne_autorisee() {
-        let db = db_de_test().await;
+        let db = crate::test_support::isolated_pool_with_assessment().await;
         assert!(can_create_extended(&db, "123456789", Utc::now())
             .await
             .unwrap());
@@ -72,7 +68,7 @@ mod tests {
 
     #[tokio::test]
     async fn deuxieme_dans_les_six_mois_refusee() {
-        let db = db_de_test().await;
+        let db = crate::test_support::isolated_pool_with_assessment().await;
         let now = Utc::now();
         // Campagne ouverte il y a 5 mois (dans la fenetre).
         campaign::insert(
@@ -95,7 +91,7 @@ mod tests {
 
     #[tokio::test]
     async fn deuxieme_apres_six_mois_autorisee() {
-        let db = db_de_test().await;
+        let db = crate::test_support::isolated_pool_with_assessment().await;
         let now = Utc::now();
         // Campagne ouverte il y a 7 mois (hors fenetre).
         campaign::insert(
@@ -115,7 +111,7 @@ mod tests {
 
     #[tokio::test]
     async fn autre_siren_non_bloque() {
-        let db = db_de_test().await;
+        let db = crate::test_support::isolated_pool_with_assessment().await;
         let now = Utc::now();
         campaign::insert(
             &db,
@@ -138,7 +134,7 @@ mod tests {
         // (opened_at == cutoff) tombe dans la fenetre (`opened_at >= cutoff`) et
         // bloque donc une nouvelle campagne. `now` est partage pour que la borne
         // soit deterministe.
-        let db = db_de_test().await;
+        let db = crate::test_support::isolated_pool_with_assessment().await;
         let now = Utc::now();
         campaign::insert(
             &db,

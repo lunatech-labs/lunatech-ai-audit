@@ -40,7 +40,7 @@ type AssessmentRow = (
     Option<String>,
     Option<String>,
     Option<String>,
-    Option<bool>,
+    bool,
     Option<DateTime<Utc>>,
     Option<DateTime<Utc>>,
     Option<String>,
@@ -75,7 +75,7 @@ impl Assessment {
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_else(|| serde_json::json!({})),
             email: row.7,
-            consent_recontact: row.8.unwrap_or(false),
+            consent_recontact: row.8,
             created_at: row.9,
             completed_at: row.10,
             report_token: row.11,

@@ -118,13 +118,9 @@ mod tests {
         assert!(should_close(&c, 0, opened + Duration::days(8)));
     }
 
-    async fn db_de_test() -> sqlx::PgPool {
-        crate::test_support::isolated_pool_with_assessment().await
-    }
-
     #[tokio::test]
     async fn close_and_mark_idempotent() {
-        let db = db_de_test().await;
+        let db = crate::test_support::isolated_pool_with_assessment().await;
         let now = Utc::now();
         // Campagne ouverte il y a 8 jours : l'echeance est franchie.
         let c = campaign::insert(
@@ -155,7 +151,7 @@ mod tests {
 
     #[tokio::test]
     async fn close_and_mark_ne_clot_pas_si_critere_absent() {
-        let db = db_de_test().await;
+        let db = crate::test_support::isolated_pool_with_assessment().await;
         let now = Utc::now();
         let c = campaign::insert(&db, "a1", "123456789", "boss@example.test", Locale::Fr, now)
             .await
