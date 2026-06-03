@@ -847,42 +847,16 @@ mod e2e {
     use std::sync::Arc;
     use tower::ServiceExt;
 
-    /// Monte un `AppState` de test (SQLite memoire mono-connexion + migrations),
-    /// seede un audit solo COMPLET (answers et `completed_at` requis pour que
-    /// `ReportData::build` rende un PDF non degrade), et renvoie l'etat, le
-    /// `StubProvider` clone (inspection des envois) et le `Router` de production.
+    /// Monte un `AppState` de test sur une base Postgres ephemere, seede un audit
+    /// solo COMPLET (answers et `completed_at` requis pour que `ReportData::build`
+    /// rende un PDF non degrade) et renvoie l'etat, le `StubProvider` clone
+    /// (inspection des envois) et le `Router` de production.
     async fn monter(
         email: Arc<dyn EmailProvider>,
         stub: Option<StubProvider>,
     ) -> (AppState, Option<StubProvider>, Router) {
         let db = crate::test_support::isolated_pool().await;
-        // Audit solo complet : memes cles que les fixtures de report.rs / scheduler.
-        let answers = serde_json::json!({
-            "q3_stage": "pilote",
-            "q4_roadmap": "oui",
-            "q5_data": "partielles",
-            "q6_stack": "cloud",
-            "q7_talents": "interne",
-            "q8_governance": "charte",
-            "q9_culture": "ouverte",
-            "q10_budget": "alloue",
-            "q12_usecase": "Automatiser le support client.",
-            "q13_data": "a_nettoyer",
-            "q14_sponsor": "comex",
-            "q15_horizon": "3_6"
-        })
-        .to_string();
-        sqlx::query(
-            "INSERT INTO assessment \
-                 (id, siren, company_name, naf_code, size_bucket, answers, enrichment, \
-                  completed_at, created_at) \
-             VALUES ('a1', '123456789', 'Acme', '62.01Z', 'PE', $1, '{}', \
-                  '2026-05-01T10:00:00+00:00', now())",
-        )
-        .bind(answers)
-        .execute(&db)
-        .await
-        .expect("seed assessment complet");
+        crate::test_support::seed_complete_assessment(&db).await;
 
         let state = crate::test_support::app_state(db, email);
         let router = crate::routes::router(state.clone());

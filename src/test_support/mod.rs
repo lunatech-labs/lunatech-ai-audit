@@ -212,6 +212,51 @@ pub(crate) async fn seed_campaign_report_sent(
     c.id
 }
 
+/// Jeu de reponses solo COMPLET pour `a1`, memes cles que les fixtures de
+/// `report.rs`. Necessaire des qu'un test fait passer l'assessment par
+/// `scoring::compute` / `ReportData::build` (scheduler, e2e audit etendu) :
+/// un audit aux `answers` vides produirait un score degrade.
+pub(crate) fn answers_complet() -> String {
+    serde_json::json!({
+        "q3_stage": "pilote",
+        "q4_roadmap": "oui",
+        "q5_data": "partielles",
+        "q6_stack": "cloud",
+        "q7_talents": "interne",
+        "q8_governance": "charte",
+        "q9_culture": "ouverte",
+        "q10_budget": "alloue",
+        "q12_usecase": "Automatiser le support client.",
+        "q13_data": "a_nettoyer",
+        "q14_sponsor": "comex",
+        "q15_horizon": "3_6"
+    })
+    .to_string()
+}
+
+/// Seede l'assessment de reference `a1` en version COMPLETE (answers riches,
+/// `completed_at` pose, `naf_code`/`size_bucket` renseignes) sur une base issue
+/// d'[`isolated_pool`]. A utiliser quand le test genere un rapport a partir de
+/// `a1` (scheduler, parcours e2e). Pour un simple respect de la cle etrangere,
+/// preferer [`isolated_pool_with_assessment`], qui seede un `a1` minimal.
+///
+/// # Panics
+///
+/// Panique si l'insertion echoue (code de test).
+pub(crate) async fn seed_complete_assessment(db: &PgPool) {
+    sqlx::query(
+        "INSERT INTO assessment \
+             (id, siren, company_name, naf_code, size_bucket, answers, enrichment, \
+              completed_at, created_at) \
+         VALUES ('a1', '123456789', 'Acme', '62.01Z', 'PE', $1, '{}', $2, now())",
+    )
+    .bind(answers_complet())
+    .bind(rfc3339("2026-05-01T10:00:00+00:00"))
+    .execute(db)
+    .await
+    .expect("insertion de l'assessment complet 'a1' impossible");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

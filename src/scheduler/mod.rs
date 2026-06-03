@@ -284,50 +284,15 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
 
-    /// Monte un `AppState` de test : SQLite memoire mono-connexion, migrations,
-    /// un audit solo seed, et un `StubProvider` clone pour inspecter les envois.
+    /// Monte un `AppState` de test : base Postgres ephemere, un audit solo COMPLET
+    /// seede (`a1`), et un `StubProvider` clone pour inspecter les envois.
     async fn state_de_test() -> (AppState, StubProvider) {
         let db = crate::test_support::isolated_pool().await;
-        seed_assessment(&db).await;
+        crate::test_support::seed_complete_assessment(&db).await;
 
         let stub = StubProvider::new();
         let state = crate::test_support::app_state(db, Arc::new(stub.clone()));
         (state, stub)
-    }
-
-    /// Seede l'assessment de reference `a1` utilise par les campagnes de test.
-    async fn seed_assessment(db: &crate::Db) {
-        sqlx::query(
-            "INSERT INTO assessment \
-                 (id, siren, company_name, naf_code, size_bucket, answers, enrichment, \
-                  completed_at, created_at) \
-             VALUES ('a1', '123456789', 'Acme', '62.01Z', 'PE', $1, '{}', \
-                  $2, now())",
-        )
-        .bind(answers_complet())
-        .bind(crate::test_support::rfc3339("2026-05-01T10:00:00+00:00"))
-        .execute(db)
-        .await
-        .expect("seed assessment");
-    }
-
-    /// Jeu de reponses solo complet (memes cles que les tests de report.rs).
-    fn answers_complet() -> String {
-        json!({
-            "q3_stage": "pilote",
-            "q4_roadmap": "oui",
-            "q5_data": "partielles",
-            "q6_stack": "cloud",
-            "q7_talents": "interne",
-            "q8_governance": "charte",
-            "q9_culture": "ouverte",
-            "q10_budget": "alloue",
-            "q12_usecase": "Automatiser le support client.",
-            "q13_data": "a_nettoyer",
-            "q14_sponsor": "comex",
-            "q15_horizon": "3_6"
-        })
-        .to_string()
     }
 
     /// Cree une campagne ouverte avec un `opened_at` donne et `n` reponses.
@@ -469,7 +434,7 @@ mod tests {
     #[serial_test::serial(typst)]
     async fn tick_envoi_echoue_laisse_la_campagne_close() {
         let db = crate::test_support::isolated_pool().await;
-        seed_assessment(&db).await;
+        crate::test_support::seed_complete_assessment(&db).await;
 
         let state = crate::test_support::app_state(db, Arc::new(FailingProvider));
         let now = Utc::now();

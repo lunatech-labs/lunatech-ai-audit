@@ -277,8 +277,14 @@ mod integration {
     // obtenu prouve que la validation de format precede tout acces base.
     #[tokio::test]
     async fn token_malforme_renvoie_404_sans_requete_db() {
-        // Base migree mais sans aucun audit insere.
+        // On FERME le pool : toute requete base echouerait alors en
+        // AppError::Database (donc 500). Un token malforme doit malgre tout
+        // retomber en 404, ce qui prouve que la garde de format (token::validate)
+        // court-circuite AVANT le moindre acces base. Si cette garde disparaissait,
+        // load_by_token interrogerait le pool ferme et renverrait 500 : ce test
+        // l'attraperait (404 attendu, jamais 500).
         let db = crate::test_support::isolated_pool().await;
+        db.close().await;
         let state = app_state(db);
 
         let res = serve_pdf_by_token(State(state), Path("trop-court".to_string())).await;
@@ -288,7 +294,7 @@ mod integration {
         assert_eq!(
             axum::response::IntoResponse::into_response(err).status(),
             StatusCode::NOT_FOUND,
-            "un token malforme doit retomber en 404 sans fuite"
+            "un token malforme doit retomber en 404 par validation de format, sans toucher la DB"
         );
     }
 
