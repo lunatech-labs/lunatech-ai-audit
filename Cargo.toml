@@ -39,7 +39,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dotenvy = "0.15"
 
 # HTML scraping (for tech stack detection on company websites)
-scraper = "0.19"
+scraper = "0.27"
 
 # PDF report generation (Typst-based, best quality)
 typst = "0.11"
