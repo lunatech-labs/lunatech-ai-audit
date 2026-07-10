@@ -218,8 +218,35 @@ impl AppConfig {
         };
 
         config.validate_email_provider()?;
+        config.validate_branding_colors()?;
 
         Ok(config)
+    }
+
+    /// Valide le format des couleurs de marque (`COMPANY_PRIMARY_COLOR` et
+    /// `COMPANY_SECONDARY_COLOR`) : 6 chiffres hexadecimaux, `#` optionnel,
+    /// meme regle que `parse_hex_color` cote charts.
+    ///
+    /// Echec rapide au demarrage plutot qu'une erreur 500 a la generation du
+    /// rapport : le template Typst fait `rgb(branding.primary_color)` et rejette
+    /// toute chaine mal formee. Le cas typique est la valeur vide, produite par
+    /// un `.env` ou la couleur n'est pas quotee (dotenvy traite alors le `#`
+    /// comme un debut de commentaire).
+    fn validate_branding_colors(&self) -> Result<()> {
+        for (name, value) in [
+            ("COMPANY_PRIMARY_COLOR", &self.company_primary_color),
+            ("COMPANY_SECONDARY_COLOR", &self.company_secondary_color),
+        ] {
+            let cleaned = value.strip_prefix('#').unwrap_or(value);
+            if cleaned.len() != 6 || !cleaned.chars().all(|c| c.is_ascii_hexdigit()) {
+                anyhow::bail!(
+                    "{name} invalide ({value}), format attendu #RRGGBB, par exemple \"#7A2436\" \
+                     (dans .env, quoter la valeur : sans guillemets le # demarre un commentaire \
+                     et la variable devient vide)"
+                );
+            }
+        }
+        Ok(())
     }
 
     /// Valide la coherence du provider email choisi avec les cles fournies.
@@ -516,6 +543,53 @@ mod tests {
         // Le champ reste present (distinction present/absent) mais masque.
         assert!(dump.contains("smtp_password"));
         assert!(dump.contains("***"));
+    }
+
+    #[test]
+    fn valid_colors_with_or_without_hash() {
+        let config = AppConfig {
+            company_primary_color: "#7A2436".into(),
+            company_secondary_color: "D89AA6".into(),
+            ..AppConfig::for_tests()
+        };
+        assert!(config.validate_branding_colors().is_ok());
+    }
+
+    #[test]
+    fn empty_color_fails_with_quoting_hint() {
+        // Cas reel : COMPANY_PRIMARY_COLOR=#... non quote dans .env, dotenvy
+        // traite le # comme commentaire et la valeur chargee est vide.
+        let config = AppConfig {
+            company_primary_color: String::new(),
+            ..AppConfig::for_tests()
+        };
+        let err = config
+            .validate_branding_colors()
+            .expect_err("une couleur vide doit echouer");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("COMPANY_PRIMARY_COLOR"),
+            "message doit citer la variable : {msg}"
+        );
+        assert!(
+            msg.contains("guillemets"),
+            "message doit orienter vers le quoting du .env : {msg}"
+        );
+        assert!(!msg.contains('\u{2014}'), "pas d'em dash");
+    }
+
+    #[test]
+    fn malformed_color_fails() {
+        for invalid in ["#FFF", "#0B5FF", "#0B5FFF0", "0B5FGZ", "bordeaux"] {
+            let config = AppConfig {
+                company_secondary_color: invalid.into(),
+                ..AppConfig::for_tests()
+            };
+            assert!(
+                config.validate_branding_colors().is_err(),
+                "{invalid} devrait etre rejete"
+            );
+        }
     }
 
     #[test]

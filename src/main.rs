@@ -63,8 +63,21 @@ pub struct AppState {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    dotenvy::dotenv().ok();
+    // L'absence de .env est normale (prod : variables injectees par la
+    // plateforme). En revanche une erreur de parse doit etre signalee : dotenvy
+    // s'arrete a la premiere ligne invalide et les variables suivantes ne sont
+    // JAMAIS chargees (valeurs avec espaces ou # a quoter, voir .env.example).
+    let dotenv_result = dotenvy::dotenv();
     init_tracing();
+    if let Err(err) = dotenv_result {
+        if !err.not_found() {
+            tracing::warn!(
+                erreur = %err,
+                "fichier .env invalide : le chargement s'est arrete a la premiere \
+                 ligne fautive, les variables suivantes sont ignorees"
+            );
+        }
+    }
 
     let config = AppConfig::from_env()?;
     let db = init_db(&config.database_url, config.database_max_connections).await?;
