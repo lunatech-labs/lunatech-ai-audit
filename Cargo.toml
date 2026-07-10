@@ -5,6 +5,7 @@ edition = "2021"
 authors = ["Lunatech <hello@lunatech.com>"]
 description = "AI-Readiness audit tool offert gracieusement aux clients Lunatech"
 license = "Apache-2.0"
+default-run = "lunatech-ai-audit"
 
 [dependencies]
 # Web framework
