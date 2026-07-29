@@ -4,7 +4,7 @@
 # Compatible Podman : la socket Docker (/var/run/docker.sock) est honoree.
 services:
   postgres:
-    image: postgres:16
+    image: postgres:18
     environment:
       POSTGRES_USER: audit
       POSTGRES_PASSWORD: audit
